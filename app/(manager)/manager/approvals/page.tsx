@@ -276,8 +276,8 @@ export default function ApprovalsPage() {
   return (
     <>
       <ManagerTopBar
-        title="Approvals & Decision Desk"
-        subtitle="Review operational change requests, expense authorizations, reports, and scope amendments"
+        title="Approvals"
+        subtitle="Review and authorize pending expenses, activity reports, and change requests"
         searchPlaceholder="Search approval ID, title, submitter, project..."
         onSearch={setSearchQuery}
       />

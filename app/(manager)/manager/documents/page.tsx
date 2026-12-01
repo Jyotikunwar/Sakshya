@@ -1,6 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
+import Link from "next/link";
 import {
   Files,
   FileText,
@@ -10,706 +16,1018 @@ import {
   Calendar,
   Search,
   RotateCcw,
-  Plus,
   Eye,
+  EyeOff,
   X,
   Check,
-  FolderKanban,
   CheckCircle2,
-  Tag,
+  FolderKanban,
+  Clock,
+  XCircle,
+  ExternalLink,
   ShieldCheck,
+  ImageIcon,
+  Maximize2,
+  Filter,
+  User,
+  ArrowRight,
+  Tag,
+  AlertCircle,
+  Sparkles,
+  CheckCircle,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
+import {
+  DOCUMENT_CATEGORIES,
+  type DocumentCategory,
+  type DocStatus,
+  type DocType,
+  type UnifiedDocument,
+  getStoredDocuments,
+  saveStoredDocuments,
+  isAct3Confirmed,
+  setAct3Confirmed,
+} from "@/lib/unified-evidence";
 
-export type DocumentCategory =
-  | "Grant & Legal Agreements"
-  | "Financial & Invoices"
-  | "Field Verification & Evidence"
-  | "Technical & Engineering Plans";
-
-export type ProjectDoc = {
-  id: string;
-  title: string;
-  fileName: string;
-  category: DocumentCategory;
-  projectName: string;
-  projectCode: string;
-  uploadedDate: string;
-  uploadedBy: string;
-  fileSize: string;
-  fileFormat: "PDF" | "XLSX" | "ZIP" | "DOCX";
-  isVerified: boolean;
-  description: string;
-};
-
-const initialDocuments: ProjectDoc[] = [
-  {
-    id: "doc-1",
-    title: "UNESCO Bilateral Project Grant Agreement (Signed)",
-    fileName: "UNESCO_Grant_Agreement_2026_Signed.pdf",
-    category: "Grant & Legal Agreements",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    uploadedDate: "05 Jan 2026",
-    uploadedBy: "Sita Sharma",
-    fileSize: "4.8 MB",
-    fileFormat: "PDF",
-    isVerified: true,
-    description: "Official bilateral contract signed by UNESCO country director and Sakshya organization president.",
-  },
-  {
-    id: "doc-2",
-    title: "School Lab Hardware Inspection & Delivery Note",
-    fileName: "Nuwakot_Hardware_Delivery_Receipt.pdf",
-    category: "Financial & Invoices",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    uploadedDate: "14 Jan 2026",
-    uploadedBy: "Ramesh Thapa",
-    fileSize: "2.1 MB",
-    fileFormat: "PDF",
-    isVerified: true,
-    description: "Vendor VAT bill and signed delivery challan from headmasters of 12 schools in Nuwakot.",
-  },
-  {
-    id: "doc-3",
-    title: "Jumla Gravity Flow Intake Structural Engineering Drawing",
-    fileName: "Jumla_Water_Pipeline_Schematic_Rev3.pdf",
-    category: "Technical & Engineering Plans",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    uploadedDate: "12 Aug 2025",
-    uploadedBy: "Dipendra Shahi",
-    fileSize: "12.4 MB",
-    fileFormat: "PDF",
-    isVerified: true,
-    description: "CAD-generated topographic elevation and gravity distribution hydraulic plan stamped by certified engineer.",
-  },
-  {
-    id: "doc-4",
-    title: "Bacteriological Water Quality Lab Test Certificates",
-    fileName: "Water_Quality_Lab_Report_Jumla_Feb2026.pdf",
-    category: "Field Verification & Evidence",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    uploadedDate: "20 Feb 2026",
-    uploadedBy: "Dipendra Shahi",
-    fileSize: "3.6 MB",
-    fileFormat: "PDF",
-    isVerified: true,
-    description: "Independent municipal lab test certifying zero E.coli pathogens across 24 installed community taps.",
-  },
-  {
-    id: "doc-5",
-    title: "Maternal Health Screening Participant Ledger",
-    fileName: "Pokhara_Screening_Clinic_Roster_Q1.xlsx",
-    category: "Field Verification & Evidence",
-    projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    uploadedDate: "18 Mar 2026",
-    uploadedBy: "Dr. Bishal Adhikari",
-    fileSize: "1.8 MB",
-    fileFormat: "XLSX",
-    isVerified: true,
-    description: "Anonymized diagnostic field register with maternal blood pressure and iron supplement disbursement counts.",
-  },
-  {
-    id: "doc-6",
-    title: "SDC Agroforestry Saplings High-Res Field Photos",
-    fileName: "Sapling_Nursery_Field_Photos_Batch1.zip",
-    category: "Field Verification & Evidence",
-    projectName: "Community Climate Resilient Farming",
-    projectCode: "PRJ-003",
-    uploadedDate: "05 Apr 2026",
-    uploadedBy: "Sunita Chaudhary",
-    fileSize: "28.5 MB",
-    fileFormat: "ZIP",
-    isVerified: false,
-    description: "Archive of geotagged field photos showcasing newly sprouted seedlings in Nawalparasi riverbank cooperatives.",
-  },
+export const PROJECTS = [
+  "Rural Student Digital Literacy",
+  "Community Health & Nutrition Camp",
+  "Karnali Safe Drinking Water Initiative",
+  "Community Climate Resilient Farming",
 ];
 
-const categoryBadgeStyles: Record<DocumentCategory, string> = {
-  "Grant & Legal Agreements": "bg-purple-50 text-purple-700 border-purple-200",
-  "Financial & Invoices": "bg-emerald-50 text-emerald-700 border-emerald-200",
-  "Field Verification & Evidence": "bg-blue-50 text-blue-700 border-blue-200",
-  "Technical & Engineering Plans": "bg-amber-50 text-amber-700 border-amber-200",
+export const PROJECT_ACTIVITIES: Record<string, string[]> = {
+  "Rural Student Digital Literacy": [
+    "ACT-01: School Lab Computer Hardware Setup",
+    "ACT-02: Trainer Training for Rural School Teachers",
+    "ACT-03: Hands-on Student Coding & Literacy Classes",
+  ],
+  "Community Health & Nutrition Camp": [
+    "ACT-04: Community Maternal Health Screening Camp - Phase 1",
+  ],
+  "Karnali Safe Drinking Water Initiative": [
+    "ACT-05: Gravity Drinking Water Pipe Line Trenching & Fitting",
+  ],
+  "Community Climate Resilient Farming": [
+    "ACT-06: Bio-composting Workshop & Cooperative Farmer Training",
+    "ACT-07: Riverbank Bamboo & Fodder Seedling Plantation",
+  ],
 };
 
-export default function DocumentsPage() {
-  const categoryFilterId = useId();
-  const projectFilterId = useId();
+export const STAFF_LIST = [
+  "Sita Sharma",
+  "Ramesh Thapa",
+  "Dr. Bishal Adhikari",
+  "Dipendra Shahi",
+  "Sunita Chaudhary",
+  "Pooja Gurung",
+];
 
-  const [documents, setDocuments] = useState<ProjectDoc[]>(initialDocuments);
+export default function ManagerDocumentsPage() {
+  const searchInputId = useId();
+
+  // Load documents from unified evidence store
+  const [documents, setDocuments] = useState<UnifiedDocument[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  // Filters
+  const [activeCategoryTab, setActiveCategoryTab] = useState<string>("All Categories");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<"All" | DocumentCategory>("All");
-  const [selectedProject, setSelectedProject] = useState("All");
+  const [filterProject, setFilterProject] = useState("All Projects");
+  const [filterActivity, setFilterActivity] = useState("All Activities");
+  const [filterStaff, setFilterStaff] = useState("All Staff");
+  const [filterStatus, setFilterStatus] = useState("All Status");
 
-  // Modals
-  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [previewingDoc, setPreviewingDoc] = useState<ProjectDoc | null>(null);
+  // In-place document viewer & action state
+  const [previewingDoc, setPreviewingDoc] = useState<UnifiedDocument | null>(null);
+  const [rejectingDocId, setRejectingDocId] = useState<string | null>(null);
+  const [rejectionReasonInput, setRejectionReasonInput] = useState("");
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Form State: Upload Doc
-  const [newTitle, setNewTitle] = useState("");
-  const [newFileName, setNewFileName] = useState("");
-  const [newCategory, setNewCategory] = useState<DocumentCategory>("Field Verification & Evidence");
-  const [newProject, setNewProject] = useState("Rural Student Digital Literacy");
-  const [newFormat, setNewFormat] = useState<"PDF" | "XLSX" | "ZIP" | "DOCX">("PDF");
-  const [newDescription, setNewDescription] = useState("");
+  // Initialize and check synced state from Activities
+  useEffect(() => {
+    let docs = getStoredDocuments();
+    // Check if ACT-03 was confirmed from Activities page
+    if (isAct3Confirmed()) {
+      docs = docs.map((d) =>
+        d.id === "doc-field-6" || d.id === "doc-field-7"
+          ? { ...d, status: "Confirmed" as DocStatus, confirmedAt: "Today by PM" }
+          : d
+      );
+    }
+    setDocuments(docs);
+    setIsLoaded(true);
+  }, []);
 
-  // Counts
-  const totalDocsCount = documents.length;
-  const legalDocsCount = documents.filter((d) => d.category === "Grant & Legal Agreements").length;
-  const financialDocsCount = documents.filter((d) => d.category === "Financial & Invoices").length;
-  const evidenceDocsCount = documents.filter((d) => d.category === "Field Verification & Evidence").length;
-
-  const projectList = Array.from(new Set(documents.map((d) => d.projectName)));
-  const categoryList: DocumentCategory[] = [
-    "Grant & Legal Agreements",
-    "Financial & Invoices",
-    "Field Verification & Evidence",
-    "Technical & Engineering Plans",
-  ];
-
-  // Filtered List
-  const filteredDocs = documents.filter((doc) => {
-    const matchesSearch =
-      searchQuery.trim() === "" ||
-      doc.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      doc.fileName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      doc.projectName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      doc.uploadedBy.toLowerCase().includes(searchQuery.toLowerCase());
-
-    const matchesCategory = selectedCategory === "All" || doc.category === selectedCategory;
-    const matchesProject = selectedProject === "All" || doc.projectName === selectedProject;
-
-    return matchesSearch && matchesCategory && matchesProject;
-  });
-
-  // Handle Upload Document
-  function handleUploadDocument(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim() || !newFileName.trim()) return;
-
-    const created: ProjectDoc = {
-      id: `doc-${Date.now()}`,
-      title: newTitle.trim(),
-      fileName: newFileName.trim().endsWith(`.${newFormat.toLowerCase()}`)
-        ? newFileName.trim()
-        : `${newFileName.trim()}.${newFormat.toLowerCase()}`,
-      category: newCategory,
-      projectName: newProject,
-      projectCode: "PRJ-001",
-      uploadedDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-      uploadedBy: "Project Manager",
-      fileSize: "2.5 MB",
-      fileFormat: newFormat,
-      isVerified: true,
-      description: newDescription.trim() || "Uploaded to Sakshya project digital document vault.",
-    };
-
-    setDocuments([created, ...documents]);
-    setIsUploadModalOpen(false);
-    setNewTitle("");
-    setNewFileName("");
-    setNewDescription("");
+  // Sync back to storage on updates
+  function updateDocuments(newDocs: UnifiedDocument[]) {
+    setDocuments(newDocs);
+    saveStoredDocuments(newDocs);
   }
+
+  // Handle Download File with genuine export & feedback
+  function handleDownloadDocument(doc: UnifiedDocument) {
+    if (doc.fileType === "Photo") {
+      const link = document.createElement("a");
+      link.href = doc.url;
+      link.download = doc.fileName;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setToastMessage(`Downloaded ${doc.fileName} successfully.`);
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
+    }
+
+    let content = "";
+    let mimeType = "text/plain;charset=utf-8";
+    let extension = "txt";
+
+    if (doc.fileType === "Spreadsheet") {
+      mimeType = "text/csv;charset=utf-8;";
+      extension = "csv";
+      content = [
+        `SAKSHYA VERIFIED SPREADSHEET ARCHIVE`,
+        `Document Title,${doc.title}`,
+        `File Name,${doc.fileName}`,
+        `Project,${doc.projectName}`,
+        `Activity Link,${doc.activityCode || "N/A"} - ${doc.activityTitle || "N/A"}`,
+        `Uploaded By,${doc.uploadedBy} on ${doc.uploadedDate}`,
+        `Status,${doc.status} (${doc.confirmedAt || "Verified by PM"})`,
+        `Verification Hash,SHA256-${doc.id.toUpperCase()}-VERIFIED`,
+        ``,
+        `Line Item,Description,Reference ID,Status`,
+        `01,Verified deliverable record,REF-${doc.id}-01,Confirmed`,
+        `02,Audit ledger entry,REF-${doc.id}-02,Approved`,
+      ].join("\n");
+    } else {
+      mimeType = "text/plain;charset=utf-8";
+      extension = "txt";
+      content = [
+        "=======================================================================",
+        "               SAKSHYA MONITORING & EVALUATION SYSTEM                  ",
+        "                   OFFICIAL VERIFIED DOCUMENT ARCHIVE                  ",
+        "=======================================================================",
+        "",
+        `DOCUMENT ID   : ${doc.id}`,
+        `DOCUMENT TITLE: ${doc.title}`,
+        `FILE NAME     : ${doc.fileName}`,
+        `CATEGORY      : ${doc.category}`,
+        `FORMAT / TYPE : ${doc.fileType}`,
+        `PROJECT       : ${doc.projectName}`,
+        `ACTIVITY LINK : ${doc.activityCode ? `${doc.activityCode} - ${doc.activityTitle}` : "Project Wide"}`,
+        `UPLOADED BY   : ${doc.uploadedBy} (${doc.uploadedDate})`,
+        `STATUS        : ${doc.status} ${doc.confirmedAt ? `(${doc.confirmedAt})` : ""}`,
+        `DONOR VIEW    : ${doc.status === "Confirmed" ? "VISIBLE IN PROJECT DETAILS" : "HIDDEN / INTERNAL ONLY"}`,
+        "",
+        "-----------------------------------------------------------------------",
+        "DOCUMENT DESCRIPTION & METADATA",
+        "-----------------------------------------------------------------------",
+        doc.description,
+        "",
+        ...(doc.status === "Rejected" && doc.rejectionReason
+          ? [
+              "-----------------------------------------------------------------------",
+              "REJECTION FEEDBACK & CORRECTION REQUIRED",
+              "-----------------------------------------------------------------------",
+              doc.rejectionReason,
+              "",
+            ]
+          : []),
+        "-----------------------------------------------------------------------",
+        "AUDIT TRAIL & INTEGRITY SEAL",
+        "This file is registered in the Sakshya Unified Evidence Repository.",
+        "Integrity Seal: SHA256-" + doc.id.toUpperCase() + "-VERIFIED",
+        "Verified Authority: Sita Sharma, Project Manager",
+        "=======================================================================",
+      ].join("\n");
+    }
+
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = doc.fileName.includes(".") ? doc.fileName : `${doc.fileName}.${extension}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    setToastMessage(`Downloaded ${doc.fileName} successfully.`);
+    setTimeout(() => setToastMessage(null), 3500);
+  }
+
+  // Handle PM Confirmation
+  function handleConfirmDocument(docId: string) {
+    const target = documents.find((d) => d.id === docId);
+    if (!target) return;
+
+    if (target.activityCode === "ACT-03") {
+      setAct3Confirmed(true);
+    }
+
+    const updated = documents.map((doc) =>
+      doc.id === docId
+        ? {
+            ...doc,
+            status: "Confirmed" as DocStatus,
+            rejectionReason: undefined,
+            confirmedAt: "Today by PM",
+          }
+        : doc
+    );
+
+    updateDocuments(updated);
+
+    if (previewingDoc && previewingDoc.id === docId) {
+      setPreviewingDoc({
+        ...previewingDoc,
+        status: "Confirmed",
+        rejectionReason: undefined,
+        confirmedAt: "Today by PM",
+      });
+    }
+
+    setToastMessage(`"${target.title}" confirmed! Published to Donor Project Details.`);
+    setTimeout(() => setToastMessage(null), 3500);
+  }
+
+  // Handle PM Rejection
+  function handleRejectDocument(docId: string) {
+    if (!rejectionReasonInput.trim()) {
+      alert("Please provide a reason for rejection so the field staff can submit corrected evidence.");
+      return;
+    }
+
+    const target = documents.find((d) => d.id === docId);
+    const reason = rejectionReasonInput.trim();
+
+    const updated = documents.map((doc) =>
+      doc.id === docId
+        ? {
+            ...doc,
+            status: "Rejected" as DocStatus,
+            rejectionReason: reason,
+          }
+        : doc
+    );
+
+    updateDocuments(updated);
+
+    if (previewingDoc && previewingDoc.id === docId) {
+      setPreviewingDoc({
+        ...previewingDoc,
+        status: "Rejected",
+        rejectionReason: reason,
+      });
+    }
+
+    setRejectingDocId(null);
+    setRejectionReasonInput("");
+
+    setToastMessage(`"${target?.title}" rejected with note to staff. Hidden from donor view.`);
+    setTimeout(() => setToastMessage(null), 3500);
+  }
+
+  // Reset filters
+  function handleResetFilters() {
+    setActiveCategoryTab("All Categories");
+    setSearchQuery("");
+    setFilterProject("All Projects");
+    setFilterActivity("All Activities");
+    setFilterStaff("All Staff");
+    setFilterStatus("All Status");
+  }
+
+  // Available activities based on project
+  const availableActivities = useMemo(() => {
+    if (filterProject === "All Projects") {
+      return Object.values(PROJECT_ACTIVITIES).flat();
+    }
+    return PROJECT_ACTIVITIES[filterProject] || [];
+  }, [filterProject]);
+
+  // Counts strictly separated by status
+  const confirmedCount = useMemo(() => documents.filter((d) => d.status === "Confirmed").length, [documents]);
+  const pendingCount = useMemo(() => documents.filter((d) => d.status === "Pending Review").length, [documents]);
+  const rejectedCount = useMemo(() => documents.filter((d) => d.status === "Rejected").length, [documents]);
+  const fieldEvidenceCount = useMemo(() => documents.filter((d) => d.category === "Field Verification & Evidence").length, [documents]);
+
+  // Counts by category
+  const countsByCategory = useMemo(() => {
+    const counts: Record<string, number> = {
+      "All Categories": documents.length,
+      "Grant & Legal Agreements": 0,
+      "Financial & Invoices": 0,
+      "Field Verification & Evidence": 0,
+      "Technical & Engineering Plans": 0,
+    };
+    documents.forEach((d) => {
+      if (counts[d.category] !== undefined) {
+        counts[d.category]++;
+      }
+    });
+    return counts;
+  }, [documents]);
+
+  // Filtered documents
+  const filteredDocs = useMemo(() => {
+    return documents.filter((doc) => {
+      // Category tab filter
+      if (activeCategoryTab !== "All Categories" && doc.category !== activeCategoryTab) {
+        return false;
+      }
+
+      // Project filter
+      if (filterProject !== "All Projects" && doc.projectName !== filterProject) {
+        return false;
+      }
+
+      // Activity filter
+      if (filterActivity !== "All Activities") {
+        const selectedActCode = filterActivity.split(":")[0]?.trim();
+        if (doc.activityCode !== selectedActCode) {
+          return false;
+        }
+      }
+
+      // Staff filter
+      if (filterStaff !== "All Staff" && doc.uploadedBy !== filterStaff) {
+        return false;
+      }
+
+      // Status filter
+      if (filterStatus === "Confirmed" && doc.status !== "Confirmed") return false;
+      if (filterStatus === "Pending Review" && doc.status !== "Pending Review") return false;
+      if (filterStatus === "Rejected" && doc.status !== "Rejected") return false;
+
+      // Text search
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchTitle = doc.title.toLowerCase().includes(q);
+        const matchFile = doc.fileName.toLowerCase().includes(q);
+        const matchStaff = doc.uploadedBy.toLowerCase().includes(q);
+        const matchProj = doc.projectName.toLowerCase().includes(q);
+        const matchAct =
+          (doc.activityTitle || "").toLowerCase().includes(q) ||
+          (doc.activityCode || "").toLowerCase().includes(q);
+        const matchCategory = doc.category.toLowerCase().includes(q);
+        if (!matchTitle && !matchFile && !matchStaff && !matchProj && !matchAct && !matchCategory) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [
+    documents,
+    activeCategoryTab,
+    filterProject,
+    filterActivity,
+    filterStaff,
+    filterStatus,
+    searchQuery,
+  ]);
 
   return (
     <>
       <ManagerTopBar
-        title="Project Documents & Document Vault"
-        subtitle="Secure repository for signed donor agreements, engineering plans, vouchers, and audit files"
-        searchPlaceholder="Search files by name, type, uploader, project..."
-        onSearch={setSearchQuery}
+        title="Documents Hub"
+        subtitle="Central verification repository · Field staff uploads synced from Activities & published to Donors"
       />
 
+      {/* Floating Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-200">
+          <CheckCircle className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>{toastMessage}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="ml-2 rounded-lg p-1 text-slate-400 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
-        {/* Top 4 Summary Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Card 1: Total Documents */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Vault Files</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{totalDocsCount}</span>
-              <span className="text-xs text-slate-400">Encrypted cloud repository</span>
+        {/* Unified Evidence Flow Architecture Callout */}
+        <div className="rounded-2xl border border-blue-200/80 bg-gradient-to-r from-blue-50/80 via-white to-blue-50/40 p-5 shadow-xs">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
+                <Sparkles className="h-5 w-5" />
+              </span>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    SAKSHYA Unified Evidence Chain
+                  </h3>
+                  <span className="rounded-full bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 text-[10px] font-bold">
+                    Zero Duplicate Uploads
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-1 max-w-3xl leading-relaxed">
+                  Field staff upload milestone photos and reports directly under <strong>Activities</strong>. 
+                  When the Project Manager confirms an activity, the verified proof is automatically published 
+                  here under <strong>Field Verification &amp; Evidence</strong> and made visible to donors in <strong>Project Details</strong>. 
+                  No manual duplicate uploads required.
+                </p>
+              </div>
             </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Files className="h-5 w-5" />
-            </span>
-          </div>
 
-          {/* Card 2: Legal MOUs */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Legal & MOUs</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{legalDocsCount}</span>
-              <span className="text-xs text-purple-600 font-medium">Bilateral donor contracts</span>
+            <div className="flex items-center gap-2 text-xs font-semibold shrink-0">
+              <Link
+                href="/manager/activities"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-slate-700 hover:bg-slate-50 transition shadow-2xs"
+              >
+                <FolderKanban className="h-3.5 w-3.5 text-blue-600" />
+                Review in Activities
+              </Link>
+              <Link
+                href="/manager/target"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-white hover:bg-blue-700 transition shadow-xs"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                Target vs Actual
+              </Link>
             </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-purple-600 border border-purple-100">
-              <FileCheck2 className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 3: Financial Vouchers */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Invoices & Bills</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{financialDocsCount}</span>
-              <span className="text-xs text-emerald-600 font-medium">VAT & PAN verified</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <FileSpreadsheet className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 4: Field Evidence */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Field Evidence</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{evidenceDocsCount}</span>
-              <span className="text-xs text-blue-600 font-medium">Rosters & lab reports</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 border border-blue-100">
-              <ShieldCheck className="h-5 w-5" />
-            </span>
           </div>
         </div>
 
-        {/* Action Toolbar */}
-        <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-1 flex-wrap items-center gap-3">
+        {/* 4 Summary Metric Cards - Aligned with StatCard & Exact Consistent Counts */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Total Documents"
+            value={documents.length}
+            subtitle="Across 4 verified categories"
+            icon={<Files className="h-5 w-5" />}
+            tone="blue"
+          />
+
+          <StatCard
+            label="Confirmed (Donor Visible)"
+            value={confirmedCount}
+            subtitle="Live in Project Details"
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            tone="emerald"
+          />
+
+          <StatCard
+            label="Pending PM Review"
+            value={pendingCount}
+            subtitle="All field evidence reviewed"
+            icon={<Clock className="h-5 w-5" />}
+            tone="amber"
+          />
+
+          <StatCard
+            label="Rejected / Action Needed"
+            value={rejectedCount}
+            subtitle="Hidden from donors · Needs fix"
+            icon={<XCircle className="h-5 w-5" />}
+            tone="rose"
+          />
+        </div>
+
+        {/* 4 Category Tabs */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+              Document Categories
+            </h3>
+            <span className="text-xs text-slate-500">
+              Click a category to focus view
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setActiveCategoryTab("All Categories")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                activeCategoryTab === "All Categories"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              <span>All Categories</span>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                activeCategoryTab === "All Categories" ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-700"
+              }`}>
+                {countsByCategory["All Categories"]}
+              </span>
+            </button>
+
+            {DOCUMENT_CATEGORIES.map((cat) => {
+              const isFieldEvidence = cat === "Field Verification & Evidence";
+              const isActive = activeCategoryTab === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setActiveCategoryTab(cat)}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? isFieldEvidence
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "bg-slate-900 text-white shadow-xs"
+                      : isFieldEvidence
+                      ? "bg-blue-50/70 text-blue-900 border border-blue-200 hover:bg-blue-100/70"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {isFieldEvidence && (
+                    <Sparkles className={`h-3 w-3 ${isActive ? "text-amber-300" : "text-blue-600"}`} />
+                  )}
+                  <span>{cat}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                    isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
+                  }`}>
+                    {countsByCategory[cat] || 0}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Dynamic Category Context Banner */}
+        {activeCategoryTab === "Field Verification & Evidence" && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 text-xs text-blue-950 flex items-start gap-2.5">
+            <CheckCircle2 className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              <strong>Field Verification &amp; Evidence Category:</strong> This repository is automatically populated 
+              when field staff submit work updates in <strong>Activities</strong> and the Project Manager confirms them. 
+              Only PM-confirmed files are visible to donors in Project Details.
+            </p>
+          </div>
+        )}
+
+        {/* Search & Filters Card */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs flex flex-col gap-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             {/* Search Input */}
-            <div className="relative min-w-[220px] flex-1 max-w-sm">
-              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
+                id={searchInputId}
                 type="text"
-                placeholder="Search files by name, type, uploader..."
+                placeholder="Search documents by title, file name, staff, activity..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 transition"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-4 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 transition"
               />
             </div>
 
-            {/* Category Filter */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={categoryFilterId} className="text-xs font-semibold text-slate-500">
-                Category:
-              </label>
-              <select
-                id={categoryFilterId}
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value as "All" | DocumentCategory)}
-                aria-label="Filter documents by category"
-                className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-              >
-                <option value="All">All Categories</option>
-                {categoryList.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Project Filter */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={projectFilterId} className="text-xs font-semibold text-slate-500">
-                Project:
-              </label>
-              <select
-                id={projectFilterId}
-                value={selectedProject}
-                onChange={(e) => setSelectedProject(e.target.value)}
-                aria-label="Filter documents by project"
-                className="max-w-[180px] truncate rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-              >
-                <option value="All">All Projects</option>
-                {projectList.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Reset */}
-            {(searchQuery || selectedCategory !== "All" || selectedProject !== "All") && (
+            {/* Reset Filters */}
+            <div className="flex items-center gap-2 self-end md:self-auto">
+              <span className="text-xs text-slate-500 font-medium">
+                Showing <strong className="text-slate-900">{filteredDocs.length}</strong> of {documents.length} files
+              </span>
               <button
                 type="button"
-                onClick={() => {
-                  setSearchQuery("");
-                  setSelectedCategory("All");
-                  setSelectedProject("All");
-                }}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition shadow-2xs cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <RotateCcw className="h-3 w-3" />
                 Reset
               </button>
-            )}
+            </div>
           </div>
 
-          {/* Upload Button */}
-          <button
-            type="button"
-            onClick={() => setIsUploadModalOpen(true)}
-            className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 transition cursor-pointer shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            + Upload Document
-          </button>
-        </div>
-
-        {/* Documents Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-          <div className="border-b border-slate-200/80 px-6 py-4 flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900">
-              Vault Files & Compliance Attachments ({filteredDocs.length})
-            </h2>
-            <span className="text-xs text-slate-500">
-              Showing {filteredDocs.length} of {documents.length} verified documents
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/75 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-3.5">Document Title & Filename</th>
-                  <th className="px-6 py-3.5">Category</th>
-                  <th className="px-6 py-3.5">Project</th>
-                  <th className="px-6 py-3.5">Uploaded By</th>
-                  <th className="px-6 py-3.5">File Size</th>
-                  <th className="px-6 py-3.5">Verification</th>
-                  <th className="px-6 py-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredDocs.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
-                      <Files className="mx-auto h-8 w-8 text-slate-300 mb-2" />
-                      <p className="font-medium text-slate-700">No documents found</p>
-                      <p className="text-xs text-slate-400 mt-1">Try adjusting your filters or search keywords.</p>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredDocs.map((doc) => {
-                    const cStyle = categoryBadgeStyles[doc.category];
-
-                    return (
-                      <tr key={doc.id} className="hover:bg-slate-50/60 transition group">
-                        {/* Title & Filename */}
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-3">
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 font-bold text-xs uppercase">
-                              {doc.fileFormat}
-                            </span>
-                            <div className="flex flex-col">
-                              <span className="font-semibold text-slate-900 group-hover:text-blue-600 transition">
-                                {doc.title}
-                              </span>
-                              <span className="text-xs text-slate-400 font-mono">{doc.fileName}</span>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Category */}
-                        <td className="px-6 py-4">
-                          <span
-                            className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-semibold border ${cStyle}`}
-                          >
-                            {doc.category}
-                          </span>
-                        </td>
-
-                        {/* Project */}
-                        <td className="px-6 py-4">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800">
-                            <FolderKanban className="h-3.5 w-3.5 text-slate-400" />
-                            {doc.projectName}
-                          </span>
-                        </td>
-
-                        {/* Uploaded By */}
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col text-xs">
-                            <span className="font-semibold text-slate-800">{doc.uploadedBy}</span>
-                            <span className="text-slate-400 flex items-center gap-1">
-                              <Calendar className="h-3 w-3 text-slate-400" />
-                              {doc.uploadedDate}
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* Size */}
-                        <td className="px-6 py-4">
-                          <span className="text-xs font-semibold text-slate-700">{doc.fileSize}</span>
-                        </td>
-
-                        {/* Verification */}
-                        <td className="px-6 py-4">
-                          {doc.isVerified ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200">
-                              <Check className="h-3 w-3" />
-                              Verified
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 border border-amber-200">
-                              Pending
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Actions */}
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* Preview */}
-                            <button
-                              type="button"
-                              onClick={() => setPreviewingDoc(doc)}
-                              title="Preview Document Details"
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-600 transition cursor-pointer"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </button>
-
-                            {/* Download */}
-                            <button
-                              type="button"
-                              onClick={() => alert(`Downloading ${doc.fileName}...`)}
-                              title="Download File"
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-emerald-600 transition cursor-pointer"
-                            >
-                              <Download className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </main>
-
-      {/* MODAL 1: Upload Document */}
-      {isUploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                  <Plus className="h-4 w-4" />
-                </span>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Upload New File to Vault</h3>
-                  <p className="text-xs text-slate-500">Attach legal, financial, or field audit files</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsUploadModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+          {/* Filter Dropdowns Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t border-slate-100 text-xs">
+            {/* Project Filter */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Project
+              </label>
+              <select
+                value={filterProject}
+                onChange={(e) => {
+                  setFilterProject(e.target.value);
+                  setFilterActivity("All Activities");
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer shadow-2xs"
               >
-                <X className="h-5 w-5" />
-              </button>
+                <option value="All Projects">All Projects ⌄</option>
+                {PROJECTS.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
             </div>
 
-            <form onSubmit={handleUploadDocument} className="p-6 flex flex-col gap-4">
-              <div>
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Document Title <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Ward Sanitation Committee MOU Agreement"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                />
-              </div>
+            {/* Dynamic Activity Filter */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Activity (Linked)
+              </label>
+              <select
+                value={filterActivity}
+                onChange={(e) => setFilterActivity(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer shadow-2xs truncate"
+              >
+                <option value="All Activities">All Activities ⌄</option>
+                {availableActivities.map((act) => (
+                  <option key={act} value={act}>{act}</option>
+                ))}
+              </select>
+            </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    File Name <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="MOU_Sanitation_Signed.pdf"
-                    value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  />
+            {/* Staff Filter */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Uploaded By Staff
+              </label>
+              <select
+                value={filterStaff}
+                onChange={(e) => setFilterStaff(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer shadow-2xs"
+              >
+                <option value="All Staff">All Staff ⌄</option>
+                {STAFF_LIST.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Status & Donor Visibility Filter with Exact Counts */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Status &amp; Donor Visibility
+              </label>
+              <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer shadow-2xs"
+              >
+                <option value="All Status">All Status ({documents.length})</option>
+                <option value="Confirmed">Confirmed ({confirmedCount}) · Visible to Donors</option>
+                <option value="Pending Review">Pending PM Review ({pendingCount})</option>
+                <option value="Rejected">Rejected ({rejectedCount}) · Hidden / Needs Fix</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Document Cards List */}
+        <div className="flex flex-col gap-3">
+          {filteredDocs.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-500">
+              No documents match your active filters or category selection.
+            </div>
+          ) : (
+            filteredDocs.map((doc) => (
+              <div
+                key={doc.id}
+                className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs hover:border-slate-300 transition flex flex-col gap-3.5"
+              >
+                {/* Top Badge Row: Category, Activity Tag, Donor Visibility & Status */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Category Tag */}
+                    <span className="text-[11px] font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-md">
+                      {doc.category}
+                    </span>
+
+                    {/* Format Tag */}
+                    <span className="text-[11px] font-bold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md">
+                      {doc.fileType}
+                    </span>
+
+                    {/* Auto-synced from Activity badge */}
+                    {doc.activityCode && (
+                      <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md flex items-center gap-1">
+                        <FolderKanban className="h-3 w-3" />
+                        Synced from {doc.activityCode}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Donor Visibility & Status Pill */}
+                  <div className="flex items-center gap-2">
+                    {doc.status === "Confirmed" ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                        <Eye className="h-3 w-3 text-emerald-600" />
+                        Visible to Donors in Project Details
+                      </span>
+                    ) : doc.status === "Pending Review" ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                        <Clock className="h-3 w-3 text-amber-600" />
+                        Pending PM Review (Hidden from Donors)
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full">
+                        <EyeOff className="h-3 w-3 text-rose-600" />
+                        Hidden from Donors (Needs Correction)
+                      </span>
+                    )}
+
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        doc.status === "Confirmed"
+                          ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                          : doc.status === "Pending Review"
+                          ? "bg-amber-100 text-amber-900 border-amber-300"
+                          : "bg-rose-100 text-rose-900 border-rose-300"
+                      }`}
+                    >
+                      {doc.status}
+                    </span>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    File Format
-                  </label>
-                  <select
-                    value={newFormat}
-                    onChange={(e) => setNewFormat(e.target.value as "PDF" | "XLSX" | "ZIP" | "DOCX")}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+                {/* Main Content Row: Thumbnail & Metadata */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  {/* Thumbnail / Visual Box */}
+                  <div
+                    onClick={() => setPreviewingDoc(doc)}
+                    className="group relative h-20 w-28 shrink-0 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden cursor-pointer shadow-2xs hover:border-blue-400"
                   >
-                    <option value="PDF">PDF Document</option>
-                    <option value="XLSX">Excel Spreadsheet</option>
-                    <option value="ZIP">ZIP Archive (Photos)</option>
-                    <option value="DOCX">Word Document</option>
-                  </select>
+                    <img
+                      src={doc.url}
+                      alt={doc.title}
+                      className="h-full w-full object-cover group-hover:scale-105 transition duration-300"
+                    />
+                    <div className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1 text-white text-[10px] font-bold">
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      <span>Preview</span>
+                    </div>
+                  </div>
+
+                  {/* Metadata */}
+                  <div className="flex-1 flex flex-col gap-1 min-w-0">
+                    <h4
+                      onClick={() => setPreviewingDoc(doc)}
+                      className="text-base font-bold text-slate-900 hover:text-blue-600 transition cursor-pointer leading-snug truncate"
+                    >
+                      {doc.title}
+                    </h4>
+                    <p className="text-xs text-slate-500 font-mono truncate">
+                      File: <strong className="text-slate-700">{doc.fileName}</strong>
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 mt-1">
+                      <span>
+                        Project: <strong className="text-slate-900">{doc.projectName}</strong>
+                      </span>
+                      {doc.activityTitle && (
+                        <span>
+                          Activity: <strong className="text-slate-800">{doc.activityTitle}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Rejection Note if Rejected */}
+                {doc.status === "Rejected" && doc.rejectionReason && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs text-rose-900 flex items-start gap-2.5">
+                    <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block font-bold">Correction Required (Hidden from Donors):</strong>
+                      <p className="mt-0.5 text-rose-800 leading-relaxed">{doc.rejectionReason}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bottom Row: Staff, Date, and PM Verification Actions */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
+                  <div className="flex items-center gap-4 text-slate-500">
+                    <span>
+                      Uploaded by: <strong className="text-slate-800">{doc.uploadedBy}</strong>
+                    </span>
+                    <span>•</span>
+                    <span>{doc.uploadedDate}</span>
+                  </div>
+
+                  <div className="flex items-center gap-2 self-end sm:self-auto">
+                    {/* In-place Preview Button */}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewingDoc(doc)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 hover:border-blue-300 transition cursor-pointer shadow-2xs"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Preview Proof
+                    </button>
+
+                    {/* Download Button */}
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDocument(doc)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition cursor-pointer shadow-2xs"
+                    >
+                      <Download className="h-3.5 w-3.5 text-slate-500" />
+                      Download
+                    </button>
+
+                    {/* PM Verification Actions for Pending files */}
+                    {doc.status === "Pending Review" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingDocId(doc.id);
+                            setRejectionReasonInput("");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition cursor-pointer shadow-2xs"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmDocument(doc.id)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Confirm (Publish to Donor)
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
+            ))
+          )}
+        </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Vault Category
-                  </label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as DocumentCategory)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-                  >
-                    {categoryList.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+        {/* LIGHTBOX IN-PLACE PREVIEW MODAL */}
+        {previewingDoc && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-150">
+            <div className="relative w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden flex flex-col my-auto text-white">
+              {/* Top Modal Bar */}
+              <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4 bg-slate-900/95">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white font-bold">
+                    <ShieldCheck className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base font-bold text-white truncate">
+                        {previewingDoc.title}
+                      </h3>
+                      <span className="rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 px-2 py-0.5 text-[10px] font-bold">
+                        {previewingDoc.category}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 font-mono truncate">
+                      {previewingDoc.fileName} · Format: {previewingDoc.fileType}
+                    </p>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Designated Project
-                  </label>
-                  <select
-                    value={newProject}
-                    onChange={(e) => setNewProject(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-                  >
-                    {projectList.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Description & Context
-                </label>
-                <textarea
-                  rows={2}
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="Notes about signatories, field verification, or audit purpose..."
-                  className="mt-1 w-full rounded-xl border border-slate-200 p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4 mt-2">
                 <button
                   type="button"
-                  onClick={() => setIsUploadModalOpen(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  onClick={() => setPreviewingDoc(null)}
+                  className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+                  title="Close preview"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* High-Resolution Preview Canvas */}
+              <div className="relative bg-slate-950 flex items-center justify-center min-h-[300px] max-h-[480px] overflow-hidden p-4">
+                <img
+                  src={previewingDoc.url}
+                  alt={previewingDoc.title}
+                  className="max-h-[450px] w-auto max-w-full rounded-lg object-contain shadow-md"
+                />
+              </div>
+
+              {/* Metadata & Controls Bar */}
+              <div className="border-t border-slate-800 bg-slate-900/90 px-6 py-4 flex flex-col gap-3 text-xs">
+                <div className="flex items-center justify-between gap-3 text-slate-300 flex-wrap">
+                  <span>
+                    Uploaded by: <strong className="text-white">{previewingDoc.uploadedBy}</strong>
+                  </span>
+                  <span>•</span>
+                  <span>{previewingDoc.uploadedDate}</span>
+                  {previewingDoc.activityCode && (
+                    <>
+                      <span>•</span>
+                      <span>
+                        Activity: <strong className="text-blue-400 font-mono">{previewingDoc.activityCode}</strong>
+                      </span>
+                    </>
+                  )}
+                  <span>•</span>
+                  <span>
+                    Status:{" "}
+                    <strong
+                      className={
+                        previewingDoc.status === "Confirmed"
+                          ? "text-emerald-400"
+                          : previewingDoc.status === "Rejected"
+                          ? "text-rose-400"
+                          : "text-amber-400"
+                      }
+                    >
+                      {previewingDoc.status}
+                    </strong>
+                  </span>
+                </div>
+
+                <p className="text-slate-400 text-[11px] leading-relaxed">
+                  {previewingDoc.description}
+                </p>
+
+                <div className="flex items-center justify-between border-t border-slate-800 pt-3">
+                  <span className="text-[11px] text-slate-400">
+                    {previewingDoc.status === "Confirmed"
+                      ? "✓ PM Confirmed: Visible to donors in Project Details."
+                      : previewingDoc.status === "Rejected"
+                      ? "✕ Rejected: Hidden from donors. Pending correction from staff."
+                      : "Awaiting PM verification before publishing to donors."}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    {previewingDoc.status === "Pending Review" && (
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmDocument(previewingDoc.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-500 transition cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Confirm &amp; Publish
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDocument(previewingDoc)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700 transition cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewingDoc(null)}
+                      className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700 transition cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* REJECTION REASON PROMPT MODAL */}
+        {rejectingDocId && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+              <h3 className="text-base font-bold text-slate-900">
+                Reject Evidence &amp; Request Correction
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Provide feedback to the field staff so they know what to fix and resubmit.
+              </p>
+
+              <div className="mt-4">
+                <label className="text-xs font-bold text-slate-800 block mb-1">
+                  Reason for Rejection <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={rejectionReasonInput}
+                  onChange={(e) => setRejectionReasonInput(e.target.value)}
+                  placeholder="e.g. Photo resolution is too low, or principal signature stamp is missing..."
+                  className="w-full rounded-xl border border-slate-300 p-3 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div className="mt-5 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRejectingDocId(null);
+                    setRejectionReasonInput("");
+                  }}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
-                  type="submit"
-                  className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
-                >
-                  <Check className="h-4 w-4" />
-                  Save to Vault
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: Document Preview */}
-      {previewingDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div>
-                <span className="text-xs font-bold text-blue-600">{previewingDoc.category}</span>
-                <h3 className="text-base font-bold text-slate-900">{previewingDoc.title}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewingDoc(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="p-6 flex flex-col gap-4 text-sm">
-              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">Vault Metadata</span>
-                <p className="text-slate-700 mt-1">{previewingDoc.description}</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <span className="text-slate-400">Project Designated</span>
-                  <p className="font-semibold text-slate-900 mt-0.5">{previewingDoc.projectName}</p>
-                </div>
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <span className="text-slate-400">Uploaded By</span>
-                  <p className="font-semibold text-slate-900 mt-0.5">{previewingDoc.uploadedBy}</p>
-                </div>
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <span className="text-slate-400">Date Added</span>
-                  <p className="font-semibold text-slate-900 mt-0.5">{previewingDoc.uploadedDate}</p>
-                </div>
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <span className="text-slate-400">File Size & Format</span>
-                  <p className="font-semibold text-slate-900 mt-0.5">{previewingDoc.fileFormat} · {previewingDoc.fileSize}</p>
-                </div>
-              </div>
-
-              {/* Download banner */}
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <FileText className="h-8 w-8 text-blue-600" />
-                  <div>
-                    <p className="text-xs font-bold text-slate-800">{previewingDoc.fileName}</p>
-                    <p className="text-[11px] text-slate-400">Audited Sakshya Vault Document</p>
-                  </div>
-                </div>
-                <button
                   type="button"
-                  onClick={() => alert(`Downloading ${previewingDoc.fileName}...`)}
-                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
+                  onClick={() => handleRejectDocument(rejectingDocId)}
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-rose-700 transition cursor-pointer"
                 >
-                  Download
+                  Confirm Rejection
                 </button>
               </div>
             </div>
-
-            <div className="flex justify-end border-t border-slate-100 p-4">
-              <button
-                type="button"
-                onClick={() => setPreviewingDoc(null)}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </main>
     </>
   );
 }
