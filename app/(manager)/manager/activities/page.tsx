@@ -1,15 +1,22 @@
 "use client";
 
-import { useId, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   ListTodo,
   CheckCircle2,
   Clock,
   AlertCircle,
   Plus,
-  Search,
   RotateCcw,
-  UploadCloud,
   Edit3,
   Eye,
   X,
@@ -17,59 +24,169 @@ import {
   Check,
   User,
   FolderKanban,
-  FileCheck2,
   Target,
+  Search,
+  ArrowRight,
+  FileText,
+  ImageIcon,
+  Maximize2,
+  ChevronRight,
+  Filter,
+  Files,
+  Sparkles,
+  ShieldCheck,
 } from "lucide-react";
+import Link from "next/link";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import {
+  isAct3Confirmed,
+  setAct3Confirmed,
+  getStoredDocuments,
+  saveStoredDocuments,
+} from "@/lib/unified-evidence";
 
-export type ActivityStatus = "In Progress" | "Completed" | "Overdue" | "Pending";
+/* ------------------------------------------------------------------ */
+/* Types & Constants                                                   */
+/* ------------------------------------------------------------------ */
 
-export type ActivityEvidence = {
+export type ActivityStatus = "Completed" | "In Progress" | "Overdue" | "Pending";
+
+export type WorkUpdate = {
   id: string;
-  name: string;
-  fileSize: string;
-  uploadedAt: string;
-  uploadedBy: string;
-  type: string;
+  note: string;
+  submittedBy: string;
+  date: string;
+  status?: "Pending Review" | "Confirmed";
+  targetIncrement?: number;
 };
 
-export type Activity = {
+export type EvidenceItem = {
+  id: string;
+  title: string;
+  url: string;
+  caption: string;
+  timestamp: string;
+  location?: string;
+};
+
+export type HistoryItem = {
+  id: string;
+  date: string;
+  title: string;
+  description: string;
+};
+
+export type ActivityItem = {
   id: string;
   code: string;
   title: string;
   projectName: string;
-  projectCode: string;
   assignedStaff: string;
-  assignedStaffRole: string;
   startDate: string;
   dueDate: string;
-  progress: number;
+  linkedTarget: string;
   status: ActivityStatus;
-  targetMetric: string;
-  achievedMetric: string;
   description: string;
-  evidence: ActivityEvidence[];
+  workUpdates: WorkUpdate[];
+  evidencePhotos: EvidenceItem[];
+  history: HistoryItem[];
 };
 
-const initialActivities: Activity[] = [
+export const PROJECTS = [
+  "Rural Student Digital Literacy",
+  "Community Health & Nutrition Camp",
+  "Karnali Safe Drinking Water Initiative",
+  "Community Climate Resilient Farming",
+];
+
+export const STAFF_LIST = [
+  "Sita Sharma",
+  "Ramesh Thapa",
+  "Dr. Bishal Adhikari",
+  "Dipendra Shahi",
+  "Sunita Chaudhary",
+  "Pooja Gurung",
+];
+
+export const TARGETS_LIST = [
+  "Schools Equipped",
+  "Teachers Trained",
+  "Students Trained",
+  "Mothers Screened",
+  "Infants Receiving Nutrition Supplements",
+  "Community Health Volunteers Trained",
+  "Water Tap-Stands Constructed",
+  "Clean Water Household Connections",
+  "Water User Committees Active",
+  "Farmers Trained in Composting",
+  "Saplings Planted along Riverbanks",
+];
+
+// Initial 7 Activities: Exactly 5 unique staff, 2 In Progress, 1 Overdue, 3 Completed, 1 Pending
+const initialActivities: ActivityItem[] = [
   {
     id: "act-1",
     code: "ACT-01",
     title: "School Lab Computer Hardware Setup",
     projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
     assignedStaff: "Sita Sharma",
-    assignedStaffRole: "Project Lead",
-    startDate: "05 Jan 2026",
-    dueDate: "28 Feb 2026",
-    progress: 100,
+    startDate: "29 Jun",
+    dueDate: "28 Aug",
+    linkedTarget: "Schools Equipped",
     status: "Completed",
-    targetMetric: "12 schools equipped",
-    achievedMetric: "12 schools equipped",
-    description: "Install 120 refurbished desktop workstations, secure network hubs, and power backup UPS in designated rural schools.",
-    evidence: [
-      { id: "ev-1", name: "Installation_Handover_Receipts.pdf", fileSize: "3.2 MB", uploadedAt: "27 Feb 2026", uploadedBy: "Sita Sharma", type: "PDF" },
-      { id: "ev-2", name: "Lab_Classroom_Photos.zip", fileSize: "18.5 MB", uploadedAt: "28 Feb 2026", uploadedBy: "Sita Sharma", type: "Images" },
+    description:
+      "Procure and deploy 10 desktop computers, local server rack, and educational software terminals in Shree Saraswati Secondary School.",
+    workUpdates: [
+      {
+        id: "w-1",
+        note: "Delivered 10 desktop units, installed local server rack, and tested local offline digital library modules.",
+        submittedBy: "Sita Sharma",
+        date: "28 Aug 2026",
+      },
+    ],
+    evidencePhotos: [
+      {
+        id: "e-1a",
+        title: "School Lab Server & Desktop Setup",
+        url: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=900&q=80",
+        caption: "Installed 10 desktop terminals and local server in Nuwakot school lab.",
+        timestamp: "28 Aug 2026 · Nuwakot Secondary School",
+        location: "Bidur, Nuwakot",
+      },
+      {
+        id: "e-1b",
+        title: "Signed Delivery & Handover Note",
+        url: "https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=900&q=80",
+        caption: "Principal handover sign-off and inventory certificate.",
+        timestamp: "28 Aug 2026",
+        location: "Principal Office",
+      },
+    ],
+    history: [
+      {
+        id: "h-1",
+        date: "29 Jun 2026",
+        title: "Activity Created",
+        description: "Activity planned and assigned to Sita Sharma by Project Manager.",
+      },
+      {
+        id: "h-2",
+        date: "15 Jul 2026",
+        title: "Hardware Dispatched",
+        description: "Computer hardware terminals dispatched from Kathmandu warehouse to Nuwakot.",
+      },
+      {
+        id: "h-3",
+        date: "28 Aug 2026",
+        title: "Installation Completed",
+        description: "Staff completed hardware installation and submitted 2 verification photos.",
+      },
+      {
+        id: "h-4",
+        date: "29 Aug 2026",
+        title: "PM Verified",
+        description: "Project Manager inspected proof photos and marked activity Completed.",
+      },
     ],
   },
   {
@@ -77,352 +194,760 @@ const initialActivities: Activity[] = [
     code: "ACT-02",
     title: "Trainer Training for Rural School Teachers",
     projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
     assignedStaff: "Ramesh Thapa",
-    assignedStaffRole: "Lead Educator",
-    startDate: "01 Mar 2026",
-    dueDate: "30 Apr 2026",
-    progress: 85,
+    startDate: "27 Sep",
+    dueDate: "16 Dec",
+    linkedTarget: "Teachers Trained",
     status: "In Progress",
-    targetMetric: "45 teachers trained",
-    achievedMetric: "38 teachers trained",
-    description: "Conduct 4-day intensive pedagogy workshops on digital curriculum, scratch programming, and computer troubleshooting for local teachers.",
-    evidence: [
-      { id: "ev-3", name: "Teacher_Attendance_Roster_Batch1.pdf", fileSize: "1.4 MB", uploadedAt: "15 Apr 2026", uploadedBy: "Ramesh Thapa", type: "PDF" },
+    description:
+      "Conduct training workshops for school teachers to independently deliver digital literacy and basic coding curriculum to students.",
+    workUpdates: [
+      {
+        id: "w-2",
+        note: "Phase 1 practical teacher pedagogy sessions completed with 18 local teachers from 6 schools.",
+        submittedBy: "Ramesh Thapa",
+        date: "20 Nov 2026",
+      },
+    ],
+    evidencePhotos: [
+      {
+        id: "e-2a",
+        title: "Teacher Training Workshop Session",
+        url: "https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=900&q=80",
+        caption: "Hands-on pedagogy training delivered to Nuwakot mathematics and science teachers.",
+        timestamp: "20 Nov 2026 · Trishuli Training Center",
+        location: "Trishuli, Nuwakot",
+      },
+    ],
+    history: [
+      {
+        id: "h-5",
+        date: "27 Sep 2026",
+        title: "Activity Created",
+        description: "Activity planned and assigned to Ramesh Thapa by Project Manager.",
+      },
+      {
+        id: "h-6",
+        date: "15 Oct 2026",
+        title: "Curriculum Finalized",
+        description: "Nepali digital education guide manuals printed for teachers.",
+      },
+      {
+        id: "h-7",
+        date: "20 Nov 2026",
+        title: "Phase 1 Complete",
+        description: "Teacher batch 1 completed practical workshops.",
+      },
     ],
   },
   {
     id: "act-3",
     code: "ACT-03",
-    title: "Maternal Health Screening Camp - Stage 1",
-    projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    assignedStaff: "Dr. Bishal Adhikari",
-    assignedStaffRole: "Field Health Officer",
-    startDate: "15 Feb 2026",
-    dueDate: "15 Mar 2026",
-    progress: 100,
-    status: "Completed",
-    targetMetric: "500 mothers screened",
-    achievedMetric: "520 mothers screened",
-    description: "Free ante-natal screening, iron tablet distribution, and nutrition awareness counselling across 6 village development wards.",
-    evidence: [
-      { id: "ev-4", name: "Health_Camp_Patient_Summary_Pokhara.pdf", fileSize: "2.8 MB", uploadedAt: "16 Mar 2026", uploadedBy: "Dr. Bishal Adhikari", type: "PDF" },
+    title: "Hands-on Student Coding & Literacy Classes",
+    projectName: "Rural Student Digital Literacy",
+    assignedStaff: "Ramesh Thapa",
+    startDate: "10 Jan",
+    dueDate: "30 Apr",
+    linkedTarget: "Students Trained",
+    status: "In Progress",
+    description:
+      "Deliver weekly classroom practical computer logic and digital typing classes for Grade-8 students in participating schools.",
+    workUpdates: [
+      {
+        id: "w-3",
+        note: "Weekly student lab classes ongoing across 4 schools. 24 students per class actively practicing basic spreadsheets and documents.",
+        submittedBy: "Ramesh Thapa",
+        date: "Today at 10:30 AM",
+        status: "Pending Review",
+        targetIncrement: 50,
+      },
+    ],
+    evidencePhotos: [
+      {
+        id: "e-3a",
+        title: "Classroom Hands-on Computer Session Field Photo",
+        url: "https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=900&q=80",
+        caption: "Students actively practicing spreadsheets and typing in lab session 4.",
+        timestamp: "Today at 10:45 AM · Nuwakot Secondary School",
+        location: "Bidur, Nuwakot",
+      },
+      {
+        id: "e-3b",
+        title: "Grade-8 Computer Logic Practical Class Attendance Sheet",
+        url: "https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=900&q=80",
+        caption: "Attendance ledger for 24 Grade-8 students certified by instructor.",
+        timestamp: "Today at 10:30 AM · Lab 2",
+        location: "Bidur, Nuwakot",
+      },
+    ],
+    history: [
+      {
+        id: "h-8",
+        date: "10 Jan 2026",
+        title: "Classes Commenced",
+        description: "Student semester practical classes initiated in 4 schools.",
+      },
+      {
+        id: "h-9",
+        date: "Today",
+        title: "Staff Work Update & Field Evidence Uploaded",
+        description: "Ramesh Thapa submitted practical classes progress note (+50 students) and 2 verification photos awaiting PM review.",
+      },
     ],
   },
   {
     id: "act-4",
     code: "ACT-04",
-    title: "Medical Supplies Distribution & Logistics",
+    title: "Community Maternal Health Screening Camp - Phase 1",
     projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    assignedStaff: "Pooja Gurung",
-    assignedStaffRole: "Logistics Coordinator",
-    startDate: "10 Mar 2026",
-    dueDate: "25 Apr 2026",
-    progress: 40,
-    status: "Overdue",
-    targetMetric: "1,200 nutrition packages delivered",
-    achievedMetric: "480 packages delivered",
-    description: "Procurement, custom packaging, and field distribution of nutritional supplements and sanitary kits to remote ward clinics.",
-    evidence: [],
+    assignedStaff: "Dr. Bishal Adhikari",
+    startDate: "15 Jan",
+    dueDate: "15 Feb",
+    linkedTarget: "Mothers Screened",
+    status: "Completed",
+    description:
+      "Organize community rural mobile health camps to screen vital maternal vitals, hemoglobin levels, and nutritional health.",
+    workUpdates: [
+      {
+        id: "w-4",
+        note: "Conducted 3 health camp days across Benighat rural clinics. Vital screenings and consultations successfully delivered.",
+        submittedBy: "Dr. Bishal Adhikari",
+        date: "15 Feb 2026",
+      },
+    ],
+    evidencePhotos: [
+      {
+        id: "e-4a",
+        title: "Maternal Clinical Screening Camp",
+        url: "https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=900&q=80",
+        caption: "Expectant mothers screening camp conducted in Dhading rural clinic.",
+        timestamp: "14 Feb 2026 · Benighat Health Post",
+        location: "Benighat, Dhading",
+      },
+    ],
+    history: [
+      {
+        id: "h-10",
+        date: "15 Jan 2026",
+        title: "Activity Created",
+        description: "Medical camp planned and assigned to Dr. Bishal Adhikari.",
+      },
+      {
+        id: "h-11",
+        date: "15 Feb 2026",
+        title: "Camps Completed",
+        description: "All scheduled clinics completed with full patient logbook.",
+      },
+    ],
   },
   {
     id: "act-5",
     code: "ACT-05",
-    title: "Agro-forestry Seedling Distribution",
-    projectName: "Community Climate Resilient Farming",
-    projectCode: "PRJ-003",
-    assignedStaff: "Sunita Chaudhary",
-    assignedStaffRole: "Agronomist",
-    startDate: "01 Mar 2026",
-    dueDate: "15 May 2026",
-    progress: 60,
-    status: "In Progress",
-    targetMetric: "15,000 saplings planted",
-    achievedMetric: "9,000 saplings planted",
-    description: "Distribution of drought-tolerant and soil-binding seedlings to participating farming cooperatives in flood-prone riverbanks.",
-    evidence: [
-      { id: "ev-5", name: "Seedling_Nursery_Verification.pdf", fileSize: "4.1 MB", uploadedAt: "05 Apr 2026", uploadedBy: "Sunita Chaudhary", type: "PDF" },
+    title: "Gravity Drinking Water Pipe Line Trenching & Fitting",
+    projectName: "Karnali Safe Drinking Water Initiative",
+    assignedStaff: "Dipendra Shahi",
+    startDate: "01 Nov",
+    dueDate: "15 Jan",
+    linkedTarget: "Clean Water Household Connections",
+    status: "Overdue",
+    description:
+      "Excavate mountain pipeline trench and fit HDPE gravity water supply pipes from the main mountain spring to village ward distribution hubs.",
+    workUpdates: [
+      {
+        id: "w-5",
+        note: "Winter sub-zero temperatures and rocky slope required rock-blasting permits. 400m remaining pipeline trenching resuming this week.",
+        submittedBy: "Dipendra Shahi",
+        date: "25 Jan 2026",
+      },
+    ],
+    evidencePhotos: [
+      {
+        id: "e-5a",
+        title: "Mountain Trench & Pipe Alignment",
+        url: "https://images.unsplash.com/photo-1541888946425-d0fbb18615f8?auto=format&fit=crop&w=900&q=80",
+        caption: "Gravity supply pipeline trench along mountain ridge in Surkhet.",
+        timestamp: "24 Jan 2026 · Ward-4 Ridge",
+        location: "Birendranagar, Surkhet",
+      },
+    ],
+    history: [
+      {
+        id: "h-12",
+        date: "01 Nov 2026",
+        title: "Trenching Begun",
+        description: "Local labor mobilized for mountain pipe trenching.",
+      },
+      {
+        id: "h-13",
+        date: "15 Jan 2026",
+        title: "Deadline Passed",
+        description: "Due date passed due to ground freezing; activity marked Overdue by system.",
+      },
     ],
   },
   {
     id: "act-6",
     code: "ACT-06",
-    title: "Water Quality Testing & Community Handover",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    assignedStaff: "Dipendra Shahi",
-    assignedStaffRole: "Regional Engineer",
-    startDate: "01 Jan 2026",
-    dueDate: "20 Feb 2026",
-    progress: 100,
+    title: "Bio-composting Workshop & Cooperative Farmer Training",
+    projectName: "Community Climate Resilient Farming",
+    assignedStaff: "Sunita Chaudhary",
+    startDate: "05 Feb",
+    dueDate: "28 Feb",
+    linkedTarget: "Farmers Trained in Composting",
     status: "Completed",
-    targetMetric: "24 water taps lab tested",
-    achievedMetric: "24 water taps certified",
-    description: "Comprehensive microbiological and chemical water test certification, followed by formal community management committee handover.",
-    evidence: [
-      { id: "ev-6", name: "Lab_Test_Certificates_Jumla.pdf", fileSize: "5.1 MB", uploadedAt: "19 Feb 2026", uploadedBy: "Dipendra Shahi", type: "PDF" },
+    description:
+      "Deliver interactive field workshops teaching smallholder farmers organic composting and bio-fertilizer production techniques.",
+    workUpdates: [
+      {
+        id: "w-6",
+        note: "Delivered 2-day practical workshop for 40 smallholder farmers in Kailali. Completed demonstrations on 3 bio-compost pits.",
+        submittedBy: "Sunita Chaudhary",
+        date: "28 Feb 2026",
+      },
+    ],
+    evidencePhotos: [
+      {
+        id: "e-6a",
+        title: "Farmers Cooperative Composting Pit",
+        url: "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=900&q=80",
+        caption: "Farmer group learning practical bio-compost pit layering and nitrogen balancing.",
+        timestamp: "27 Feb 2026 · Kailali Agriculture Center",
+        location: "Dhangadhi, Kailali",
+      },
+    ],
+    history: [
+      {
+        id: "h-14",
+        date: "05 Feb 2026",
+        title: "Activity Initiated",
+        description: "Activity assigned to Sunita Chaudhary by PM.",
+      },
+      {
+        id: "h-15",
+        date: "28 Feb 2026",
+        title: "Work Completed",
+        description: "Workshops completed, participant list signed, and photos verified.",
+      },
     ],
   },
   {
     id: "act-7",
     code: "ACT-07",
-    title: "Youth Digital Freelancing Skill Bootcamp",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    assignedStaff: "Sita Sharma",
-    assignedStaffRole: "Project Lead",
-    startDate: "15 May 2026",
-    dueDate: "25 Jun 2026",
-    progress: 0,
+    title: "Riverbank Bamboo & Fodder Seedling Plantation",
+    projectName: "Community Climate Resilient Farming",
+    assignedStaff: "Sunita Chaudhary",
+    startDate: "01 Jul",
+    dueDate: "30 Aug",
+    linkedTarget: "Saplings Planted along Riverbanks",
     status: "Pending",
-    targetMetric: "80 students graduated",
-    achievedMetric: "0 completed",
-    description: "Evening advanced bootcamp covering basics of web design, remote freelancing platforms, and client communication.",
-    evidence: [],
+    description:
+      "Procure native bamboo saplings and soil-binding grass seedlings to plant along flood-prone riverbanks before monsoon runoff.",
+    workUpdates: [],
+    evidencePhotos: [],
+    history: [
+      {
+        id: "h-16",
+        date: "10 Feb 2026",
+        title: "Activity Scheduled",
+        description: "Pre-monsoon activity planned and linked to Riverbank Stabilization target.",
+      },
+    ],
   },
 ];
 
-const statusStyles: Record<ActivityStatus, { badge: string; dot: string; bar: string }> = {
-  Completed: {
-    badge: "bg-blue-50 text-blue-700 border-blue-200/60",
-    dot: "bg-blue-600",
-    bar: "bg-blue-600",
-  },
-  "In Progress": {
-    badge: "bg-emerald-50 text-emerald-700 border-emerald-200/60",
-    dot: "bg-emerald-500",
-    bar: "bg-emerald-500",
-  },
-  Overdue: {
-    badge: "bg-rose-50 text-rose-700 border-rose-200/60",
-    dot: "bg-rose-500",
-    bar: "bg-rose-500",
-  },
-  Pending: {
-    badge: "bg-amber-50 text-amber-700 border-amber-200/60",
-    dot: "bg-amber-500",
-    bar: "bg-amber-500",
-  },
-};
+const inputCls =
+  "mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100";
+const labelCls = "text-xs font-bold text-slate-700 uppercase tracking-wide";
+
+/* ------------------------------------------------------------------ */
+/* Accessible Modal Shell                                             */
+/* ------------------------------------------------------------------ */
+
+const FOCUSABLE =
+  'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+function Modal({
+  title,
+  subtitle,
+  onClose,
+  maxWidth = "max-w-lg",
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  maxWidth?: string;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    panelRef.current?.focus();
+    return () => previous?.focus();
+  }, []);
+
+  function handleKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== "Tab" || !panelRef.current) return;
+    const items = Array.from(
+      panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)
+    ).filter((el) => !el.hasAttribute("disabled"));
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === panelRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
+        className={`flex max-h-[92vh] w-full ${maxWidth} flex-col rounded-2xl bg-white shadow-2xl outline-none`}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
+          <div>
+            <h3 id={titleId} className="text-base font-bold text-slate-900">
+              {title}
+            </h3>
+            {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Main Activities Page Component                                     */
+/* ------------------------------------------------------------------ */
 
 export default function ActivitiesPage() {
-  const statusFilterId = useId();
-  const projectFilterId = useId();
+  const [activities, setActivities] = useState<ActivityItem[]>(initialActivities);
+  const [projectsList, setProjectsList] = useState<string[]>(PROJECTS);
 
-  const [activities, setActivities] = useState<Activity[]>(initialActivities);
+  // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState<"All" | ActivityStatus>("All");
-  const [selectedProject, setSelectedProject] = useState("All");
+  const [filterProject, setFilterProject] = useState("All Projects");
+  const [filterStaff, setFilterStaff] = useState("All Staff");
+  const [filterStatus, setFilterStatus] = useState("All Status");
 
   // Modals state
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [updatingActivity, setUpdatingActivity] = useState<Activity | null>(null);
-  const [evidenceActivity, setEvidenceActivity] = useState<Activity | null>(null);
-  const [viewingActivity, setViewingActivity] = useState<Activity | null>(null);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [viewingActivity, setViewingActivity] = useState<ActivityItem | null>(null);
+  const [editingActivity, setEditingActivity] = useState<ActivityItem | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<EvidenceItem | null>(null);
+  const [notification, setNotification] = useState<{
+    type: "success" | "warn";
+    message: string;
+  } | null>(null);
 
-  // Form state: Create Activity
-  const [newTitle, setNewTitle] = useState("");
-  const [newProject, setNewProject] = useState("Rural Student Digital Literacy");
-  const [newStaff, setNewStaff] = useState("Sita Sharma");
-  const [newStaffRole, setNewStaffRole] = useState("Project Lead");
-  const [newStartDate, setNewStartDate] = useState("01 Jun 2026");
-  const [newDueDate, setNewDueDate] = useState("30 Jun 2026");
-  const [newTargetMetric, setNewTargetMetric] = useState("50 participants");
-  const [newDescription, setNewDescription] = useState("");
+  // Sync if ACT-03 was already confirmed in session
+  useEffect(() => {
+    if (isAct3Confirmed()) {
+      setActivities((prev) =>
+        prev.map((a) =>
+          a.id === "act-3"
+            ? {
+                ...a,
+                workUpdates: a.workUpdates.map((w) =>
+                  w.id === "w-3" ? { ...w, status: "Confirmed" as const } : w
+                ),
+              }
+            : a
+        )
+      );
+    }
+  }, []);
 
-  // Form state: Update Progress
-  const [updatedProgress, setUpdatedProgress] = useState(0);
-  const [updatedStatus, setUpdatedStatus] = useState<ActivityStatus>("In Progress");
-  const [updatedAchievedMetric, setUpdatedAchievedMetric] = useState("");
+  function handleConfirmWorkUpdate(actId: string, updateId: string) {
+    const act = activities.find((a) => a.id === actId);
+    if (!act) return;
 
-  // Form state: Upload Evidence Simulator
-  const [uploadFileName, setUploadFileName] = useState("");
-  const [uploadFileType, setUploadFileType] = useState("PDF");
-
-  // Summary Metrics
-  const totalActivities = activities.length;
-  const completedActivities = activities.filter((a) => a.status === "Completed").length;
-  const inProgressActivities = activities.filter((a) => a.status === "In Progress").length;
-  const overdueActivities = activities.filter((a) => a.status === "Overdue").length;
-
-  // Unique project names for filter
-  const projectOptions = Array.from(new Set(activities.map((a) => a.projectName)));
-
-  // Filtered Activities
-  const filteredActivities = activities.filter((act) => {
-    const matchesSearch =
-      searchQuery.trim() === "" ||
-      act.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      act.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      act.projectName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      act.assignedStaff.toLowerCase().includes(searchQuery.toLowerCase());
-
-    const matchesStatus = selectedStatus === "All" || act.status === selectedStatus;
-    const matchesProject = selectedProject === "All" || act.projectName === selectedProject;
-
-    return matchesSearch && matchesStatus && matchesProject;
-  });
-
-  // Handle Create Activity
-  function handleCreateActivity(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim()) return;
-
-    const newCode = `ACT-0${activities.length + 1}`;
-    const created: Activity = {
-      id: `act-${Date.now()}`,
-      code: newCode,
-      title: newTitle.trim(),
-      projectName: newProject,
-      projectCode: "PRJ-001",
-      assignedStaff: newStaff.trim() || "Sita Sharma",
-      assignedStaffRole: newStaffRole.trim() || "Field Officer",
-      startDate: newStartDate,
-      dueDate: newDueDate,
-      progress: 0,
-      status: "Pending",
-      targetMetric: newTargetMetric.trim() || "Target metric",
-      achievedMetric: "0 completed",
-      description: newDescription.trim() || "New project activity operational task.",
-      evidence: [],
-    };
-
-    setActivities([created, ...activities]);
-    setIsCreateModalOpen(false);
-    setNewTitle("");
-    setNewDescription("");
-    setNewTargetMetric("50 participants");
-  }
-
-  // Open Update Progress Modal
-  function handleOpenUpdateModal(act: Activity) {
-    setUpdatingActivity(act);
-    setUpdatedProgress(act.progress);
-    setUpdatedStatus(act.status);
-    setUpdatedAchievedMetric(act.achievedMetric);
-  }
-
-  // Save Progress Update
-  function handleSaveProgress(e: React.FormEvent) {
-    e.preventDefault();
-    if (!updatingActivity) return;
-
-    let computedStatus = updatedStatus;
-    if (updatedProgress === 100) {
-      computedStatus = "Completed";
+    if (act.code === "ACT-03") {
+      setAct3Confirmed(true);
+      const docs = getStoredDocuments();
+      const updatedDocs = docs.map((d) =>
+        d.id === "doc-field-6" || d.id === "doc-field-7"
+          ? { ...d, status: "Confirmed" as const, confirmedAt: "Today by PM" }
+          : d
+      );
+      saveStoredDocuments(updatedDocs);
     }
 
+    const newHistoryItem: HistoryItem = {
+      id: `h-verified-${Date.now()}`,
+      date: "Today",
+      title: "PM Verified & Published Evidence",
+      description: `Project Manager verified staff work update. Linked target (${act.linkedTarget}) actual updated in Target vs Actual, and ${act.evidencePhotos.length} proof photos automatically published to Documents under 'Field Verification & Evidence' for donor visibility.`,
+    };
+
     setActivities((prev) =>
-      prev.map((act) =>
-        act.id === updatingActivity.id
+      prev.map((a) =>
+        a.id === actId
           ? {
-              ...act,
-              progress: Number(updatedProgress),
-              status: computedStatus,
-              achievedMetric: updatedAchievedMetric || act.achievedMetric,
+              ...a,
+              workUpdates: a.workUpdates.map((w) =>
+                w.id === updateId ? { ...w, status: "Confirmed" as const } : w
+              ),
+              history: [newHistoryItem, ...a.history],
             }
-          : act
+          : a
       )
     );
 
-    setUpdatingActivity(null);
+    if (viewingActivity && viewingActivity.id === actId) {
+      setViewingActivity({
+        ...viewingActivity,
+        workUpdates: viewingActivity.workUpdates.map((w) =>
+          w.id === updateId ? { ...w, status: "Confirmed" as const } : w
+        ),
+        history: [newHistoryItem, ...viewingActivity.history],
+      });
+    }
+
+    setNotification({
+      type: "success",
+      message: `Staff work update confirmed! Linked target (${act.linkedTarget}) updated in Target vs Actual, and verified evidence has been automatically published to Documents ('Field Verification & Evidence') and visible to donors in Project Details.`,
+    });
   }
 
-  // Open Evidence Modal
-  function handleOpenEvidenceModal(act: Activity) {
-    setEvidenceActivity(act);
-    setUploadFileName("");
-  }
+  // New Activity Form State (supports choosing existing or adding new project)
+  const [isCreatingNewProject, setIsCreatingNewProject] = useState(false);
+  const [newProjectNameInput, setNewProjectNameInput] = useState("");
+  const [newProject, setNewProject] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newLinkedTarget, setNewLinkedTarget] = useState(TARGETS_LIST[0]);
+  const [newStaff, setNewStaff] = useState(STAFF_LIST[0]);
+  const [newStartDate, setNewStartDate] = useState("01 Jun");
+  const [newDueDate, setNewDueDate] = useState("30 Jul");
+  const [formError, setFormError] = useState("");
 
-  // Add Evidence File
-  function handleAddEvidence(e: React.FormEvent) {
+  // Summary Cards Metrics (Strictly: Total: 7, Assigned Staff: 5, In Progress: 2, Overdue: 1)
+  const totalActivities = activities.length;
+  const assignedStaffCount = useMemo(() => {
+    return new Set(activities.map((a) => a.assignedStaff)).size;
+  }, [activities]);
+  const inProgressCount = useMemo(() => {
+    return activities.filter((a) => a.status === "In Progress").length;
+  }, [activities]);
+  const overdueCount = useMemo(() => {
+    return activities.filter((a) => a.status === "Overdue").length;
+  }, [activities]);
+
+  // Filtered Activities
+  const filteredActivities = useMemo(() => {
+    return activities.filter((item) => {
+      // Search matches activity name, code, project, or staff
+      const query = searchQuery.toLowerCase().trim();
+      const matchSearch =
+        !query ||
+        item.title.toLowerCase().includes(query) ||
+        item.code.toLowerCase().includes(query) ||
+        item.projectName.toLowerCase().includes(query) ||
+        item.assignedStaff.toLowerCase().includes(query);
+
+      // Project filter
+      const matchProject =
+        filterProject === "All Projects" || item.projectName === filterProject;
+
+      // Staff filter
+      const matchStaff =
+        filterStaff === "All Staff" || item.assignedStaff === filterStaff;
+
+      // Status filter
+      const matchStatus =
+        filterStatus === "All Status" || item.status === filterStatus;
+
+      return matchSearch && matchProject && matchStaff && matchStatus;
+    });
+  }, [activities, searchQuery, filterProject, filterStaff, filterStatus]);
+
+  function handleCreateActivity(e: FormEvent) {
     e.preventDefault();
-    if (!evidenceActivity || !uploadFileName.trim()) return;
+    const finalProject = isCreatingNewProject ? newProjectNameInput.trim() : newProject.trim();
 
-    const newEvidenceItem: ActivityEvidence = {
-      id: `ev-${Date.now()}`,
-      name: uploadFileName.endsWith(`.${uploadFileType.toLowerCase()}`)
-        ? uploadFileName
-        : `${uploadFileName}.${uploadFileType.toLowerCase() === "images" ? "zip" : "pdf"}`,
-      fileSize: "2.4 MB",
-      uploadedAt: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-      uploadedBy: "Project Manager",
-      type: uploadFileType,
+    if (!finalProject) {
+      return setFormError("Please choose or enter a project.");
+    }
+    if (!newTitle.trim()) {
+      return setFormError("Activity name is required.");
+    }
+    if (!newStaff.trim()) {
+      return setFormError("Please select an assigned staff member.");
+    }
+
+    // If a new project was typed, add to projectsList dynamically
+    if (isCreatingNewProject && !projectsList.includes(finalProject)) {
+      setProjectsList((prev) => [...prev, finalProject]);
+    }
+
+    const newCode = `ACT-0${activities.length + 1}`;
+    const newAct: ActivityItem = {
+      id: `act-${Date.now()}`,
+      code: newCode,
+      title: newTitle.trim(),
+      projectName: finalProject,
+      assignedStaff: newStaff,
+      startDate: newStartDate.trim() || "01 Jun",
+      dueDate: newDueDate.trim() || "30 Jul",
+      linkedTarget: newLinkedTarget || "General Activity",
+      status: "In Progress",
+      description:
+        newDescription.trim() ||
+        "Project operational activity configured by Project Manager.",
+      workUpdates: [],
+      evidencePhotos: [],
+      history: [
+        {
+          id: `h-${Date.now()}`,
+          date: "Today",
+          title: "Activity Created",
+          description: `Planned under ${finalProject} and assigned to ${newStaff} by Project Manager.`,
+        },
+      ],
     };
 
+    setActivities([newAct, ...activities]);
+    setIsAddModalOpen(false);
+    setNewTitle("");
+    setNewDescription("");
+    setNewProjectNameInput("");
+    setIsCreatingNewProject(false);
+    setFormError("");
+  }
+
+  function handleSaveEditActivity(e: FormEvent) {
+    e.preventDefault();
+    if (!editingActivity) return;
+
+    setActivities((prev) =>
+      prev.map((act) => (act.id === editingActivity.id ? editingActivity : act))
+    );
+
+    if (viewingActivity && viewingActivity.id === editingActivity.id) {
+      setViewingActivity(editingActivity);
+    }
+    setEditingActivity(null);
+  }
+
+  function handleQuickStatusChange(actId: string, newStatus: ActivityStatus) {
     setActivities((prev) =>
       prev.map((act) => {
-        if (act.id === evidenceActivity.id) {
-          const updated = {
-            ...act,
-            evidence: [newEvidenceItem, ...act.evidence],
-          };
-          setEvidenceActivity(updated);
+        if (act.id === actId) {
+          const updated = { ...act, status: newStatus };
+          if (viewingActivity && viewingActivity.id === actId) {
+            setViewingActivity(updated);
+          }
           return updated;
         }
         return act;
       })
     );
-
-    setUploadFileName("");
   }
 
   return (
     <>
+      {/* 1. Header with TopBar */}
       <ManagerTopBar
-        title="Project Activities"
-        subtitle="Track execution milestones, staff allocations, targets, and field evidence"
-        searchPlaceholder="Search activities by title, code, staff, or project..."
-        onSearch={setSearchQuery}
+        title="Activities"
+        subtitle="Manage project activities and staff assignments."
       />
 
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
-        {/* Top 4 Summary Cards */}
+        {/* Top Header Row with PM Badge and + Add Activity Button */}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
+              Activities
+            </h2>
+            <p className="text-xs font-semibold text-slate-500 mt-0.5">
+              Manage project activities and staff assignments.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 self-start sm:self-auto">
+            {/* PM Role Badge */}
+            <div className="flex items-center gap-2 rounded-xl bg-slate-100 border border-slate-200/80 px-3 py-2 text-xs font-bold text-slate-700">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-[10px] font-black text-white">
+                PM
+              </span>
+              <span>Project Manager</span>
+            </div>
+
+            {/* + Add Activity Button (Single Plus Icon) */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsCreatingNewProject(false);
+                setNewProjectNameInput("");
+                setNewProject(filterProject !== "All Projects" ? filterProject : "");
+                setFormError("");
+                setIsAddModalOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4.5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 transition cursor-pointer shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              Add Activity
+            </button>
+          </div>
+        </div>
+
+        {/* Notification Toast Banner */}
+        {notification && (
+          <div
+            className={`flex items-start justify-between gap-3 rounded-2xl border p-4 shadow-sm animate-in fade-in ${
+              notification.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                : "border-amber-200 bg-amber-50 text-amber-950"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white ${
+                  notification.type === "success" ? "bg-emerald-600" : "bg-amber-600"
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+              </span>
+              <p className="text-xs font-semibold leading-relaxed">{notification.message}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotification(null)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/50 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Unified Evidence Flow Architecture Callout */}
+        <div className="rounded-2xl border border-blue-200/80 bg-gradient-to-r from-blue-50/70 via-white to-blue-50/40 p-4.5 shadow-xs">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white font-bold">
+                <Sparkles className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="font-bold text-slate-950">
+                  Integrated Activity Evidence & Results Flow
+                </p>
+                <p className="text-slate-600 mt-0.5 leading-relaxed">
+                  Field staff upload work notes and photos here. When you confirm an activity update, 
+                  the actual count is automatically updated in <strong>Target vs Actual</strong> and confirmed 
+                  proof is published to <strong>Documents Hub ("Field Verification & Evidence")</strong> for donor visibility.
+                </p>
+              </div>
+            </div>
+
+            <Link
+              href="/manager/documents"
+              className="inline-flex items-center gap-1.5 self-start md:self-auto rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs shrink-0"
+            >
+              <Files className="h-3.5 w-3.5 text-blue-600" />
+              Documents Hub
+            </Link>
+          </div>
+        </div>
+
+        {/* 2. Four Summary Cards (Total: 7, Assigned Staff: 5, In Progress: 2, Overdue: 1) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* Card 1: Total Activities */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Activities</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{totalActivities}</span>
-              <span className="text-xs text-slate-400">Scheduled across all projects</span>
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                Total Activities
+              </span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                {totalActivities}
+              </span>
+              <span className="text-xs text-slate-400 truncate">
+                Operational field tasks
+              </span>
             </div>
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
               <ListTodo className="h-5 w-5" />
             </span>
           </div>
 
-          {/* Card 2: Completed */}
+          {/* Card 2: Assigned Staff */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Completed</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{completedActivities}</span>
-              <span className="text-xs text-blue-600 font-medium">Verified with field reports</span>
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-semibold text-blue-700 uppercase tracking-wide">
+                Assigned Staff
+              </span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                {assignedStaffCount}
+              </span>
+              <span className="text-xs text-blue-600 font-medium truncate">
+                Field & technical officers
+              </span>
             </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 border border-blue-100">
-              <CheckCircle2 className="h-5 w-5" />
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
+              <User className="h-5 w-5" />
             </span>
           </div>
 
           {/* Card 3: In Progress */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">In Progress</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{inProgressActivities}</span>
-              <span className="text-xs text-emerald-600 font-medium">Currently active in field</span>
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
+                In Progress
+              </span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                {inProgressCount}
+              </span>
+              <span className="text-xs text-amber-600 font-medium truncate">
+                Actively executing
+              </span>
             </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
               <Clock className="h-5 w-5" />
             </span>
           </div>
 
-          {/* Card 4: Overdue / Critical */}
+          {/* Card 4: Overdue */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Overdue / Delayed</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{overdueActivities}</span>
-              <span className="text-xs text-rose-500 font-medium">Requires supervisor attention</span>
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-semibold text-rose-700 uppercase tracking-wide">
+                Overdue
+              </span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                {overdueCount}
+              </span>
             </div>
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
               <AlertCircle className="h-5 w-5" />
@@ -430,688 +955,861 @@ export default function ActivitiesPage() {
           </div>
         </div>
 
-        {/* Action Toolbar */}
-        <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-1 flex-wrap items-center gap-3">
-            {/* Search Input */}
-            <div className="relative min-w-[240px] flex-1 max-w-md">
-              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Filter activities, staff, project..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 transition"
-              />
+        {/* 3. Search and Filters Row */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          {/* Search Box */}
+          <div className="relative flex-1 min-w-[260px]">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search activity name / project / staff..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-3.5 py-2 text-xs font-medium text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+
+          {/* Dropdown Filters (Project, Staff, Status) */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Project Filter */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 hidden sm:inline">Project:</span>
+              <select
+                value={filterProject}
+                onChange={(e) => setFilterProject(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+              >
+                <option value="All Projects">All Projects ⌄</option>
+                {projectsList.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {/* Status Dropdown */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={statusFilterId} className="text-xs font-semibold text-slate-500">
-                Status:
-              </label>
+            {/* Staff Filter */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 hidden sm:inline">Staff:</span>
               <select
-                id={statusFilterId}
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value as "All" | ActivityStatus)}
-                aria-label="Filter activities by status"
-                className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+                value={filterStaff}
+                onChange={(e) => setFilterStaff(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
               >
-                <option value="All">All Statuses</option>
+                <option value="All Staff">All Staff ⌄</option>
+                {STAFF_LIST.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Status Filter */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 hidden sm:inline">Status:</span>
+              <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+              >
+                <option value="All Status">All Status ⌄</option>
                 <option value="In Progress">In Progress</option>
                 <option value="Completed">Completed</option>
                 <option value="Overdue">Overdue</option>
                 <option value="Pending">Pending</option>
               </select>
             </div>
-
-            {/* Project Filter */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={projectFilterId} className="text-xs font-semibold text-slate-500">
-                Project:
-              </label>
-              <select
-                id={projectFilterId}
-                value={selectedProject}
-                onChange={(e) => setSelectedProject(e.target.value)}
-                aria-label="Filter activities by project"
-                className="max-w-[200px] truncate rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-              >
-                <option value="All">All Projects</option>
-                {projectOptions.map((proj) => (
-                  <option key={proj} value={proj}>
-                    {proj}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Reset Filters */}
-            {(searchQuery || selectedStatus !== "All" || selectedProject !== "All") && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery("");
-                  setSelectedStatus("All");
-                  setSelectedProject("All");
-                }}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 transition cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset
-              </button>
-            )}
           </div>
-
-          {/* Create Button */}
-          <button
-            type="button"
-            onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 transition cursor-pointer shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            Add New Activity
-          </button>
         </div>
 
-        {/* Activities Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-          <div className="border-b border-slate-200/80 px-6 py-4 flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900">
-              Activity Schedule & Execution ({filteredActivities.length})
-            </h2>
-            <span className="text-xs text-slate-500">
-              Showing {filteredActivities.length} of {activities.length} activities
+        {/* 4. Activity List (Matching Exact Layout) */}
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-slate-900">Activity List</h3>
+            <span className="text-xs font-medium text-slate-500">
+              Showing {filteredActivities.length} of {totalActivities} activities
             </span>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/75 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-3.5">Activity & Project</th>
-                  <th className="px-6 py-3.5">Assigned Staff</th>
-                  <th className="px-6 py-3.5">Schedule</th>
-                  <th className="px-6 py-3.5">Target / Output</th>
-                  <th className="px-6 py-3.5">Progress</th>
-                  <th className="px-6 py-3.5">Status</th>
-                  <th className="px-6 py-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredActivities.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
-                      <ListTodo className="mx-auto h-8 w-8 text-slate-300 mb-2" />
-                      <p className="font-medium text-slate-700">No activities found</p>
-                      <p className="text-xs text-slate-400 mt-1">Try adjusting your filters or search keywords.</p>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredActivities.map((act) => {
-                    const st = statusStyles[act.status];
-                    return (
-                      <tr key={act.id} className="hover:bg-slate-50/60 transition group">
-                        {/* Title & Project */}
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col">
-                            <span className="text-xs font-bold text-blue-600">{act.code}</span>
-                            <span className="font-semibold text-slate-900 group-hover:text-blue-600 transition">
-                              {act.title}
-                            </span>
-                            <span className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                              <FolderKanban className="h-3 w-3 text-slate-400" />
-                              {act.projectName}
-                            </span>
-                          </div>
-                        </td>
+          <div className="flex flex-col gap-3">
+            {filteredActivities.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-500">
+                No activities match your filters.
+              </div>
+            ) : (
+              filteredActivities.map((act) => (
+                <div
+                  key={act.id}
+                  className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs hover:border-slate-300 transition flex flex-col gap-3"
+                >
+                  {/* Top Row: Code & Status */}
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black tracking-wider text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-md">
+                      {act.code}
+                    </span>
 
-                        {/* Assigned Staff */}
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 font-bold text-xs border border-slate-200">
-                              {act.assignedStaff.charAt(0)}
-                            </span>
-                            <div className="flex flex-col">
-                              <span className="text-xs font-semibold text-slate-900">{act.assignedStaff}</span>
-                              <span className="text-[11px] text-slate-500">{act.assignedStaffRole}</span>
-                            </div>
-                          </div>
-                        </td>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        act.status === "Completed"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : act.status === "In Progress"
+                          ? "bg-amber-50 text-amber-700 border-amber-200"
+                          : act.status === "Overdue"
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      {act.status}
+                    </span>
+                  </div>
 
-                        {/* Dates */}
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col text-xs text-slate-600">
-                            <span className="text-slate-400">Due:</span>
-                            <span className="font-medium text-slate-800 flex items-center gap-1">
-                              <Calendar className="h-3 w-3 text-slate-400" />
-                              {act.dueDate}
-                            </span>
-                          </div>
-                        </td>
+                  {/* Title & Project */}
+                  <div>
+                    <h4 className="text-base font-bold text-slate-900 leading-snug">
+                      {act.title}
+                    </h4>
+                    <p className="text-xs font-medium text-slate-500 mt-0.5">
+                      {act.projectName}
+                    </p>
+                  </div>
 
-                        {/* Target vs Actual */}
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col text-xs">
-                            <span className="font-semibold text-slate-800">{act.targetMetric}</span>
-                            <span className="text-[11px] text-emerald-600 font-medium">Done: {act.achievedMetric}</span>
-                          </div>
-                        </td>
+                  {/* Metadata Row: Staff, Schedule, Linked Target */}
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 border-t border-slate-100 text-xs">
+                    {/* Assigned Staff */}
+                    <div className="flex items-center gap-1.5 text-slate-700 font-semibold">
+                      <div className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700">
+                        {act.assignedStaff.charAt(0)}
+                      </div>
+                      <span>{act.assignedStaff}</span>
+                    </div>
 
-                        {/* Progress */}
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col gap-1.5 w-32">
-                            <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                              <span>{act.progress}%</span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${st.bar}`}
-                                style={{ width: `${Math.min(act.progress, 100)}%` }}
-                              />
-                            </div>
-                          </div>
-                        </td>
+                    {/* Schedule */}
+                    <div className="flex items-center gap-1.5 text-slate-500">
+                      <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                      <span>{act.startDate} – {act.dueDate}</span>
+                    </div>
 
-                        {/* Status */}
-                        <td className="px-6 py-4">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border ${st.badge}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
-                            {act.status}
-                          </span>
-                        </td>
+                    {/* Linked Target (Name only - strictly no target value/chart) */}
+                    <div className="flex items-center gap-1.5 text-slate-600">
+                      <Target className="h-3.5 w-3.5 text-blue-600" />
+                      <span className="text-slate-500">Linked Target:</span>
+                      <strong className="text-slate-800">{act.linkedTarget}</strong>
+                    </div>
+                  </div>
 
-                        {/* Actions */}
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* Update Progress */}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenUpdateModal(act)}
-                              title="Update Progress"
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-600 transition cursor-pointer"
-                            >
-                              <Edit3 className="h-4 w-4" />
-                            </button>
+                  {/* Actions Row */}
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 mt-1">
+                    <div className="flex items-center gap-2">
+                      {act.evidencePhotos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPhoto(act.evidencePhotos[0])}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>{act.evidencePhotos.length} Evidence Photo</span>
+                        </button>
+                      )}
+                    </div>
 
-                            {/* Evidence */}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEvidenceModal(act)}
-                              title="Field Evidence"
-                              className="relative rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-emerald-600 transition cursor-pointer"
-                            >
-                              <UploadCloud className="h-4 w-4" />
-                              {act.evidence.length > 0 && (
-                                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white">
-                                  {act.evidence.length}
-                                </span>
-                              )}
-                            </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setEditingActivity(act)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        <span>Edit</span>
+                      </button>
 
-                            {/* Details Modal */}
-                            <button
-                              type="button"
-                              onClick={() => setViewingActivity(act)}
-                              title="View Details"
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                      <button
+                        type="button"
+                        onClick={() => setViewingActivity(act)}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                      >
+                        <span>View Details</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </main>
 
-      {/* MODAL 1: Create New Activity */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                  <Plus className="h-4 w-4" />
-                </span>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Add New Project Activity</h3>
-                  <p className="text-xs text-slate-500">Schedule task, assign staff, and declare target output</p>
-                </div>
+      {/* MODAL 1: Add Activity Modal */}
+      {isAddModalOpen && (
+        <Modal
+          title="Add Activity"
+          subtitle="Create a project activity and assign it to staff."
+          maxWidth="max-w-lg"
+          onClose={() => setIsAddModalOpen(false)}
+        >
+          <form onSubmit={handleCreateActivity} className="p-6 flex flex-col gap-4 text-sm overflow-y-auto max-h-[80vh]">
+            {/* Choose or Add Project */}
+            <div>
+              <div className="flex items-center justify-between">
+                <label className={labelCls}>
+                  Project <span className="text-rose-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCreatingNewProject(!isCreatingNewProject);
+                    if (!isCreatingNewProject) {
+                      setNewProjectNameInput("");
+                      setNewProject("");
+                    } else {
+                      setNewProject(projectsList[0] || "");
+                    }
+                  }}
+                  className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  {isCreatingNewProject ? "← Choose Existing Project" : "+ Add New Project"}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsCreateModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
+
+              {isCreatingNewProject ? (
+                <div className="mt-1 flex flex-col gap-1">
+                  <input
+                    type="text"
+                    placeholder="Enter new project name (e.g. Karnali Solar Energy Initiative)..."
+                    value={newProjectNameInput}
+                    onChange={(e) => {
+                      setNewProjectNameInput(e.target.value);
+                      setNewProject(e.target.value);
+                    }}
+                    className={inputCls}
+                    autoFocus
+                  />
+                  <p className="text-[11px] text-slate-400">
+                    This new project will be created, added to your project catalog, and linked to this activity.
+                  </p>
+                </div>
+              ) : (
+                <select
+                  value={newProject}
+                  onChange={(e) => {
+                    if (e.target.value === "__NEW__") {
+                      setIsCreatingNewProject(true);
+                      setNewProject("");
+                      setNewProjectNameInput("");
+                    } else {
+                      setNewProject(e.target.value);
+                    }
+                  }}
+                  className={`${inputCls} cursor-pointer`}
+                >
+                  <option value="">Select Project ⌄</option>
+                  {projectsList.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                  <option value="__NEW__" className="font-bold text-blue-600">
+                    + Add New Project...
+                  </option>
+                </select>
+              )}
             </div>
 
-            <form onSubmit={handleCreateActivity} className="flex-1 overflow-y-auto p-6 flex flex-col gap-4">
-              <div>
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Activity Title <span className="text-rose-500">*</span>
-                </label>
+            <div>
+              <label className="block">
+                <span className={labelCls}>
+                  Activity Name <span className="text-rose-500">*</span>
+                </span>
                 <input
                   type="text"
-                  required
-                  placeholder="e.g. Conduct School Sanitation Workshop"
+                  placeholder="Enter activity name..."
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  className={inputCls}
                 />
-              </div>
+              </label>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Linked Project
-                  </label>
-                  <select
-                    value={newProject}
-                    onChange={(e) => setNewProject(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-                  >
-                    {projectOptions.map((proj) => (
-                      <option key={proj} value={proj}>
-                        {proj}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Target Indicator
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 100 students trained"
-                    value={newTargetMetric}
-                    onChange={(e) => setNewTargetMetric(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Assigned Staff
-                  </label>
-                  <input
-                    type="text"
-                    value={newStaff}
-                    onChange={(e) => setNewStaff(e.target.value)}
-                    placeholder="e.g. Sita Sharma"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Staff Designation / Role
-                  </label>
-                  <input
-                    type="text"
-                    value={newStaffRole}
-                    onChange={(e) => setNewStaffRole(e.target.value)}
-                    placeholder="e.g. Field Officer"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Start Date
-                  </label>
-                  <input
-                    type="text"
-                    value={newStartDate}
-                    onChange={(e) => setNewStartDate(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Target Due Date
-                  </label>
-                  <input
-                    type="text"
-                    value={newDueDate}
-                    onChange={(e) => setNewDueDate(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Description & Execution Notes
-                </label>
+            <div>
+              <label className="block">
+                <span className={labelCls}>Description</span>
                 <textarea
                   rows={3}
+                  placeholder="Describe what needs to be done..."
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="Outline activity goals, logistical needs, and deliverables..."
-                  className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  className={`${inputCls} resize-none`}
                 />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4 mt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
-                >
-                  <Check className="h-4 w-4" />
-                  Save Activity
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: Update Progress Modal */}
-      {updatingActivity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Update Activity Progress</h3>
-                <p className="text-xs text-slate-500">{updatingActivity.code} · {updatingActivity.title}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setUpdatingActivity(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              </label>
             </div>
 
-            <form onSubmit={handleSaveProgress} className="p-6 flex flex-col gap-4">
+            <div>
+              <label className="block">
+                <span className={labelCls}>Linked Target</span>
+                <select
+                  value={newLinkedTarget}
+                  onChange={(e) => setNewLinkedTarget(e.target.value)}
+                  className={`${inputCls} cursor-pointer`}
+                >
+                  <option value="">Select Target ⌄</option>
+                  {TARGETS_LIST.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div>
+              <label className="block">
+                <span className={labelCls}>
+                  Assigned Staff <span className="text-rose-500">*</span>
+                </span>
+                <select
+                  value={newStaff}
+                  onChange={(e) => setNewStaff(e.target.value)}
+                  className={`${inputCls} cursor-pointer`}
+                >
+                  <option value="">Select Staff ⌄</option>
+                  {STAFF_LIST.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
               <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Progress Percentage
-                  </label>
-                  <span className="text-sm font-extrabold text-blue-600">{updatedProgress}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="5"
-                  value={updatedProgress}
-                  onChange={(e) => setUpdatedProgress(Number(e.target.value))}
-                  className="w-full accent-blue-600 cursor-pointer"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Status
-                  </label>
-                  <select
-                    value={updatedStatus}
-                    onChange={(e) => setUpdatedStatus(e.target.value as ActivityStatus)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-                  >
-                    <option value="Pending">Pending</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Overdue">Overdue</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Achieved Metric
-                  </label>
+                <label className="block">
+                  <span className={labelCls}>
+                    Start Date <span className="text-rose-500">*</span>
+                  </span>
                   <input
                     type="text"
-                    value={updatedAchievedMetric}
-                    onChange={(e) => setUpdatedAchievedMetric(e.target.value)}
-                    placeholder="e.g. 45 teachers trained"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                    placeholder="e.g. 29 Jun"
+                    value={newStartDate}
+                    onChange={(e) => setNewStartDate(e.target.value)}
+                    className={inputCls}
                   />
-                </div>
+                </label>
               </div>
 
-              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4 mt-2">
-                <button
-                  type="button"
-                  onClick={() => setUpdatingActivity(null)}
-                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
-                >
-                  <Check className="h-4 w-4" />
-                  Save Progress
-                </button>
+              <div>
+                <label className="block">
+                  <span className={labelCls}>
+                    Due Date <span className="text-rose-500">*</span>
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="e.g. 28 Aug"
+                    value={newDueDate}
+                    onChange={(e) => setNewDueDate(e.target.value)}
+                    className={inputCls}
+                  />
+                </label>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 3: Field Evidence Modal */}
-      {evidenceActivity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                  <FileCheck2 className="h-4 w-4" />
-                </span>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Field Evidence & Documentation</h3>
-                  <p className="text-xs text-slate-500">{evidenceActivity.code} · {evidenceActivity.title}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEvidenceActivity(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
-              {/* Add Evidence Form */}
-              <form onSubmit={handleAddEvidence} className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col gap-3">
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                  Upload Verified File or Photos
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <input
-                      type="text"
-                      required
-                      placeholder="File title (e.g. Attendance_Sheet_W1)"
-                      value={uploadFileName}
-                      onChange={(e) => setUploadFileName(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-                  <div>
-                    <select
-                      value={uploadFileType}
-                      onChange={(e) => setUploadFileType(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+            {formError && (
+              <p role="alert" className="text-xs font-semibold text-rose-600">
+                {formError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4 mt-2">
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                Create Activity
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* MODAL 2: View Activity Details Modal */}
+      {viewingActivity && (
+        <Modal
+          title={viewingActivity.title}
+          subtitle={`${viewingActivity.code} · ${viewingActivity.projectName}`}
+          maxWidth="max-w-2xl"
+          onClose={() => setViewingActivity(null)}
+        >
+          <div className="p-6 flex flex-col gap-5 text-sm overflow-y-auto max-h-[82vh]">
+            {/* Header Status & Quick Switcher */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200/80 p-4">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-semibold text-slate-500">Status:</span>
+                <span
+                  className={`text-xs font-bold px-3 py-1 rounded-full border ${
+                    viewingActivity.status === "Completed"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : viewingActivity.status === "In Progress"
+                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                      : viewingActivity.status === "Overdue"
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-slate-100 text-slate-600 border-slate-200"
+                  }`}
+                >
+                  {viewingActivity.status}
+                </span>
+              </div>
+
+              {/* Status Switcher for PM */}
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-slate-400 font-medium text-[11px]">Change:</span>
+                {(["In Progress", "Completed", "Overdue", "Pending"] as ActivityStatus[]).map(
+                  (st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => handleQuickStatusChange(viewingActivity.id, st)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                        viewingActivity.status === st
+                          ? "bg-slate-900 text-white"
+                          : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                      }`}
                     >
-                      <option value="PDF">PDF Report</option>
-                      <option value="Images">Images / Photos</option>
-                      <option value="Spreadsheet">Spreadsheet</option>
-                    </select>
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
-                  >
-                    <UploadCloud className="h-3.5 w-3.5" />
-                    Upload Evidence
-                  </button>
-                </div>
-              </form>
-
-              {/* Existing Evidence List */}
-              <div className="flex flex-col gap-2.5">
-                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Attached Verification Evidence ({evidenceActivity.evidence.length})
-                </h4>
-
-                {evidenceActivity.evidence.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
-                    No field evidence files uploaded yet. Add receipts, attendance logs, or photos above.
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {evidenceActivity.evidence.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:border-slate-300 transition"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 font-bold text-xs uppercase">
-                            {item.type}
-                          </span>
-                          <div className="flex flex-col">
-                            <span className="text-xs font-bold text-slate-900">{item.name}</span>
-                            <span className="text-[11px] text-slate-400">
-                              {item.fileSize} · Uploaded by {item.uploadedBy} on {item.uploadedAt}
-                            </span>
-                          </div>
-                        </div>
-
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-200">
-                          <Check className="h-3 w-3" />
-                          Verified
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                      {st}
+                    </button>
+                  )
                 )}
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-slate-100 p-4">
+            {/* Core Details Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="flex flex-col gap-1 p-3.5 rounded-xl border border-slate-100 bg-white">
+                <span className="text-slate-400 uppercase tracking-wide font-bold text-[10px]">
+                  Assigned Staff
+                </span>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700">
+                    {viewingActivity.assignedStaff.charAt(0)}
+                  </div>
+                  <span className="font-bold text-slate-900 text-sm">
+                    {viewingActivity.assignedStaff}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1 p-3.5 rounded-xl border border-slate-100 bg-white">
+                <span className="text-slate-400 uppercase tracking-wide font-bold text-[10px]">
+                  Schedule
+                </span>
+                <div className="flex items-center gap-1.5 text-slate-900 font-bold text-sm mt-0.5">
+                  <Calendar className="h-4 w-4 text-slate-400" />
+                  <span>
+                    {viewingActivity.startDate} – {viewingActivity.dueDate}
+                  </span>
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 flex flex-col gap-1 p-3.5 rounded-xl border border-slate-100 bg-white">
+                <span className="text-slate-400 uppercase tracking-wide font-bold text-[10px]">
+                  Linked Target
+                </span>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <Target className="h-4 w-4 text-blue-600" />
+                  <span className="font-bold text-slate-900 text-sm">
+                    {viewingActivity.linkedTarget}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    (Target progress managed via Target vs Actual module)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Description */}
+            <div className="text-xs text-slate-700 border-t border-slate-100 pt-3">
+              <span className="font-bold text-slate-900 uppercase text-[10px] tracking-wide block mb-1">
+                Activity Scope & Description
+              </span>
+              <p className="leading-relaxed bg-slate-50/60 p-3 rounded-xl border border-slate-100">
+                {viewingActivity.description}
+              </p>
+            </div>
+
+            {/* Staff Work Updates */}
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <span className="font-bold text-slate-900 uppercase text-[10px] tracking-wide">
+                Staff Field Work Updates ({viewingActivity.workUpdates.length})
+              </span>
+              {viewingActivity.workUpdates.length === 0 ? (
+                <p className="text-xs text-slate-400 italic py-2">
+                  No work updates logged yet by field staff.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {viewingActivity.workUpdates.map((update) => (
+                    update.status === "Pending Review" ? (
+                      <div
+                        key={update.id}
+                        className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 flex flex-col gap-2.5 shadow-2xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full">
+                            <Clock className="h-3 w-3" />
+                            Pending PM Confirmation
+                          </span>
+                          <span className="text-xs font-bold text-blue-700 font-mono">
+                            Target Result: +{update.targetIncrement || 50} {viewingActivity.linkedTarget}
+                          </span>
+                        </div>
+                        <p className="text-slate-800 font-medium leading-relaxed">
+                          "{update.note}"
+                        </p>
+                        <div className="text-[11px] text-slate-500">
+                          Submitted by <strong className="text-slate-700">{update.submittedBy}</strong> on {update.date}
+                        </div>
+
+                        <div className="pt-2 border-t border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <p className="text-[11px] text-slate-600 leading-snug">
+                            Confirming will update <strong>{viewingActivity.linkedTarget}</strong> in Target vs Actual and automatically publish attached evidence to <strong>Documents ("Field Verification & Evidence")</strong> for donor visibility.
+                          </p>
+
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmWorkUpdate(viewingActivity.id, update.id)}
+                            className="inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Confirm & Publish Evidence
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        key={update.id}
+                        className="rounded-xl border border-slate-200 bg-white p-3 text-xs flex flex-col gap-1 shadow-2xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <p className="text-slate-800 leading-relaxed font-medium">
+                            "{update.note}"
+                          </p>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            PM Confirmed · Live in Documents
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 mt-1">
+                          Logged by <strong className="text-slate-600">{update.submittedBy}</strong> on {update.date} · Published to Documents Hub & Donor View
+                        </span>
+                      </div>
+                    )
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Evidence Photos & Documents (In-place view without download) */}
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900 uppercase text-[10px] tracking-wide flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5 text-blue-600" />
+                  Evidence Photos & Proof ({viewingActivity.evidencePhotos.length})
+                </span>
+                <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                  In-place Preview
+                </span>
+              </div>
+
+              {viewingActivity.evidencePhotos.length === 0 ? (
+                <p className="text-xs text-slate-400 italic py-2">
+                  No evidence files attached yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {viewingActivity.evidencePhotos.map((photo) => (
+                    <div
+                      key={photo.id}
+                      onClick={() => setPreviewPhoto(photo)}
+                      className="group relative flex flex-col rounded-xl border border-slate-200 overflow-hidden bg-white shadow-2xs hover:border-blue-400 hover:shadow-xs transition cursor-pointer"
+                    >
+                      <div className="relative h-28 w-full bg-slate-100 overflow-hidden">
+                        <img
+                          src={photo.url}
+                          alt={photo.title}
+                          className="h-full w-full object-cover group-hover:scale-105 transition duration-300"
+                        />
+                        <div className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1.5 text-white text-xs font-bold">
+                          <Maximize2 className="h-4 w-4" />
+                          <span>View Full Photo</span>
+                        </div>
+                      </div>
+                      <div className="p-2.5 flex flex-col">
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                          {photo.title}
+                        </span>
+                        <p className="text-[10px] text-slate-500 line-clamp-1 mt-0.5">
+                          {photo.caption}
+                        </p>
+                        <span className="text-[9px] text-slate-400 mt-1">
+                          {photo.timestamp} {photo.location && `· ${photo.location}`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Activity History Timeline */}
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <span className="font-bold text-slate-900 uppercase text-[10px] tracking-wide">
+                Activity History & Timeline
+              </span>
+              <div className="flex flex-col border-l-2 border-blue-200 ml-2 pl-3 py-1 space-y-3 text-xs">
+                {viewingActivity.history.map((hist) => (
+                  <div key={hist.id} className="relative flex flex-col gap-0.5">
+                    <span className="absolute -left-[19px] top-1 h-2.5 w-2.5 rounded-full bg-blue-600 ring-4 ring-white" />
+                    <span className="font-bold text-slate-900 text-xs">
+                      {hist.title}
+                    </span>
+                    <p className="text-slate-600 text-[11px]">{hist.description}</p>
+                    <span className="text-[10px] text-slate-400">{hist.date}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Footer Buttons */}
+            <div className="flex items-center justify-between border-t border-slate-100 pt-4">
               <button
                 type="button"
-                onClick={() => setEvidenceActivity(null)}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                onClick={() => {
+                  setEditingActivity(viewingActivity);
+                  setViewingActivity(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>Edit Activity</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setViewingActivity(null)}
+                className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition cursor-pointer"
               >
                 Close
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
-      {/* MODAL 4: Activity Detail Modal */}
-      {viewingActivity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+      {/* MODAL 3: Edit Activity Modal */}
+      {editingActivity && (
+        <Modal
+          title="Edit Activity"
+          subtitle={editingActivity.code}
+          maxWidth="max-w-lg"
+          onClose={() => setEditingActivity(null)}
+        >
+          <form onSubmit={handleSaveEditActivity} className="p-6 flex flex-col gap-4 text-sm overflow-y-auto max-h-[80vh]">
+            <div>
+              <label className="block">
+                <span className={labelCls}>Project</span>
+                <select
+                  value={editingActivity.projectName}
+                  onChange={(e) =>
+                    setEditingActivity({ ...editingActivity, projectName: e.target.value })
+                  }
+                  className={`${inputCls} cursor-pointer`}
+                >
+                  {projectsList.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div>
+              <label className="block">
+                <span className={labelCls}>Activity Name</span>
+                <input
+                  type="text"
+                  value={editingActivity.title}
+                  onChange={(e) =>
+                    setEditingActivity({ ...editingActivity, title: e.target.value })
+                  }
+                  className={inputCls}
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block">
+                <span className={labelCls}>Assigned Staff</span>
+                <select
+                  value={editingActivity.assignedStaff}
+                  onChange={(e) =>
+                    setEditingActivity({ ...editingActivity, assignedStaff: e.target.value })
+                  }
+                  className={`${inputCls} cursor-pointer`}
+                >
+                  {STAFF_LIST.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
               <div>
-                <span className="text-xs font-bold text-blue-600">{viewingActivity.code}</span>
-                <h3 className="text-lg font-bold text-slate-900">{viewingActivity.title}</h3>
+                <label className="block">
+                  <span className={labelCls}>Start Date</span>
+                  <input
+                    type="text"
+                    value={editingActivity.startDate}
+                    onChange={(e) =>
+                      setEditingActivity({ ...editingActivity, startDate: e.target.value })
+                    }
+                    className={inputCls}
+                  />
+                </label>
               </div>
+
+              <div>
+                <label className="block">
+                  <span className={labelCls}>Due Date</span>
+                  <input
+                    type="text"
+                    value={editingActivity.dueDate}
+                    onChange={(e) =>
+                      setEditingActivity({ ...editingActivity, dueDate: e.target.value })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block">
+                <span className={labelCls}>Status</span>
+                <select
+                  value={editingActivity.status}
+                  onChange={(e) =>
+                    setEditingActivity({
+                      ...editingActivity,
+                      status: e.target.value as ActivityStatus,
+                    })
+                  }
+                  className={`${inputCls} cursor-pointer`}
+                >
+                  <option value="In Progress">In Progress</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Overdue">Overdue</option>
+                  <option value="Pending">Pending</option>
+                </select>
+              </label>
+            </div>
+
+            <div>
+              <label className="block">
+                <span className={labelCls}>Description</span>
+                <textarea
+                  rows={3}
+                  value={editingActivity.description}
+                  onChange={(e) =>
+                    setEditingActivity({ ...editingActivity, description: e.target.value })
+                  }
+                  className={`${inputCls} resize-none`}
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4 mt-2">
               <button
                 type="button"
-                onClick={() => setViewingActivity(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                onClick={() => setEditingActivity(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
-                <X className="h-5 w-5" />
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                Save Changes
               </button>
             </div>
+          </form>
+        </Modal>
+      )}
 
-            <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5 text-sm">
-              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">Project</span>
-                <p className="font-semibold text-slate-900 mt-0.5">{viewingActivity.projectName}</p>
-                <p className="text-xs text-slate-600 mt-2">{viewingActivity.description}</p>
+      {/* MODAL 4: IN-PLACE PHOTO VIEWER LIGHTBOX (NO DOWNLOAD REQUIRED) */}
+      {previewPhoto && (
+        <Modal
+          title={previewPhoto.title}
+          subtitle={previewPhoto.location || "Activity Field Evidence"}
+          maxWidth="max-w-2xl"
+          onClose={() => setPreviewPhoto(null)}
+        >
+          <div className="p-5 flex flex-col gap-4">
+            <div className="relative w-full max-h-[60vh] bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
+              <img
+                src={previewPhoto.url}
+                alt={previewPhoto.title}
+                className="w-full max-h-[60vh] object-contain rounded-xl"
+              />
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-100 p-3.5 flex flex-col gap-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900 text-sm">
+                  {previewPhoto.title}
+                </span>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  Field Photo Evidence
+                </span>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-xl border border-slate-100 p-3.5">
-                  <span className="text-xs font-medium text-slate-400">Assigned Staff</span>
-                  <p className="font-semibold text-slate-900 mt-1 flex items-center gap-1.5">
-                    <User className="h-4 w-4 text-slate-400" />
-                    {viewingActivity.assignedStaff}
-                  </p>
-                  <p className="text-xs text-slate-500">{viewingActivity.assignedStaffRole}</p>
-                </div>
-
-                <div className="rounded-xl border border-slate-100 p-3.5">
-                  <span className="text-xs font-medium text-slate-400">Schedule Window</span>
-                  <p className="font-semibold text-slate-900 mt-1 flex items-center gap-1.5">
-                    <Calendar className="h-4 w-4 text-slate-400" />
-                    {viewingActivity.startDate} - {viewingActivity.dueDate}
-                  </p>
-                  <p className="text-xs text-slate-500">Status: {viewingActivity.status}</p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-100 p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
-                    <Target className="h-3.5 w-3.5 text-blue-600" />
-                    Target vs Actual Output
-                  </span>
-                  <span className="text-xs font-bold text-blue-600">{viewingActivity.progress}% Complete</span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden mb-2">
-                  <div
-                    className="h-full rounded-full bg-blue-600 transition-all"
-                    style={{ width: `${Math.min(viewingActivity.progress, 100)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-xs text-slate-600">
-                  <span>Target: <strong className="text-slate-900">{viewingActivity.targetMetric}</strong></span>
-                  <span>Achieved: <strong className="text-emerald-600">{viewingActivity.achievedMetric}</strong></span>
-                </div>
+              <p className="text-slate-600 text-xs mt-0.5">
+                {previewPhoto.caption}
+              </p>
+              <div className="flex items-center gap-4 text-slate-400 text-[11px] pt-1 border-t border-slate-200/60 mt-1">
+                <span>Timestamp: <strong className="text-slate-700">{previewPhoto.timestamp}</strong></span>
+                {previewPhoto.location && (
+                  <span>Location: <strong className="text-slate-700">{previewPhoto.location}</strong></span>
+                )}
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-slate-100 p-4">
+            <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+              <span className="text-[11px] text-slate-400">
+                Viewing field evidence directly in SAKSHYA. No download required.
+              </span>
               <button
                 type="button"
-                onClick={() => setViewingActivity(null)}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                onClick={() => setPreviewPhoto(null)}
+                className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition cursor-pointer"
               >
-                Close
+                Close Preview
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );
