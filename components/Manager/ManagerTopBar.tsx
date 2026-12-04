@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Search, X, Bell, ChevronDown, LogOut, ArrowRight, CheckCircle2, Clock } from "lucide-react";
+import { Search, X, Bell, ChevronDown, LogOut, ArrowRight, Settings } from "lucide-react";
 
 export type ManagerNotice = {
   id: string;
@@ -29,14 +29,14 @@ interface ManagerTopBarProps {
 }
 
 const defaultNotices: ManagerNotice[] = [
-  { id: "n1", text: "New expense request (NPR 65,000) submitted by Finance", time: "10 min ago", read: false, type: "approval" },
-  { id: "n2", text: "Activity report submitted for Digital Literacy project", time: "1 hour ago", read: false, type: "activity" },
+  { id: "n1", text: "New expense claim (NPR 40,000) submitted for Digital Literacy", time: "10 min ago", read: false, type: "approval" },
+  { id: "n2", text: "Activity report submitted for Women Health Camp", time: "1 hour ago", read: false, type: "activity" },
   { id: "n3", text: "Budget utilization reached 88.5% for PRJ-001", time: "Yesterday", read: true, type: "budget" },
 ];
 
 export default function ManagerTopBar({
   title = "Dashboard",
-  subtitle = "Welcome back, Project Manager",
+  subtitle = "Overview of your organization's projects and activities.",
   showSearch = true,
   searchPlaceholder = "Search projects, activities, expenses...",
   onSearch,
@@ -54,6 +54,22 @@ export default function ManagerTopBar({
   const [internalNotices, setInternalNotices] = useState<ManagerNotice[]>(defaultNotices);
   const [openNotifications, setOpenNotifications] = useState(false);
   const [openUserMenu, setOpenUserMenu] = useState(false);
+
+  const [activeName, setActiveName] = useState(managerName);
+  const [activeRole, setActiveRole] = useState(managerRole);
+  const [activeAvatar, setActiveAvatar] = useState(managerAvatarUrl);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("sakshya_user_settings_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.name) setActiveName(parsed.name);
+        if (parsed.designation) setActiveRole(parsed.designation);
+        if (parsed.avatarUrl !== undefined) setActiveAvatar(parsed.avatarUrl);
+      }
+    } catch {}
+  }, []);
 
   const notices = propNotices ?? internalNotices;
 
@@ -126,7 +142,7 @@ export default function ManagerTopBar({
               value={search}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full rounded-lg border border-slate-200/90 bg-slate-50/80 py-1.5 pl-9 pr-7 text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none transition focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100"
+              className="w-full rounded-xl border border-slate-200/90 bg-slate-50/80 py-2 pl-9 pr-7 text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none transition focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100"
             />
             {search && (
               <button
@@ -153,23 +169,25 @@ export default function ManagerTopBar({
               setOpenNotifications((prev) => !prev);
               setOpenUserMenu(false);
             }}
-            className={`relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors cursor-pointer ${
+            className={`relative flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition cursor-pointer ${
               openNotifications
                 ? "bg-slate-100 text-slate-900"
                 : "hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
-            <Bell className="h-4 w-4" />
+            <Bell className="h-4.5 w-4.5" />
 
-            {/* Red indicator badge */}
+            {/* Red count badge */}
             {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 flex h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
+              <span className="absolute -top-1 -right-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white shadow-xs">
+                {unreadCount}
+              </span>
             )}
           </button>
 
           {/* Notifications Dropdown Panel */}
           {openNotifications && (
-            <div className="absolute right-0 top-11 z-50 w-80 sm:w-88 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
+            <div className="absolute right-0 top-11 z-50 w-80 sm:w-88 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
               <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
                 <span className="text-xs font-semibold text-slate-800">Notifications</span>
                 {unreadCount > 0 && (
@@ -212,11 +230,11 @@ export default function ManagerTopBar({
 
               <div className="border-t border-slate-100 p-2 text-center bg-slate-50/40">
                 <Link
-                  href="/manager/approvals"
+                  href="/manager/activities"
                   onClick={() => setOpenNotifications(false)}
                   className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline py-1"
                 >
-                  View pending approvals <ArrowRight className="h-3 w-3" />
+                  View activities & updates <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
             </div>
@@ -231,24 +249,24 @@ export default function ManagerTopBar({
               setOpenUserMenu((prev) => !prev);
               setOpenNotifications(false);
             }}
-            className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors cursor-pointer ${
+            className={`flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition cursor-pointer ${
               openUserMenu ? "bg-slate-100" : "hover:bg-slate-50"
             }`}
             aria-label="Manager profile menu"
             aria-expanded={openUserMenu}
           >
-            {/* Sleek Avatar */}
+            {/* Sleek Gradient Avatar matching Admin */}
             <div className="relative flex-shrink-0">
-              {managerAvatarUrl ? (
+              {activeAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={managerAvatarUrl}
-                  alt={managerName}
-                  className="h-8 w-8 rounded-full object-cover ring-1 ring-slate-200"
+                  src={activeAvatar}
+                  alt={activeName}
+                  className="h-8 w-8 rounded-xl object-cover ring-1 ring-slate-200"
                 />
               ) : (
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white tracking-wide">
-                  {managerInitials}
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-slate-900 text-xs font-bold text-white shadow-xs">
+                  {activeName ? activeName.charAt(0) : managerInitials}
                 </span>
               )}
               {/* Green active dot */}
@@ -258,10 +276,10 @@ export default function ManagerTopBar({
               />
             </div>
 
-            {/* Manager Name & Subtitle */}
+            {/* Manager Name & Role */}
             <div className="hidden text-left sm:block">
-              <p className="text-xs font-semibold text-slate-800 leading-tight">{managerName}</p>
-              <p className="text-[10px] text-slate-400">{managerRole}</p>
+              <p className="text-xs font-semibold text-slate-800 leading-tight">{activeName}</p>
+              <p className="text-[10px] text-slate-400">{activeRole}</p>
             </div>
 
             {/* Chevron Icon */}
@@ -272,17 +290,33 @@ export default function ManagerTopBar({
             />
           </button>
 
-          {/* Simple Dropdown - Logout Only */}
+          {/* User Menu Dropdown with Settings & Logout */}
           {openUserMenu && (
-            <div className="absolute right-0 top-11 z-50 w-40 overflow-hidden rounded-xl border border-slate-200/80 bg-white p-1 shadow-lg ring-1 ring-black/5">
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 text-left cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5 text-rose-500" />
-                Logout
-              </button>
+            <div className="absolute right-0 top-12 z-50 w-52 overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xl ring-1 ring-black/5">
+              <div className="border-b border-slate-100 px-3 py-2">
+                <p className="text-xs font-bold text-slate-900">{managerName}</p>
+                <p className="text-[10px] text-slate-400">{managerRole}</p>
+              </div>
+              <div className="py-1">
+                <Link
+                  href="/manager/settings"
+                  onClick={() => setOpenUserMenu(false)}
+                  className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                >
+                  <Settings className="h-3.5 w-3.5 text-slate-400" />
+                  Settings & Preferences
+                </Link>
+              </div>
+              <div className="border-t border-slate-100 pt-1">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-rose-600 transition hover:bg-rose-50 text-left cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5 text-rose-500" />
+                  Logout
+                </button>
+              </div>
             </div>
           )}
         </div>
