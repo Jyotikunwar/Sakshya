@@ -10,7 +10,6 @@ import {
   ListTodo,
   Receipt,
   Coins,
-  CheckCircle2,
   Users,
   TrendingUp,
   BarChart3,
@@ -28,11 +27,10 @@ const groups: Group[] = [
     items: [
       { label: "Dashboard", href: "/manager/dashboard", icon: LayoutDashboard },
       { label: "Projects", href: "/manager/projects", icon: FolderKanban },
-      { label: "Target vs Actual", href: "/manager/goals", icon: Target },
+      { label: "Target vs Actual", href: "/manager/target", icon: Target },
       { label: "Activities", href: "/manager/activities", icon: ListTodo },
       { label: "Expenses", href: "/manager/expenses", icon: Receipt },
       { label: "Funding", href: "/manager/funding", icon: Coins },
-      { label: "Approvals", href: "/manager/approvals", icon: CheckCircle2 },
     ],
   },
   {
@@ -52,12 +50,7 @@ const groups: Group[] = [
   },
 ];
 
-// The badge count (sample: 3 pending approvals)
-export default function Sidebar({
-  pendingApprovals = 3,
-}: {
-  pendingApprovals?: number;
-}) {
+export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -91,8 +84,7 @@ export default function Sidebar({
                 const active =
                   pathname === item.href || pathname.startsWith(`${item.href}/`);
                 const IconComponent = item.icon;
-                const badge =
-                  item.href === "/manager/approvals" ? pendingApprovals : item.badge;
+                const badge = item.badge;
                 return (
                   <Link
                     key={item.href}
