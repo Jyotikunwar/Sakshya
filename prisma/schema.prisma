@@ -11,8 +11,880 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  SUPER_ADMIN
+  PROJECT_MANAGER
+  FINANCE_MANAGER
+  FINANCE_OFFICER
+  STAFF
+  DONOR
+}
+
+enum OrganizationType {
+  NGO
+  INGO
+  FOUNDATION
+  GOVERNMENT
+  OTHER
+}
+
+enum OrganizationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum DonorType {
+  INDIVIDUAL
+  ORGANIZATION
+  CORPORATE
+}
+
+enum ProjectStatus {
+  PLANNED
+  ONGOING
+  COMPLETED
+  ON_HOLD
+  CANCELLED
+}
+
+enum ProjectSector {
+  EDUCATION
+  HEALTH
+  WASH
+  AGRICULTURE
+  ENVIRONMENT
+  LIVELIHOOD
+  GENDER_EQUALITY
+  OTHER
+}
+
+enum FundingStatus {
+  WAITING
+  CONFIRMED
+  DISPUTED
+  WITHDRAWN
+}
+
+enum ExpenseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ActivityStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum TargetStatus {
+  ACTIVE
+  ACHIEVED
+  OVERDUE
+  CANCELLED
+}
+
+enum EvidenceType {
+  PHOTO
+  VIDEO
+  DOCUMENT
+  RECEIPT
+  OTHER
+}
+
+enum DocumentType {
+  REGISTRATION
+  TAX
+  AUDIT_REPORT
+  PROJECT_DOCUMENT
+  FINANCIAL_DOCUMENT
+  OTHER
+}
+
+enum ReportType {
+  PROJECT_SUMMARY
+  FUNDING
+  FINANCIAL
+  RESULTS
+  IMPACT
+}
+
+enum NotificationType {
+  FUNDING
+  EXPENSE
+  ACTIVITY
+  TARGET
+  PROJECT
+  APPROVAL
+  SYSTEM
+  OTHER
+}
+
+// ==========================================
+// ORGANIZATION
+// ==========================================
+
+model Organization {
+  id             String             @id @default(cuid())
+  name           String
+  registrationNo String?            @unique
+  type           OrganizationType
+  email          String?
+  phone          String?
+  address        String?
+  district       String?
+  province       String?
+  website        String?
+  description    String?
+  logo           String?
+  status         OrganizationStatus @default(PENDING)
+  rejectionNote  String?
+  approvedAt     DateTime?
+  approvedById   String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  users     User[]
+  projects  Project[]
+  documents OrganizationDocument[]
+  approvals OrganizationApproval[]
+
+  @@index([status])
+  @@index([name])
+}
+
+// ==========================================
+// ORGANIZATION DOCUMENTS
+// ==========================================
+
+model OrganizationDocument {
+  id             String             @id @default(cuid())
+  organizationId String
+  name           String
+  type           DocumentType
+  fileUrl        String
+  verification   VerificationStatus @default(PENDING)
+  uploadedAt     DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+// ==========================================
+// USERS AND ACCOUNT MANAGEMENT
+// ==========================================
+
 model User {
-  id    Int    @id @default(autoincrement())
-  name  String
-  email String @unique
+  id            String  @id @default(cuid())
+  name          String
+  email         String  @unique
+  emailVerified Boolean @default(false)
+  passwordHash  String?
+  phone         String?
+  avatar        String?
+
+  // Public sign-up accounts default to DONOR.
+  // Other roles must be assigned by authorized server-side code.
+  role     UserRole @default(DONOR)
+  isActive Boolean  @default(true)
+
+  // Organization membership
+  organizationId String?
+
+  // Account creation tracking
+  createdById        String?
+  mustChangePassword Boolean   @default(true)
+  passwordChangedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  // Better Auth relations
+  sessions Session[]
+  accounts Account[]
+
+  // Self-relation: who created this account
+  createdBy    User?  @relation("UserCreatedAccounts", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers User[] @relation("UserCreatedAccounts")
+
+  donorAccount DonorUser?
+
+  projectMemberships ProjectMember[]
+  createdProjects    Project[]       @relation("ProjectCreatedBy")
+
+  createdFundingRecords FundingRecord[] @relation("FundingCreatedBy")
+
+  createdExpenses  Expense[] @relation("ExpenseCreatedBy")
+  reviewedExpenses Expense[] @relation("ExpenseReviewedBy")
+
+  createdSharedCosts SharedCost[] @relation("SharedCostCreatedBy")
+
+  createdActivities       Activity[]       @relation("ActivityCreatedBy")
+  activityUpdates         ActivityUpdate[] @relation("ActivityUpdatedBy")
+  verifiedActivityUpdates ActivityUpdate[] @relation("ActivityVerifiedBy")
+
+  uploadedEvidence Evidence[] @relation("EvidenceUploadedBy")
+  verifiedEvidence Evidence[] @relation("EvidenceVerifiedBy")
+
+  createdTargets        Target[]       @relation("TargetCreatedBy")
+  assignedTargets       Target[]       @relation("TargetAssignedTo")
+  targetUpdates         TargetUpdate[] @relation("TargetUpdatedBy")
+  verifiedTargetUpdates TargetUpdate[] @relation("TargetVerifiedBy")
+
+  createdIndicators       ImpactIndicator[] @relation("IndicatorCreatedBy")
+  indicatorValues         IndicatorValue[]  @relation("IndicatorValueUpdatedBy")
+  verifiedIndicatorValues IndicatorValue[]  @relation("IndicatorValueVerifiedBy")
+
+  uploadedDocuments ProjectDocument[]
+  reports           Report[]
+
+  notifications Notification[]
+  settings      UserSettings?
+
+  auditLogs AuditLog[]
+
+  approvedOrganizations OrganizationApproval[] @relation("OrganizationApprovedBy")
+
+  @@index([organizationId])
+  @@index([role])
+  @@index([createdById])
+}
+
+// ==========================================
+// ORGANIZATION APPROVAL HISTORY
+// ==========================================
+
+model OrganizationApproval {
+  id             String             @id @default(cuid())
+  organizationId String
+  approvedById   String
+  status         OrganizationStatus
+  note           String?
+  createdAt      DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  approvedBy   User         @relation("OrganizationApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([organizationId])
+  @@index([approvedById])
+}
+
+// ==========================================
+// DONORS
+// ==========================================
+
+model Donor {
+  id               String    @id @default(cuid())
+  type             DonorType
+  name             String
+  email            String?
+  phone            String?
+  address          String?
+  organizationName String?
+  contactPerson    String?
+  website          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          DonorUser[]
+  fundingRecords FundingRecord[]
+  reviews        DonorReview[]
+
+  @@index([type])
+  @@index([name])
+}
+
+model DonorUser {
+  id      String @id @default(cuid())
+  donorId String @unique
+  userId  String @unique
+
+  donor Donor @relation(fields: [donorId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// PROJECTS
+// ==========================================
+
+model Project {
+  id             String @id @default(cuid())
+  organizationId String
+  createdById    String
+
+  code        String        @unique
+  name        String
+  description String?
+  sector      ProjectSector
+  status      ProjectStatus @default(PLANNED)
+
+  province     String?
+  district     String?
+  municipality String?
+  location     String?
+
+  budget    Decimal  @db.Decimal(14, 2)
+  startDate DateTime
+  endDate   DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+
+  members        ProjectMember[]
+  fundingRecords FundingRecord[]
+  expenses       Expense[]
+  sharedCosts    SharedCost[]
+  activities     Activity[]
+  targets        Target[]
+  indicators     ImpactIndicator[]
+  documents      ProjectDocument[]
+  reviews        DonorReview[]
+  reports        Report[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([sector])
+}
+
+// ==========================================
+// PROJECT TEAM MEMBERS
+// ==========================================
+
+model ProjectMember {
+  id         String   @id @default(cuid())
+  projectId  String
+  userId     String
+  role       String?
+  assignedAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+// ==========================================
+// FUNDING RECORDS
+// ==========================================
+
+model FundingRecord {
+  id          String @id @default(cuid())
+  projectId   String
+  donorId     String
+  createdById String
+
+  referenceNo  String        @unique
+  amount       Decimal       @db.Decimal(14, 2)
+  currency     String        @default("NPR")
+  receivedDate DateTime?
+  description  String?
+  status       FundingStatus @default(WAITING)
+
+  donorResponse String?
+  confirmedAt   DateTime?
+  disputedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  donor     Donor   @relation(fields: [donorId], references: [id])
+  createdBy User    @relation("FundingCreatedBy", fields: [createdById], references: [id])
+
+  @@index([projectId])
+  @@index([donorId])
+  @@index([status])
+}
+
+// ==========================================
+// EXPENSES
+// ==========================================
+
+model Expense {
+  id           String  @id @default(cuid())
+  projectId    String
+  createdById  String
+  reviewedById String?
+
+  referenceNo String   @unique
+  title       String
+  description String?
+  category    String
+  amount      Decimal  @db.Decimal(14, 2)
+  expenseDate DateTime
+  billUrl     String?
+
+  status     ExpenseStatus @default(PENDING)
+  reviewNote String?
+  reviewedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy  User    @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
+  reviewedBy User?   @relation("ExpenseReviewedBy", fields: [reviewedById], references: [id])
+
+  @@index([projectId])
+  @@index([status])
+  @@index([expenseDate])
+}
+
+// ==========================================
+// SHARED COSTS
+// ==========================================
+
+model SharedCost {
+  id          String @id @default(cuid())
+  projectId   String
+  createdById String
+
+  title       String
+  description String?
+  amount      Decimal       @db.Decimal(14, 2)
+  costDate    DateTime
+  status      ExpenseStatus @default(PENDING)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("SharedCostCreatedBy", fields: [createdById], references: [id])
+
+  allocations SharedCostAllocation[]
+
+  @@index([projectId])
+}
+
+model SharedCostAllocation {
+  id           String  @id @default(cuid())
+  sharedCostId String
+  activityId   String
+  amount       Decimal @db.Decimal(14, 2)
+
+  sharedCost SharedCost @relation(fields: [sharedCostId], references: [id], onDelete: Cascade)
+  activity   Activity   @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([sharedCostId, activityId])
+}
+
+// ==========================================
+// ACTIVITIES
+// ==========================================
+
+model Activity {
+  id          String @id @default(cuid())
+  projectId   String
+  createdById String
+
+  code        String         @unique
+  title       String
+  description String?
+  location    String?
+  startDate   DateTime?
+  endDate     DateTime?
+  status      ActivityStatus @default(PLANNED)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("ActivityCreatedBy", fields: [createdById], references: [id])
+
+  updates     ActivityUpdate[]
+  evidence    Evidence[]
+  reviews     DonorReview[]
+  allocations SharedCostAllocation[]
+
+  @@index([projectId])
+  @@index([status])
+}
+
+// ==========================================
+// ACTIVITY UPDATES
+// ==========================================
+
+model ActivityUpdate {
+  id           String  @id @default(cuid())
+  activityId   String
+  updatedById  String
+  verifiedById String?
+
+  description   String?
+  participants  Int?
+  femaleCount   Int?
+  maleCount     Int?
+  childrenCount Int?
+  youthCount    Int?
+  adultCount    Int?
+
+  updateDate DateTime           @default(now())
+  status     VerificationStatus @default(PENDING)
+  reviewNote String?
+  verifiedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  updatedBy  User     @relation("ActivityUpdatedBy", fields: [updatedById], references: [id])
+  verifiedBy User?    @relation("ActivityVerifiedBy", fields: [verifiedById], references: [id])
+
+  evidence Evidence[]
+
+  @@index([activityId])
+  @@index([status])
+}
+
+// ==========================================
+// TARGETS
+// ==========================================
+
+model Target {
+  id           String  @id @default(cuid())
+  projectId    String
+  createdById  String
+  assignedToId String?
+
+  code        String       @unique
+  title       String
+  description String?
+  targetValue Decimal      @db.Decimal(14, 2)
+  unit        String
+  deadline    DateTime?
+  status      TargetStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy  User    @relation("TargetCreatedBy", fields: [createdById], references: [id])
+  assignedTo User?   @relation("TargetAssignedTo", fields: [assignedToId], references: [id])
+
+  updates TargetUpdate[]
+
+  @@index([projectId])
+  @@index([assignedToId])
+  @@index([status])
+}
+
+// ==========================================
+// TARGET ACTUAL UPDATES
+// ==========================================
+
+model TargetUpdate {
+  id           String  @id @default(cuid())
+  targetId     String
+  updatedById  String
+  verifiedById String?
+
+  actualValue Decimal  @db.Decimal(14, 2)
+  description String?
+  updateDate  DateTime @default(now())
+
+  status     VerificationStatus @default(PENDING)
+  reviewNote String?
+  verifiedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  target     Target @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  updatedBy  User   @relation("TargetUpdatedBy", fields: [updatedById], references: [id])
+  verifiedBy User?  @relation("TargetVerifiedBy", fields: [verifiedById], references: [id])
+
+  @@index([targetId])
+  @@index([status])
+}
+
+// ==========================================
+// IMPACT INDICATORS
+// ==========================================
+
+model ImpactIndicator {
+  id          String @id @default(cuid())
+  projectId   String
+  createdById String
+
+  name        String
+  description String?
+  category    String?
+  unit        String
+  targetValue Decimal @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("IndicatorCreatedBy", fields: [createdById], references: [id])
+
+  values IndicatorValue[]
+
+  @@index([projectId])
+}
+
+// ==========================================
+// IMPACT INDICATOR VALUES
+// ==========================================
+
+model IndicatorValue {
+  id           String  @id @default(cuid())
+  indicatorId  String
+  updatedById  String
+  verifiedById String?
+
+  actualValue Decimal  @db.Decimal(14, 2)
+  notes       String?
+  recordedAt  DateTime @default(now())
+
+  status     VerificationStatus @default(PENDING)
+  reviewNote String?
+  verifiedAt DateTime?
+
+  indicator  ImpactIndicator @relation(fields: [indicatorId], references: [id], onDelete: Cascade)
+  updatedBy  User            @relation("IndicatorValueUpdatedBy", fields: [updatedById], references: [id])
+  verifiedBy User?           @relation("IndicatorValueVerifiedBy", fields: [verifiedById], references: [id])
+
+  @@index([indicatorId])
+  @@index([status])
+}
+
+// ==========================================
+// EVIDENCE
+// ==========================================
+
+model Evidence {
+  id               String  @id @default(cuid())
+  activityId       String
+  activityUpdateId String?
+  uploadedById     String
+  verifiedById     String?
+
+  title       String
+  description String?
+  fileUrl     String
+  type        EvidenceType
+
+  status     VerificationStatus @default(PENDING)
+  reviewNote String?
+  verifiedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  activity       Activity        @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  activityUpdate ActivityUpdate? @relation(fields: [activityUpdateId], references: [id], onDelete: SetNull)
+
+  uploadedBy User  @relation("EvidenceUploadedBy", fields: [uploadedById], references: [id])
+  verifiedBy User? @relation("EvidenceVerifiedBy", fields: [verifiedById], references: [id])
+
+  @@index([activityId])
+  @@index([status])
+}
+
+// ==========================================
+// PROJECT DOCUMENTS
+// ==========================================
+
+model ProjectDocument {
+  id           String @id @default(cuid())
+  projectId    String
+  uploadedById String
+
+  name        String
+  description String?
+  type        DocumentType
+  fileUrl     String
+
+  createdAt DateTime @default(now())
+
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy User    @relation(fields: [uploadedById], references: [id])
+
+  @@index([projectId])
+}
+
+// ==========================================
+// DONOR ACTIVITY REVIEWS
+// ==========================================
+
+model DonorReview {
+  id         String @id @default(cuid())
+  donorId    String
+  projectId  String
+  activityId String
+
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  donor    Donor    @relation(fields: [donorId], references: [id], onDelete: Cascade)
+  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([donorId, activityId])
+  @@index([projectId])
+}
+
+// ==========================================
+// REPORTS
+// ==========================================
+
+model Report {
+  id          String  @id @default(cuid())
+  projectId   String?
+  createdById String
+
+  title       String
+  type        ReportType
+  fileUrl     String?
+  description String?
+  generatedAt DateTime   @default(now())
+
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdBy User     @relation(fields: [createdById], references: [id])
+
+  @@index([projectId])
+  @@index([type])
+}
+
+// ==========================================
+// NOTIFICATIONS
+// ==========================================
+
+model Notification {
+  id     String @id @default(cuid())
+  userId String
+
+  title   String
+  message String
+  type    NotificationType @default(SYSTEM)
+  link    String?
+  isRead  Boolean          @default(false)
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+// ==========================================
+// USER SETTINGS
+// ==========================================
+
+model UserSettings {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  emailFundingConfirmation Boolean @default(true)
+  emailDisputedFunding     Boolean @default(true)
+  emailMonthlySummary      Boolean @default(true)
+  emailProjectCompleted    Boolean @default(true)
+
+  language   String @default("en")
+  dateFormat String @default("YYYY-MM-DD")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// AUDIT LOGS
+// ==========================================
+
+model AuditLog {
+  id     String  @id @default(cuid())
+  userId String?
+
+  action    String
+  module    String
+  recordId  String?
+  details   String?
+  ipAddress String?
+
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([module])
+  @@index([createdAt])
+}
+
+// ==========================================
+// BETTER AUTHENTICATION
+// ==========================================
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
 }
