@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useTransition,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -30,441 +31,30 @@ import {
   Coins,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
-import { isAct3Confirmed, setAct3Confirmed } from "@/lib/unified-evidence";
-
+import {
+  getTargetPageData,
+  createTarget,
+  approveUpdate,
+  rejectUpdate,
+} from "@/app/actions/manager/target"; // change to the path where you save target.ts
+import type {
+  ShownStatus,
+  TargetLevel,
+  EvidencePhoto,
+  StaffUpdate,
+  TargetItem,
+  ProjectInfo,
+  StaffMember,
+} from "@/app/actions/manager/target";
 /* ------------------------------------------------------------------ */
-/* Types                                                               */
+/* UI constants (these are not data, so they stay here)                */
 /* ------------------------------------------------------------------ */
-
-// A target is either still in progress or has reached 100%.
-// "Pending Review" is not stored: it is worked out from staff updates.
-export type TargetStatus = "In progress" | "Achieved";
-export type ShownStatus = "In progress" | "Pending Review" | "Achieved";
-export type TargetLevel = "Output" | "Outcome";
-
-export type EvidencePhoto = {
-  id: string;
-  title: string;
-  url: string;
-  caption: string;
-  timestamp: string;
-  location?: string;
-};
-
-export type StaffUpdate = {
-  id: string;
-  targetId: string;
-  indicatorTitle: string;
-  staffName: string;
-  projectName: string;
-  submittedActual: number;
-  unit: string;
-  evidenceName: string;
-  evidencePhotos: EvidencePhoto[];
-  submittedDate: string;
-  status: "Pending Review" | "Needs Correction";
-  rejectionReason?: string;
-};
-
-export type TargetItem = {
-  id: string;
-  code: string;
-  title: string;
-  projectName: string;
-  level: TargetLevel;
-  weight: number; // % of the project's overall progress
-  target: number;
-  actual: number; // approved actual only
-  unit: string;
-  status: TargetStatus;
-  deadline: string;
-  assignedStaff: string;
-  description: string;
-  evidencePhotos?: EvidencePhoto[];
-};
-
-/* ------------------------------------------------------------------ */
-/* Settings and sample data (real values will come from the database)  */
-/* ------------------------------------------------------------------ */
-
-const CURRENT_USER = "Sita Sharma"; // the logged-in Project Manager
-const TODAY = "2026-11-27"; // fixed reference date so sample numbers stay stable
-
-const PROJECTS = [
-  "Rural Student Digital Literacy",
-  "Community Health & Nutrition Camp",
-  "Karnali Safe Drinking Water Initiative",
-  "Community Climate Resilient Farming",
-];
-
-const PROJECT_SECTORS: Record<string, string> = {
-  "Rural Student Digital Literacy": "Education & Tech",
-  "Community Health & Nutrition Camp": "Health & Nutrition",
-  "Karnali Safe Drinking Water Initiative": "WASH (Clean Water)",
-  "Community Climate Resilient Farming": "Climate & Agriculture",
-};
-
-// spent = approved expenses. mainTargetId = the target used for cost per result.
-const PROJECT_INFO: Record<
-  string,
-  { spent: number; mainTargetId: string; start: string; end: string }
-> = {
-  "Rural Student Digital Literacy": { spent: 850000, mainTargetId: "t-1", start: "2026-01-15", end: "2026-12-15" },
-  "Community Health & Nutrition Camp": { spent: 450000, mainTargetId: "t-5", start: "2026-02-01", end: "2026-11-30" },
-  "Karnali Safe Drinking Water Initiative": { spent: 1100000, mainTargetId: "t-9", start: "2026-03-01", end: "2027-02-28" },
-  "Community Climate Resilient Farming": { spent: 520000, mainTargetId: "t-11", start: "2026-03-01", end: "2027-02-28" },
-};
-
-// Staff only. The Project Manager approves updates and never submits them.
-const STAFF_LIST = [
-  "Ramesh Thapa",
-  "Dr. Bishal Adhikari",
-  "Dipendra Shahi",
-  "Sunita Chaudhary",
-  "Pooja Gurung",
-];
 
 const rejectionPresets = [
   "Evidence photo is unclear or does not match the reported number.",
   "Attendance sheet or inspection report is missing.",
   "The reported number is higher than what the evidence shows.",
   "Photo has no date or location.",
-];
-
-const initialTargets: TargetItem[] = [
-  // 1. Rural Student Digital Literacy (weights add up to 100%)
-  {
-    id: "t-1",
-    code: "TGT-01",
-    title: "Students Trained",
-    projectName: "Rural Student Digital Literacy",
-    level: "Output",
-    weight: 40,
-    target: 500,
-    actual: 442,
-    unit: "students",
-    status: "In progress",
-    deadline: "30 Jun 2026",
-    assignedStaff: "Ramesh Thapa",
-    description:
-      "Rural students completing practical computer and office productivity modules. (+50 students submitted by Ramesh Thapa, waiting for PM approval).",
-    evidencePhotos: [
-      {
-        id: "p-edu-1",
-        title: "Computer Lab Practice Session",
-        url: "https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=900&q=80",
-        caption: "Students practicing typing and software modules in Nuwakot lab.",
-        timestamp: "24 Feb 2026 · Nuwakot Secondary School",
-        location: "Bidur, Nuwakot",
-      },
-    ],
-  },
-  {
-    id: "t-2",
-    code: "TGT-02",
-    title: "Schools Equipped",
-    projectName: "Rural Student Digital Literacy",
-    level: "Output",
-    weight: 20,
-    target: 12,
-    actual: 10,
-    unit: "schools",
-    status: "In progress",
-    deadline: "28 Feb 2026",
-    assignedStaff: "Ramesh Thapa",
-    description: "Desktop computers and local educational software servers deployed across schools.",
-    evidencePhotos: [
-      {
-        id: "p-edu-2",
-        title: "School Lab Server Setup",
-        url: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=900&q=80",
-        caption: "Delivered 10 desktop terminals and local server rack.",
-        timestamp: "18 Feb 2026 · Trishuli High School",
-        location: "Trishuli, Nuwakot",
-      },
-    ],
-  },
-  {
-    id: "t-3",
-    code: "TGT-03",
-    title: "Training Sessions",
-    projectName: "Rural Student Digital Literacy",
-    level: "Output",
-    weight: 20,
-    target: 20,
-    actual: 17,
-    unit: "sessions",
-    status: "In progress",
-    deadline: "15 May 2026",
-    assignedStaff: "Ramesh Thapa",
-    description: "Pedagogy and computer lab practical training sessions delivered.",
-  },
-  {
-    id: "t-4",
-    code: "TGT-04",
-    title: "Teachers Certified",
-    projectName: "Rural Student Digital Literacy",
-    level: "Output",
-    weight: 20,
-    target: 36,
-    actual: 36,
-    unit: "teachers",
-    status: "Achieved",
-    deadline: "15 Mar 2026",
-    assignedStaff: "Ramesh Thapa",
-    description: "Local school teachers certified to teach computer curricula on their own.",
-  },
-
-  // 2. Community Health & Nutrition Camp (100%)
-  {
-    id: "t-5",
-    code: "TGT-05",
-    title: "Mothers Screened",
-    projectName: "Community Health & Nutrition Camp",
-    level: "Output",
-    weight: 50,
-    target: 1200,
-    actual: 1040,
-    unit: "mothers",
-    status: "In progress",
-    deadline: "31 Jul 2026",
-    assignedStaff: "Dr. Bishal Adhikari",
-    description: "Clinical vital screening and maternal health checkups for expectant mothers.",
-    evidencePhotos: [
-      {
-        id: "p-health-1",
-        title: "Maternal Health Checkup Camp",
-        url: "https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=900&q=80",
-        caption: "Expectant mothers screening and counseling session conducted by the health team.",
-        timestamp: "20 Feb 2026 · Dhading Rural Clinic",
-        location: "Benighat, Dhading",
-      },
-    ],
-  },
-  {
-    id: "t-6",
-    code: "TGT-06",
-    title: "Infants Receiving Nutrition Supplements",
-    projectName: "Community Health & Nutrition Camp",
-    level: "Output",
-    weight: 30,
-    target: 800,
-    actual: 760,
-    unit: "infants",
-    status: "In progress",
-    deadline: "31 Jul 2026",
-    assignedStaff: "Dr. Bishal Adhikari",
-    description: "Micronutrient powder and fortified dietary supplements distributed.",
-  },
-  {
-    id: "t-7",
-    code: "TGT-07",
-    title: "Community Health Volunteers Trained",
-    projectName: "Community Health & Nutrition Camp",
-    level: "Output",
-    weight: 20,
-    target: 40,
-    actual: 40,
-    unit: "volunteers",
-    status: "Achieved",
-    deadline: "15 Feb 2026",
-    assignedStaff: "Pooja Gurung",
-    description: "Female community health volunteers trained on screening protocols and referrals.",
-  },
-
-  // 3. Karnali Safe Drinking Water Initiative (100%)
-  {
-    id: "t-8",
-    code: "TGT-08",
-    title: "Water Tap-Stands Constructed",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    level: "Output",
-    weight: 40,
-    target: 24,
-    actual: 16,
-    unit: "tap-stands",
-    status: "In progress",
-    deadline: "30 May 2026",
-    assignedStaff: "Dipendra Shahi",
-    description:
-      "Durable public concrete gravity tap-stands built in village squares. (+4 tap-stands submitted by Dipendra Shahi, waiting for PM approval).",
-    evidencePhotos: [
-      {
-        id: "p-water-1",
-        title: "Completed Gravity Tap-Stand",
-        url: "https://images.unsplash.com/photo-1541888946425-d0fbb18615f8?auto=format&fit=crop&w=900&q=80",
-        caption: "Public concrete gravity tap-stand in village square with tested spring line.",
-        timestamp: "Yesterday · Birendranagar Ward 4",
-        location: "Surkhet, Karnali",
-      },
-    ],
-  },
-  {
-    id: "t-9",
-    code: "TGT-09",
-    title: "Clean Water Household Connections",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    level: "Output",
-    weight: 40,
-    target: 350,
-    actual: 310,
-    unit: "households",
-    status: "In progress",
-    deadline: "30 Jun 2026",
-    assignedStaff: "Dipendra Shahi",
-    description: "Household pipe connections delivering clean drinking water to mountain homes.",
-  },
-  {
-    id: "t-10",
-    code: "TGT-10",
-    title: "Water User Committees Active",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    level: "Outcome",
-    weight: 20,
-    target: 8,
-    actual: 6,
-    unit: "committees",
-    status: "In progress",
-    deadline: "15 Jun 2026",
-    assignedStaff: "Dipendra Shahi",
-    description: "Village water user committees that are still collecting maintenance fees (a lasting change, so an outcome).",
-  },
-
-  // 4. Community Climate Resilient Farming (weights add up to 90%, so a warning shows)
-  {
-    id: "t-11",
-    code: "TGT-11",
-    title: "Farmers Trained in Composting",
-    projectName: "Community Climate Resilient Farming",
-    level: "Output",
-    weight: 60,
-    target: 300,
-    actual: 120,
-    unit: "farmers",
-    status: "In progress",
-    deadline: "30 Jun 2026",
-    assignedStaff: "Sunita Chaudhary",
-    description:
-      "Smallholder farmers completing organic bio-fertilizer field training. (+40 farmers submitted by Sunita Chaudhary, waiting for PM approval).",
-    evidencePhotos: [
-      {
-        id: "p-farm-1",
-        title: "Organic Composting Training",
-        url: "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=900&q=80",
-        caption: "Farmer cooperative practical compost pit demonstration.",
-        timestamp: "2 days ago · Kailali Agriculture Center",
-        location: "Dhangadhi, Kailali",
-      },
-    ],
-  },
-  {
-    id: "t-12",
-    code: "TGT-12",
-    title: "Saplings Planted along Riverbanks",
-    projectName: "Community Climate Resilient Farming",
-    level: "Output",
-    weight: 30,
-    target: 15000,
-    actual: 9000,
-    unit: "saplings",
-    status: "In progress",
-    deadline: "30 Nov 2026",
-    assignedStaff: "Sunita Chaudhary",
-    description: "Riverbank stabilization bamboo and fodder seedlings planted with cooperatives.",
-  },
-];
-
-const initialStaffUpdates: StaffUpdate[] = [
-  {
-    id: "up-1",
-    targetId: "t-1",
-    indicatorTitle: "Students Trained",
-    staffName: "Ramesh Thapa",
-    projectName: "Rural Student Digital Literacy",
-    submittedActual: 50,
-    unit: "students",
-    evidenceName: "Training report & 2 Field Photos",
-    evidencePhotos: [
-      {
-        id: "ev-1a",
-        title: "Hands-on Lab Session Photo",
-        url: "https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=900&q=80",
-        caption: "24 Grade-8 students attending practical digital literacy training in the computer lab.",
-        timestamp: "Today at 10:15 AM",
-        location: "Nuwakot Secondary School, Lab 2",
-      },
-      {
-        id: "ev-1b",
-        title: "Signed Student Attendance Sheet",
-        url: "https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=900&q=80",
-        caption: "Attendance roll with school principal stamp and teacher signature.",
-        timestamp: "Today at 10:25 AM",
-        location: "Principal Office, Nuwakot",
-      },
-    ],
-    submittedDate: "Today at 10:30 AM",
-    status: "Pending Review",
-  },
-  {
-    id: "up-2",
-    targetId: "t-8",
-    indicatorTitle: "Water Tap-Stands",
-    staffName: "Dipendra Shahi",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    submittedActual: 4,
-    unit: "tap-stands",
-    evidenceName: "Inspection certificate & Site Photos",
-    evidencePhotos: [
-      {
-        id: "ev-2a",
-        title: "Completed Public Gravity Tap-Stand",
-        url: "https://images.unsplash.com/photo-1541888946425-d0fbb18615f8?auto=format&fit=crop&w=900&q=80",
-        caption: "Newly built concrete public tap-stand with running spring water.",
-        timestamp: "Yesterday at 3:45 PM",
-        location: "Birendranagar Ward-4, Surkhet",
-      },
-      {
-        id: "ev-2b",
-        title: "Water Flow & Quality Inspection Sheet",
-        url: "https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?auto=format&fit=crop&w=900&q=80",
-        caption: "Water flow rate and turbidity inspection signed by a community technician.",
-        timestamp: "Yesterday at 4:10 PM",
-        location: "Karnali WASH Field Unit",
-      },
-    ],
-    submittedDate: "Yesterday at 4:15 PM",
-    status: "Pending Review",
-  },
-  {
-    id: "up-3",
-    targetId: "t-11",
-    indicatorTitle: "Farmers Trained",
-    staffName: "Sunita Chaudhary",
-    projectName: "Community Climate Resilient Farming",
-    submittedActual: 40,
-    unit: "farmers",
-    evidenceName: "Workshop roll & Field Activity Photos",
-    evidencePhotos: [
-      {
-        id: "ev-3a",
-        title: "Organic Composting Field Practice",
-        url: "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=900&q=80",
-        caption: "Farmers cooperative group preparing organic bio-fertilizer and compost beds.",
-        timestamp: "2 days ago at 11:20 AM",
-        location: "Kailali Agricultural Cooperative Center",
-      },
-      {
-        id: "ev-3b",
-        title: "Signed Farmer Attendance Register",
-        url: "https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=900&q=80",
-        caption: "40 smallholder farmers' attendance list signed by the cooperative coordinator.",
-        timestamp: "2 days ago at 1:15 PM",
-        location: "Dhangadhi, Kailali",
-      },
-    ],
-    submittedDate: "2 days ago",
-    status: "Pending Review",
-  },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -481,15 +71,6 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 const singular = (unit: string) => (unit.endsWith("s") ? unit.slice(0, -1) : unit);
 const shortName = (name: string) =>
   name.replace("Community ", "").replace(" Initiative", "");
-
-// Dates are shown in AD for now. Bikram Sambat (BS) will be added with a date library.
-const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
 
 function rawPercent(t: TargetItem) {
   return t.target > 0 ? round1((t.actual / t.target) * 100) : 0;
@@ -510,7 +91,7 @@ function overallProgress(list: TargetItem[]) {
 function expectedPct(start: string, end: string) {
   const s = Date.parse(start);
   const e = Date.parse(end);
-  const t = Date.parse(TODAY);
+  const t = Date.now();
   if (!(e > s)) return 0;
   return Math.round(Math.max(0, Math.min(1, (t - s) / (e - s))) * 100);
 }
@@ -726,8 +307,17 @@ type ChartRow = {
 /* ------------------------------------------------------------------ */
 
 export default function TargetVsActualPage() {
-  const [targets, setTargets] = useState<TargetItem[]>(initialTargets);
-  const [staffUpdates, setStaffUpdates] = useState<StaffUpdate[]>(initialStaffUpdates);
+  // Data from the database (loaded by server actions)
+  const [targets, setTargets] = useState<TargetItem[]>([]);
+  const [staffUpdates, setStaffUpdates] = useState<StaffUpdate[]>([]);
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [currentUser, setCurrentUser] = useState<{ id: string; name: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [isSaving, startSaving] = useTransition();
+
+  const PROJECTS = useMemo(() => projects.map((p) => p.name), [projects]);
 
   const [selectedProject, setSelectedProject] = useState("All Projects");
   const [selectedStatus, setSelectedStatus] = useState<"All Status" | ShownStatus>("All Status");
@@ -748,25 +338,39 @@ export default function TargetVsActualPage() {
     message: string;
   } | null>(null);
 
-  // New target form
+  // New target form (newStaff holds the staff user id)
   const [newTitle, setNewTitle] = useState("");
-  const [newProject, setNewProject] = useState(PROJECTS[0]);
+  const [newProject, setNewProject] = useState("");
   const [newLevel, setNewLevel] = useState<TargetLevel>("Output");
   const [newTargetVal, setNewTargetVal] = useState("");
   const [newUnit, setNewUnit] = useState("students");
   const [newWeight, setNewWeight] = useState("");
-  const [newStaff, setNewStaff] = useState(STAFF_LIST[0]);
+  const [newStaff, setNewStaff] = useState("");
   const [newDeadline, setNewDeadline] = useState("2026-12-31");
   const [formError, setFormError] = useState("");
 
-  // If ACT-03 (Students Trained) was approved on the Activities page, reflect it here.
-  useEffect(() => {
-    if (isAct3Confirmed()) {
-      setTargets((prev) =>
-        prev.map((t) => (t.id === "t-1" ? { ...t, actual: 492, status: "In progress" as const } : t))
-      );
-      setStaffUpdates((prev) => prev.filter((u) => u.id !== "up-1"));
+  // Load everything from the database
+  async function loadData() {
+    const res = await getTargetPageData();
+    if (!res.ok) {
+      setLoadError(res.error);
+      setLoading(false);
+      return;
     }
+    const d = res.data;
+    setProjects(d.projects);
+    setStaff(d.staff);
+    setTargets(d.targets);
+    setStaffUpdates(d.staffUpdates);
+    setCurrentUser(d.currentUser);
+    setNewProject((p) => p || d.projects[0]?.name || "");
+    setNewStaff((s) => s || d.staff[0]?.id || "");
+    setLoadError("");
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    loadData();
   }, []);
 
   // Staff updates waiting for approval, one per target
@@ -803,14 +407,14 @@ export default function TargetVsActualPage() {
 
   // Per-project summary
   const projectSummaries = useMemo(() => {
-    return PROJECTS.map((proj) => {
+    return projects.map((p) => {
+      const proj = p.name;
       const all = targets.filter((t) => t.projectName === proj);
-      const info = PROJECT_INFO[proj];
-      const main = all.find((t) => t.id === info.mainTargetId);
+      const main = all.find((t) => t.id === p.mainTargetId);
       const weightTotal = all.reduce((s, t) => s + t.weight, 0);
       return {
         projectName: proj,
-        sector: PROJECT_SECTORS[proj] ?? "Development",
+        sector: p.sector,
         allTargets: all,
         shownTargets: all.filter(
           (t) => selectedStatus === "All Status" || statusOf(t, pendingByTarget) === selectedStatus
@@ -819,14 +423,14 @@ export default function TargetVsActualPage() {
         achievedTargets: all.filter((t) => t.status === "Achieved").length,
         overall: overallProgress(all),
         weightTotal,
-        expected: expectedPct(info.start, info.end),
-        spent: info.spent,
-        costPerResult: main && main.actual > 0 ? Math.round(info.spent / main.actual) : null,
+        expected: expectedPct(p.start, p.end),
+        spent: p.spent,
+        costPerResult: main && main.actual > 0 ? Math.round(p.spent / main.actual) : null,
         costUnit: main ? singular(main.unit) : "result",
         mainTitle: main?.title ?? "",
       };
     });
-  }, [targets, selectedStatus, pendingByTarget]);
+  }, [projects, targets, selectedStatus, pendingByTarget]);
 
   // Rows for the chart (projects when "All", targets when one project is chosen)
   const chartRows: ChartRow[] =
@@ -896,6 +500,8 @@ export default function TargetVsActualPage() {
     e.preventDefault();
     const value = Number(newTargetVal);
     const weight = Number(newWeight);
+    const project = projects.find((p) => p.name === newProject);
+    if (!project) return setFormError("Select a project.");
     if (!newTitle.trim()) return setFormError("Target title is required.");
     if (!(value > 0)) return setFormError("Target value must be greater than 0.");
     if (!Number.isInteger(weight) || weight < 1 || weight > 100) {
@@ -906,37 +512,33 @@ export default function TargetVsActualPage() {
         `Weights in this project add up to ${weightUsed(newProject)}% already. Only ${weightLeft}% is left, so this weight is too high.`
       );
     }
+    if (!newStaff) return setFormError("Choose a staff member.");
     if (!newDeadline) return setFormError("Deadline is required.");
 
-    const nextNumber =
-      Math.max(0, ...targets.map((t) => Number(t.code.replace("TGT-", "")) || 0)) + 1;
+    startSaving(async () => {
+      const res = await createTarget({
+        projectId: project.id,
+        title: newTitle,
+        level: newLevel,
+        weight,
+        targetValue: value,
+        unit: newUnit,
+        assignedToId: newStaff,
+        deadline: newDeadline,
+      });
+      if (!res.ok) return setFormError(res.error);
 
-    const created: TargetItem = {
-      id: `t-${Date.now()}`,
-      code: `TGT-${String(nextNumber).padStart(2, "0")}`,
-      title: newTitle.trim(),
-      projectName: newProject,
-      level: newLevel,
-      weight,
-      target: value,
-      actual: 0,
-      unit: newUnit.trim() || "units",
-      status: "In progress",
-      deadline: fmtDate(newDeadline),
-      assignedStaff: newStaff,
-      description: "Planned target added by the Project Manager.",
-    };
-
-    setTargets((prev) => [created, ...prev]);
-    setIsAddModalOpen(false);
-    setNewTitle("");
-    setNewTargetVal("");
-    setNewWeight("");
-    setFormError("");
-    setNotice({
-      type: "success",
-      title: `${created.code} added`,
-      message: `${created.title} (${created.level}, weight ${weight}%) was added to ${created.projectName}. It is recorded in the Audit Log.`,
+      await loadData();
+      setIsAddModalOpen(false);
+      setNewTitle("");
+      setNewTargetVal("");
+      setNewWeight("");
+      setFormError("");
+      setNotice({
+        type: "success",
+        title: `${res.data.code} added`,
+        message: `${res.data.title} (${newLevel}, weight ${weight}%) was added to ${newProject}. It is recorded in the Audit Log.`,
+      });
     });
   }
 
@@ -947,8 +549,8 @@ export default function TargetVsActualPage() {
   }
 
   function handleApproveUpdate(update: StaffUpdate) {
-    // The person who submitted an update must never approve it.
-    if (update.staffName === CURRENT_USER) {
+    // The person who submitted an update must never approve it (the server checks this too).
+    if (update.staffId === currentUser?.id) {
       setReviewError("You submitted this update yourself, so another person must approve it.");
       return;
     }
@@ -958,29 +560,19 @@ export default function TargetVsActualPage() {
     const previous = target.actual;
     const updated = previous + update.submittedActual;
 
-    setTargets((prev) =>
-      prev.map((t) =>
-        t.id === update.targetId
-          ? {
-              ...t,
-              actual: updated,
-              status: updated >= t.target ? "Achieved" : "In progress",
-              evidencePhotos: [...(t.evidencePhotos ?? []), ...update.evidencePhotos],
-            }
-          : t
-      )
-    );
+    startSaving(async () => {
+      const res = await approveUpdate(update.id);
+      if (!res.ok) return setReviewError(res.error);
 
-    if (update.targetId === "t-1") setAct3Confirmed(true);
-
-    setStaffUpdates((prev) => prev.filter((u) => u.id !== update.id));
-    setReviewingUpdate(null);
-    setNotice({
-      type: "success",
-      title: `Approved: +${update.submittedActual} ${update.unit}`,
-      message: `${target.title} went from ${previous.toLocaleString()} to ${updated.toLocaleString()} ${update.unit} (${round1(
-        (updated / target.target) * 100
-      )}% of target). The graph, overall progress and cost per result now include it. The approval is recorded in the Audit Log.`,
+      await loadData();
+      setReviewingUpdate(null);
+      setNotice({
+        type: "success",
+        title: `Approved: +${update.submittedActual} ${update.unit}`,
+        message: `${target.title} went from ${previous.toLocaleString()} to ${updated.toLocaleString()} ${update.unit} (${round1(
+          (updated / target.target) * 100
+        )}% of target). The graph, overall progress and cost per result now include it. The approval is recorded in the Audit Log.`,
+      });
     });
   }
 
@@ -993,22 +585,23 @@ export default function TargetVsActualPage() {
 
   function confirmReject() {
     if (!rejectingUpdate) return;
-    const reason = rejectReason.trim();
-    if (!reason) {
+    const target = rejectingUpdate;
+    if (!rejectReason.trim()) {
       setRejectError("A reason is required so the staff member knows what to fix.");
       return;
     }
-    const target = rejectingUpdate;
-    setStaffUpdates((prev) =>
-      prev.map((u) =>
-        u.id === target.id ? { ...u, status: "Needs Correction", rejectionReason: reason } : u
-      )
-    );
-    setRejectingUpdate(null);
-    setNotice({
-      type: "warn",
-      title: "Update sent back for correction",
-      message: `${target.staffName} will see your reason and can submit a corrected update. It is not added to the actual.`,
+
+    startSaving(async () => {
+      const res = await rejectUpdate(target.id, rejectReason);
+      if (!res.ok) return setRejectError(res.error);
+
+      await loadData();
+      setRejectingUpdate(null);
+      setNotice({
+        type: "warn",
+        title: "Update sent back for correction",
+        message: `${target.staffName} will see your reason and can submit a corrected update. It is not added to the actual.`,
+      });
     });
   }
 
@@ -1021,7 +614,7 @@ export default function TargetVsActualPage() {
     reviewingUpdate && reviewTarget ? reviewTarget.actual + reviewingUpdate.submittedActual : 0;
   const reviewAfterPct =
     reviewTarget && reviewTarget.target > 0 ? round1((reviewAfter / reviewTarget.target) * 100) : 0;
-  const reviewIsOwn = reviewingUpdate?.staffName === CURRENT_USER;
+  const reviewIsOwn = !!reviewingUpdate && reviewingUpdate.staffId === currentUser?.id;
   const reviewMissingLocation = reviewingUpdate
     ? reviewingUpdate.evidencePhotos.filter((p) => !p.location).length
     : 0;
@@ -1030,6 +623,14 @@ export default function TargetVsActualPage() {
   const detailProject = viewingTarget
     ? projectSummaries.find((p) => p.projectName === viewingTarget.projectName)
     : undefined;
+
+  // Early returns come after every hook so the hook order never changes
+  if (loading) {
+    return <main className="p-8 text-sm text-slate-500">Loading targets…</main>;
+  }
+  if (loadError) {
+    return <main className="p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
+  }
 
   return (
     <>
@@ -1120,12 +721,19 @@ export default function TargetVsActualPage() {
           <button
             type="button"
             onClick={openAddModal}
-            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700"
+            disabled={projects.length === 0}
+            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-4 w-4" />
             Add Target
           </button>
         </div>
+
+        {projects.length === 0 && (
+          <p className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center text-xs text-slate-500">
+            No projects yet. Create a project first, then add its targets here.
+          </p>
+        )}
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -1258,7 +866,9 @@ export default function TargetVsActualPage() {
             ))}
           </div>
 
-          {chartView === "column" ? (
+          {chartRows.length === 0 ? (
+            <p className="py-10 text-center text-xs text-slate-400">Nothing to show in the graph yet.</p>
+          ) : chartView === "column" ? (
             <div className="flex flex-col gap-6 pt-2">
               <div className="relative h-80 w-full rounded-2xl border border-slate-100 bg-slate-50/60 px-2 pb-4 pt-8 sm:px-6">
                 {/* Gridlines */}
@@ -1421,7 +1031,7 @@ export default function TargetVsActualPage() {
 
           <div className="flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[11px] italic text-slate-400">
-              Actual values change only after the Project Manager approves a staff update. Sample data.
+              Actual values change only after the Project Manager approves a staff update.
             </p>
             {selectedProject !== "All Projects" && (
               <button
@@ -1457,7 +1067,7 @@ export default function TargetVsActualPage() {
             ) : (
               pendingUpdates.map((update) => {
                 const tgt = targets.find((t) => t.id === update.targetId);
-                const own = update.staffName === CURRENT_USER;
+                const own = update.staffId === currentUser?.id;
                 return (
                   <div key={update.id} className="flex flex-col gap-4 py-4 first:pt-0 last:pb-0">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -1874,9 +1484,10 @@ export default function TargetVsActualPage() {
                   onChange={(e) => setNewStaff(e.target.value)}
                   className={`${inputCls} cursor-pointer`}
                 >
-                  {STAFF_LIST.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
+                  {staff.length === 0 && <option value="">No staff available</option>}
+                  {staff.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
                     </option>
                   ))}
                 </select>
@@ -1910,10 +1521,11 @@ export default function TargetVsActualPage() {
               </button>
               <button
                 type="submit"
-                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700"
+                disabled={isSaving}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                Save Target
+                {isSaving ? "Saving…" : "Save Target"}
               </button>
             </div>
           </form>
@@ -2017,7 +1629,8 @@ export default function TargetVsActualPage() {
               <button
                 type="button"
                 onClick={() => openReject(reviewingUpdate)}
-                className="cursor-pointer self-start rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 sm:self-auto"
+                disabled={isSaving}
+                className="cursor-pointer self-start rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
               >
                 Reject (needs correction)
               </button>
@@ -2033,11 +1646,11 @@ export default function TargetVsActualPage() {
                 <button
                   type="button"
                   onClick={() => handleApproveUpdate(reviewingUpdate)}
-                  disabled={reviewIsOwn}
+                  disabled={reviewIsOwn || isSaving}
                   className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Check className="h-4 w-4" />
-                  Approve & Add to Actual
+                  {isSaving ? "Approving…" : "Approve & Add to Actual"}
                 </button>
               </div>
             </div>
@@ -2116,10 +1729,11 @@ export default function TargetVsActualPage() {
               <button
                 type="button"
                 onClick={confirmReject}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-rose-700"
+                disabled={isSaving}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
-                Confirm Rejection
+                {isSaving ? "Saving…" : "Confirm Rejection"}
               </button>
             </div>
           </div>
@@ -2193,7 +1807,7 @@ export default function TargetVsActualPage() {
 
             <div className="border-t border-slate-100 pt-3 text-xs text-slate-600">
               <span className="mb-1 block font-bold text-slate-800">Description</span>
-              <p>{viewingTarget.description}</p>
+              <p>{viewingTarget.description || "No description."}</p>
             </div>
 
             {viewingTarget.evidencePhotos && viewingTarget.evidencePhotos.length > 0 && (

@@ -108,6 +108,11 @@ function SectionEyebrow({ children }: { children: ReactNode }) {
   );
 }
 
+async function CurrentYear() {
+  "use cache";
+  return <>{new Date().getFullYear()}</>;
+}
+
 export default function Home() {
   return (
     <main className="min-h-screen bg-white text-slate-900">
@@ -390,7 +395,7 @@ export default function Home() {
           <div>
             <p className="text-[10px] font-extrabold text-[#123D33]">Sakshya</p>
             <p className="mt-1 text-[8px] text-slate-500">
-              © {new Date().getFullYear()} Sakshya. NGO/INGO Project Transparency Platform.
+              © <CurrentYear /> Sakshya. NGO/INGO Project Transparency Platform.
             </p>
           </div>
           <nav className="flex flex-wrap gap-x-4 gap-y-2 text-[8px] font-medium text-slate-600" aria-label="Footer">

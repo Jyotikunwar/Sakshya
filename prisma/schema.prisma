@@ -141,6 +141,19 @@ enum NotificationType {
   OTHER
 }
 
+enum PaymentMethod {
+  BANK_TRANSFER
+  CHEQUE_DEPOSIT
+  DIGITAL_WALLET
+  DIRECT_CASH
+}
+
+enum StaffStatus {
+  ACTIVE
+  ON_LEAVE
+  INACTIVE
+}
+
 // ==========================================
 // ORGANIZATION
 // ==========================================
@@ -211,6 +224,11 @@ model User {
   // Other roles must be assigned by authorized server-side code.
   role     UserRole @default(DONOR)
   isActive Boolean  @default(true)
+
+  // Staff profile
+  jobTitle    String?
+  location    String?
+  staffStatus StaffStatus @default(ACTIVE)
 
   // Organization membership
   organizationId String?
@@ -411,9 +429,19 @@ model FundingRecord {
   description  String?
   status       FundingStatus @default(WAITING)
 
+  paymentMethod    PaymentMethod @default(BANK_TRANSFER)
+  paymentReference String?
+  paymentProofName String?
+  // File location of the proof the manager uploaded, so the donor can open it
+  paymentProofUrl  String?
+
   donorResponse String?
   confirmedAt   DateTime?
   disputedAt    DateTime?
+
+  // A confirmed or disputed entry is never edited. A mistake is fixed with a NEW entry
+  // that points back to the disputed one here (RU-7).
+  replacesId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -422,9 +450,14 @@ model FundingRecord {
   donor     Donor   @relation(fields: [donorId], references: [id])
   createdBy User    @relation("FundingCreatedBy", fields: [createdById], references: [id])
 
+  replaces   FundingRecord?  @relation("FundingCorrection", fields: [replacesId], references: [id], onDelete: SetNull)
+  replacedBy FundingRecord[] @relation("FundingCorrection")
+
   @@index([projectId])
   @@index([donorId])
   @@index([status])
+  @@index([donorId, status])
+  @@index([replacesId])
 }
 
 // ==========================================

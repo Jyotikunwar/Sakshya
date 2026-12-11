@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import type { ElementType } from "react";
+import { logoutAction } from "@/lib/auth-actions";
 import {
   LayoutDashboard,
   FolderKanban,
@@ -52,11 +53,10 @@ const groups: Group[] = [
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const router = useRouter();
 
   function handleLogout() {
     if (!window.confirm("Log out of the project manager portal?")) return;
-    router.push("/");
+    void logoutAction();
   }
 
   return (
