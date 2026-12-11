@@ -100,6 +100,11 @@ enum TargetStatus {
   CANCELLED
 }
 
+enum TargetLevel {
+  OUTPUT
+  OUTCOME
+}
+
 enum EvidenceType {
   PHOTO
   VIDEO
@@ -134,6 +139,19 @@ enum NotificationType {
   APPROVAL
   SYSTEM
   OTHER
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  CHEQUE_DEPOSIT
+  DIGITAL_WALLET
+  DIRECT_CASH
+}
+
+enum StaffStatus {
+  ACTIVE
+  ON_LEAVE
+  INACTIVE
 }
 
 // ==========================================
@@ -192,18 +210,25 @@ model OrganizationDocument {
 // ==========================================
 
 model User {
-  id            String  @id @default(cuid())
-  name          String
-  email         String  @unique
-  emailVerified Boolean @default(false)
+  id            String    @id @default(cuid())
+  supabaseId    String?   @unique
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
   passwordHash  String?
   phone         String?
+  image         String?
   avatar        String?
 
   // Public sign-up accounts default to DONOR.
   // Other roles must be assigned by authorized server-side code.
   role     UserRole @default(DONOR)
   isActive Boolean  @default(true)
+
+  // Staff profile
+  jobTitle    String?
+  location    String?
+  staffStatus StaffStatus @default(ACTIVE)
 
   // Organization membership
   organizationId String?
@@ -217,10 +242,6 @@ model User {
   updatedAt DateTime @updatedAt
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
-
-  // Better Auth relations
-  sessions Session[]
-  accounts Account[]
 
   // Self-relation: who created this account
   createdBy    User?  @relation("UserCreatedAccounts", fields: [createdById], references: [id], onDelete: SetNull)
@@ -239,6 +260,7 @@ model User {
   createdSharedCosts SharedCost[] @relation("SharedCostCreatedBy")
 
   createdActivities       Activity[]       @relation("ActivityCreatedBy")
+  assignedActivities      Activity[]       @relation("ActivityAssignedTo")
   activityUpdates         ActivityUpdate[] @relation("ActivityUpdatedBy")
   verifiedActivityUpdates ActivityUpdate[] @relation("ActivityVerifiedBy")
 
@@ -347,6 +369,9 @@ model Project {
   startDate DateTime
   endDate   DateTime
 
+  // The target used to work out "cost per result" on the Target vs Actual page
+  mainTargetId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -404,9 +429,19 @@ model FundingRecord {
   description  String?
   status       FundingStatus @default(WAITING)
 
+  paymentMethod    PaymentMethod @default(BANK_TRANSFER)
+  paymentReference String?
+  paymentProofName String?
+  // File location of the proof the manager uploaded, so the donor can open it
+  paymentProofUrl  String?
+
   donorResponse String?
   confirmedAt   DateTime?
   disputedAt    DateTime?
+
+  // A confirmed or disputed entry is never edited. A mistake is fixed with a NEW entry
+  // that points back to the disputed one here (RU-7).
+  replacesId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -415,9 +450,14 @@ model FundingRecord {
   donor     Donor   @relation(fields: [donorId], references: [id])
   createdBy User    @relation("FundingCreatedBy", fields: [createdById], references: [id])
 
+  replaces   FundingRecord?  @relation("FundingCorrection", fields: [replacesId], references: [id], onDelete: SetNull)
+  replacedBy FundingRecord[] @relation("FundingCorrection")
+
   @@index([projectId])
   @@index([donorId])
   @@index([status])
+  @@index([donorId, status])
+  @@index([replacesId])
 }
 
 // ==========================================
@@ -497,9 +537,11 @@ model SharedCostAllocation {
 // ==========================================
 
 model Activity {
-  id          String @id @default(cuid())
-  projectId   String
-  createdById String
+  id             String  @id @default(cuid())
+  projectId      String
+  createdById    String
+  assignedToId   String? // field staff who does the work
+  linkedTargetId String? // target that grows when a staff update is approved
 
   code        String         @unique
   title       String
@@ -512,8 +554,10 @@ model Activity {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  createdBy User    @relation("ActivityCreatedBy", fields: [createdById], references: [id])
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy    User    @relation("ActivityCreatedBy", fields: [createdById], references: [id])
+  assignedTo   User?   @relation("ActivityAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  linkedTarget Target? @relation("ActivityLinkedTarget", fields: [linkedTargetId], references: [id], onDelete: SetNull)
 
   updates     ActivityUpdate[]
   evidence    Evidence[]
@@ -522,6 +566,8 @@ model Activity {
 
   @@index([projectId])
   @@index([status])
+  @@index([assignedToId])
+  @@index([linkedTargetId])
 }
 
 // ==========================================
@@ -541,6 +587,10 @@ model ActivityUpdate {
   childrenCount Int?
   youthCount    Int?
   adultCount    Int?
+
+  // The number staff report for the linked target, for example +50 students.
+  // It is added to the target only after the Project Manager approves it.
+  targetIncrement Decimal? @db.Decimal(14, 2)
 
   updateDate DateTime           @default(now())
   status     VerificationStatus @default(PENDING)
@@ -572,6 +622,8 @@ model Target {
   code        String       @unique
   title       String
   description String?
+  level       TargetLevel  @default(OUTPUT)
+  weight      Int          @default(0) // % of the project's overall progress
   targetValue Decimal      @db.Decimal(14, 2)
   unit        String
   deadline    DateTime?
@@ -584,7 +636,8 @@ model Target {
   createdBy  User    @relation("TargetCreatedBy", fields: [createdById], references: [id])
   assignedTo User?   @relation("TargetAssignedTo", fields: [assignedToId], references: [id])
 
-  updates TargetUpdate[]
+  updates    TargetUpdate[]
+  activities Activity[]     @relation("ActivityLinkedTarget")
 
   @@index([projectId])
   @@index([assignedToId])
@@ -601,9 +654,10 @@ model TargetUpdate {
   updatedById  String
   verifiedById String?
 
-  actualValue Decimal  @db.Decimal(14, 2)
-  description String?
-  updateDate  DateTime @default(now())
+  actualValue  Decimal  @db.Decimal(14, 2)
+  description  String?
+  evidenceName String?
+  updateDate   DateTime @default(now())
 
   status     VerificationStatus @default(PENDING)
   reviewNote String?
@@ -615,8 +669,29 @@ model TargetUpdate {
   updatedBy  User   @relation("TargetUpdatedBy", fields: [updatedById], references: [id])
   verifiedBy User?  @relation("TargetVerifiedBy", fields: [verifiedById], references: [id])
 
+  evidence TargetEvidence[]
+
   @@index([targetId])
   @@index([status])
+}
+
+// ==========================================
+// TARGET UPDATE EVIDENCE (photos shown on Target vs Actual)
+// ==========================================
+
+model TargetEvidence {
+  id             String    @id @default(cuid())
+  targetUpdateId String
+  title          String
+  caption        String?
+  fileUrl        String
+  location       String?
+  takenAt        DateTime?
+  createdAt      DateTime  @default(now())
+
+  targetUpdate TargetUpdate @relation(fields: [targetUpdateId], references: [id], onDelete: Cascade)
+
+  @@index([targetUpdateId])
 }
 
 // ==========================================
@@ -685,6 +760,7 @@ model Evidence {
   title       String
   description String?
   fileUrl     String
+  location    String?
   type        EvidenceType
 
   status     VerificationStatus @default(PENDING)
@@ -834,57 +910,4 @@ model AuditLog {
   @@index([userId])
   @@index([module])
   @@index([createdAt])
-}
-
-// ==========================================
-// BETTER AUTHENTICATION
-// ==========================================
-
-model Session {
-  id        String   @id
-  expiresAt DateTime
-  token     String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  ipAddress String?
-  userAgent String?
-  userId    String
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@map("session")
-}
-
-model Account {
-  id                    String    @id
-  accountId             String
-  providerId            String
-  userId                String
-  accessToken           String?
-  refreshToken          String?
-  idToken               String?
-  accessTokenExpiresAt  DateTime?
-  refreshTokenExpiresAt DateTime?
-  scope                 String?
-  password              String?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@map("account")
-}
-
-model Verification {
-  id         String   @id
-  identifier String
-  value      String
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-
-  @@index([identifier])
-  @@map("verification")
 }

@@ -18,71 +18,24 @@ import {
   Plus,
   Search,
   RotateCcw,
-  Eye,
   X,
   Check,
   FolderKanban,
-  Calendar,
   Building2,
   FileText,
-  Mail,
-  User,
   CreditCard,
-  Download,
-  AlertCircle,
   ArrowRight,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
-
-/* ------------------------------------------------------------------ */
-/* Types & Constants                                                   */
-/* ------------------------------------------------------------------ */
-
-export type FundingConfirmationStatus = "Confirmed" | "Waiting" | "Disputed";
-
-export type PaymentMethod =
-  | "Bank Transfer"
-  | "Cheque Deposit"
-  | "Digital Wallet"
-  | "Direct Cash";
-
-export type FundingRecord = {
-  id: string;
-  code: string; // e.g. FND-001
-  donorName: string;
-  donorEmail: string;
-  projectName: string;
-  projectCode: string;
-  amount: number; // NPR
-  dateReceived: string; // e.g. "18 Nov 2026"
-  paymentMethod: PaymentMethod;
-  paymentReference: string;
-  paymentProofFileName: string;
-  notes?: string;
-  addedBy: string; // e.g. "Sita Sharma (Project Manager)"
-  status: FundingConfirmationStatus;
-  confirmationDate?: string; // e.g. "20 Nov 2026"
-  donorResponseText?: string; // e.g. "Confirmed by donor" or "Amount does not match"
-};
-
-export type NewFundingInput = {
-  projectName: string;
-  donorName: string;
-  donorEmail: string;
-  amount: number;
-  dateReceived: string;
-  paymentMethod: PaymentMethod;
-  paymentReference: string;
-  paymentProofFileName: string;
-  notes: string;
-};
-
-const PROJECTS = [
-  { code: "PRJ-001", name: "Rural Student Digital Literacy" },
-  { code: "PRJ-002", name: "Community Health & Nutrition Camp" },
-  { code: "PRJ-003", name: "Community Climate Resilient Farming" },
-  { code: "PRJ-004", name: "Karnali Safe Drinking Water Initiative" },
-];
+import { addFunding, getFundingPageData } from "@/app/actions/manager/funding";
+import type {
+  FundingConfirmationStatus,
+  FundingPageData,
+  FundingProjectOption,
+  FundingRecord,
+  NewFundingInput,
+  PaymentMethod,
+} from "@/app/actions/manager/funding";
 
 const PAYMENT_METHODS: PaymentMethod[] = [
   "Bank Transfer",
@@ -91,117 +44,9 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   "Direct Cash",
 ];
 
-const CURRENT_USER = { name: "Sita Sharma", role: "Project Manager" };
-
-// Sample Data strictly matching the user's figures (Total: 42L = 30L Confirmed + 10L Waiting + 2L Disputed)
-const initialRecords: FundingRecord[] = [
-  {
-    id: "fnd-1",
-    code: "FND-001",
-    donorName: "Sita Foundation",
-    donorEmail: "info@sitafoundation.org.np",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    amount: 500000,
-    dateReceived: "18 Nov 2026",
-    paymentMethod: "Bank Transfer",
-    paymentReference: "NABIL-TRF-99214",
-    paymentProofFileName: "Nabil_Bank_Slip_500k.pdf",
-    addedBy: "Sita Sharma (Project Manager)",
-    status: "Confirmed",
-    confirmationDate: "20 Nov 2026",
-    donorResponseText: "Confirmed by donor",
-    notes: "First installment received for computer equipment setup.",
-  },
-  {
-    id: "fnd-2",
-    code: "FND-002",
-    donorName: "ABC Foundation",
-    donorEmail: "contact@abcfoundation.org",
-    projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    amount: 300000,
-    dateReceived: "19 Nov 2026",
-    paymentMethod: "Cheque Deposit",
-    paymentReference: "CHQ-GIBL-008129",
-    paymentProofFileName: "Cheque_Deposit_Slip_300k.pdf",
-    addedBy: "Sita Sharma (Project Manager)",
-    status: "Waiting",
-    donorResponseText: "Not received yet",
-    notes: "Payment confirmation request sent automatically to donor email.",
-  },
-  {
-    id: "fnd-3",
-    code: "FND-003",
-    donorName: "Himalayan Support Group",
-    donorEmail: "support@himalayangroup.org",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    amount: 200000,
-    dateReceived: "15 Nov 2026",
-    paymentMethod: "Bank Transfer",
-    paymentReference: "SCB-WIRE-4410",
-    paymentProofFileName: "Bank_Transfer_Slip_Nov15.pdf",
-    addedBy: "Sita Sharma (Project Manager)",
-    status: "Disputed",
-    confirmationDate: "17 Nov 2026",
-    donorResponseText: "Amount does not match",
-    notes: "Donor reported: 'Wire transfer was NPR 1,80,000 after intermediary bank fees, please verify.'",
-  },
-  {
-    id: "fnd-4",
-    code: "FND-004",
-    donorName: "Global Water Trust",
-    donorEmail: "grants@globalwatertrust.org",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    amount: 1500000,
-    dateReceived: "12 Oct 2026",
-    paymentMethod: "Bank Transfer",
-    paymentReference: "SWIFT-GWT-WATER-04",
-    paymentProofFileName: "GWT_Bank_Swift_Advice.pdf",
-    addedBy: "Sita Sharma (Project Manager)",
-    status: "Confirmed",
-    confirmationDate: "14 Oct 2026",
-    donorResponseText: "Confirmed by donor",
-    notes: "Full project grant payment confirmed by donor headquarters.",
-  },
-  {
-    id: "fnd-5",
-    code: "FND-005",
-    donorName: "Swiss Agency for Development (SDC)",
-    donorEmail: "kathmandu@eda.admin.ch",
-    projectName: "Community Climate Resilient Farming",
-    projectCode: "PRJ-003",
-    amount: 1000000,
-    dateReceived: "01 Nov 2026",
-    paymentMethod: "Bank Transfer",
-    paymentReference: "SDC-TRF-2026-CH",
-    paymentProofFileName: "SDC_Payment_Voucher.pdf",
-    addedBy: "Sita Sharma (Project Manager)",
-    status: "Confirmed",
-    confirmationDate: "03 Nov 2026",
-    donorResponseText: "Confirmed by donor",
-    notes: "Tranche 1 confirmed without deductions.",
-  },
-  {
-    id: "fnd-6",
-    code: "FND-006",
-    donorName: "Education For Nepal Trust",
-    donorEmail: "finance@educationnepal.org",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    amount: 700000,
-    dateReceived: "21 Nov 2026",
-    paymentMethod: "Bank Transfer",
-    paymentReference: "NABIL-EFN-7781",
-    paymentProofFileName: "EFN_Bank_Receipt_700k.pdf",
-    addedBy: "Sita Sharma (Project Manager)",
-    status: "Waiting",
-    donorResponseText: "Not received yet",
-    notes: "Awaiting response from donor representative.",
-  },
-];
+/* ------------------------------------------------------------------ */
+/* Styles & helpers                                                    */
+/* ------------------------------------------------------------------ */
 
 const statusStyles: Record<
   FundingConfirmationStatus,
@@ -222,6 +67,11 @@ const statusStyles: Record<
     dot: "bg-rose-500",
     label: "Disputed",
   },
+  Withdrawn: {
+    badge: "bg-slate-100 text-slate-600 border-slate-200",
+    dot: "bg-slate-400",
+    label: "Withdrawn",
+  },
 };
 
 const inputCls =
@@ -233,16 +83,8 @@ const selectCls =
 // Lakh/crore grouping for Nepalese Rupees, e.g. NPR 42,00,000
 const formatNPR = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
 
-function nextFundingCode(list: FundingRecord[]) {
-  const nums = list
-    .map((r) => {
-      const match = r.code.match(/\d+/);
-      return match ? parseInt(match[0], 10) : 0;
-    })
-    .filter((n) => !isNaN(n));
-  const max = nums.length > 0 ? Math.max(...nums) : 0;
-  return `FND-${String(max + 1).padStart(3, "0")}`;
-}
+// yyyy-mm-dd in the user's local time (for <input type="date">)
+const todayLocal = () => new Date().toLocaleDateString("en-CA");
 
 /* ------------------------------------------------------------------ */
 /* Accessible Modal Shell                                             */
@@ -323,9 +165,7 @@ function Modal({
             {icon}
             <div className="min-w-0">
               {eyebrow && (
-                <span className="text-xs font-bold text-blue-600">
-                  {eyebrow}
-                </span>
+                <span className="text-xs font-bold text-blue-600">{eyebrow}</span>
               )}
               <h3 id={titleId} className="text-base font-bold text-slate-900">
                 {title}
@@ -361,51 +201,53 @@ const iconBox = (bg: string, fg: string, icon: ReactNode) => (
 /* ------------------------------------------------------------------ */
 
 function AddFundingModal({
+  projects,
   onClose,
   onSave,
 }: {
+  projects: FundingProjectOption[];
   onClose: () => void;
-  onSave: (input: NewFundingInput) => void;
+  // returns an error message, or null when saved
+  onSave: (input: NewFundingInput) => Promise<string | null>;
 }) {
-  const [projectName, setProjectName] = useState(PROJECTS[0].name);
+  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
   const [donorName, setDonorName] = useState("");
   const [donorEmail, setDonorEmail] = useState("");
   const [amount, setAmount] = useState("");
-  const [dateReceived, setDateReceived] = useState(
-    new Date().toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    })
-  );
+  const [dateReceived, setDateReceived] = useState(todayLocal());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Bank Transfer");
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentProofFileName, setPaymentProofFileName] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const numAmount = Number(amount);
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!projectName) return setError("Please select a project.");
+    if (saving) return;
+    if (!projectId) return setError("Please select a project.");
     if (!donorName.trim()) return setError("Donor name is required.");
     if (!donorEmail.trim()) return setError("Donor email is required.");
     if (!(numAmount > 0)) return setError("Amount received must be greater than 0.");
-    if (!dateReceived.trim()) return setError("Date received is required.");
+    if (!dateReceived) return setError("Date received is required.");
 
-    onSave({
-      projectName,
+    setError("");
+    setSaving(true);
+    const message = await onSave({
+      projectId,
       donorName: donorName.trim(),
       donorEmail: donorEmail.trim(),
       amount: numAmount,
-      dateReceived: dateReceived.trim(),
+      dateReceived,
       paymentMethod,
-      paymentReference: paymentReference.trim() || `REF-${Date.now().toString().slice(-6)}`,
-      paymentProofFileName:
-        paymentProofFileName.trim() || "Payment_Receipt_Bank_Slip.pdf",
+      paymentReference: paymentReference.trim(),
+      paymentProofFileName: paymentProofFileName.trim(),
       notes: notes.trim(),
     });
+    setSaving(false);
+    if (message) setError(message);
   }
 
   return (
@@ -425,12 +267,13 @@ function AddFundingModal({
             </span>
             <select
               required
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
               className={`${inputCls} cursor-pointer`}
             >
-              {PROJECTS.map((p) => (
-                <option key={p.code} value={p.name}>
+              {projects.length === 0 && <option value="">No projects yet</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))}
@@ -510,9 +353,9 @@ function AddFundingModal({
                 Date Received <span className="text-rose-500">*</span>
               </span>
               <input
-                type="text"
+                type="date"
                 required
-                placeholder="e.g. 18 Nov 2026"
+                max={todayLocal()}
                 value={dateReceived}
                 onChange={(e) => setDateReceived(e.target.value)}
                 className={inputCls}
@@ -554,10 +397,10 @@ function AddFundingModal({
           </div>
         </div>
 
-        {/* Upload Payment Proof */}
+        {/* Payment Proof (file name only for now) */}
         <div>
           <label className="block">
-            <span className={labelCls}>Upload Payment Proof</span>
+            <span className={labelCls}>Payment Proof (Optional)</span>
             <input
               type="text"
               placeholder="e.g. Nabil_Bank_Slip_500k.pdf"
@@ -566,7 +409,7 @@ function AddFundingModal({
               className={inputCls}
             />
             <span className="text-[11px] text-slate-400 mt-1 block">
-              Attach receipt or bank slip confirming money arrived in the account.
+              Only the file name of the receipt or bank slip is saved for now. File upload will be added later.
             </span>
           </label>
         </div>
@@ -601,10 +444,11 @@ function AddFundingModal({
           </button>
           <button
             type="submit"
-            className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
+            disabled={saving}
+            className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Check className="h-4 w-4" />
-            Save Funding
+            {saving ? "Saving..." : "Save Funding"}
           </button>
         </div>
       </form>
@@ -651,10 +495,12 @@ function ViewFundingDetailsModal({
             </span>
             <span className="text-[11px] text-slate-500">
               {record.status === "Confirmed"
-                ? `Confirmed: ${record.confirmationDate}`
+                ? `Confirmed: ${record.confirmationDate ?? "-"}`
                 : record.status === "Waiting"
                 ? "Not received yet"
-                : "Donor reported an issue"}
+                : record.status === "Disputed"
+                ? "Donor reported an issue"
+                : "Funding withdrawn"}
             </span>
           </div>
         </div>
@@ -703,7 +549,7 @@ function ViewFundingDetailsModal({
 
           <div>
             <dt className="text-slate-400">Donor Email</dt>
-            <dd className="font-semibold text-slate-900 mt-0.5">{record.donorEmail}</dd>
+            <dd className="font-semibold text-slate-900 mt-0.5">{record.donorEmail || "N/A"}</dd>
           </div>
         </dl>
 
@@ -717,11 +563,7 @@ function ViewFundingDetailsModal({
             <p className="mt-1 text-xs text-rose-900 font-medium">
               &quot;{record.donorResponseText}&quot;
             </p>
-            {record.notes && (
-              <p className="mt-1 text-xs text-rose-700">
-                {record.notes}
-              </p>
-            )}
+            {record.notes && <p className="mt-1 text-xs text-rose-700">{record.notes}</p>}
           </div>
         )}
 
@@ -729,7 +571,7 @@ function ViewFundingDetailsModal({
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
             <p className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-              Confirmed by Donor on {record.confirmationDate}
+              Confirmed by Donor on {record.confirmationDate ?? "-"}
             </p>
             <p className="mt-1 text-xs text-emerald-900">
               The donor verified this payment record and confirmed the amount matches their transfer.
@@ -744,14 +586,22 @@ function ViewFundingDetailsModal({
               Waiting for Donor Confirmation
             </p>
             <p className="mt-1 text-xs text-amber-900">
-              An email notification was sent to {record.donorEmail}. The record will change to Confirmed once the donor checks and approves it.
+              The record will change to Confirmed once the donor logs in to their dashboard and confirms the amount.
             </p>
           </div>
         )}
 
-        {/* Payment Proof File Box */}
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3.5">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Notes (non-disputed) */}
+        {record.notes && record.status !== "Disputed" && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+            <p className="font-bold text-slate-700">Notes</p>
+            <p className="mt-1 text-slate-600">{record.notes}</p>
+          </div>
+        )}
+
+        {/* Payment Proof */}
+        {record.paymentProofFileName && (
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 min-w-0">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
               <FileText className="h-4 w-4" />
             </span>
@@ -760,20 +610,11 @@ function ViewFundingDetailsModal({
                 {record.paymentProofFileName}
               </span>
               <span className="text-[11px] text-slate-400">
-                Verified payment proof / bank deposit slip
+                Payment proof / bank deposit slip
               </span>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => alert(`Downloading ${record.paymentProofFileName}...`)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5 text-slate-400" />
-            Download
-          </button>
-        </div>
+        )}
 
         {/* Important Explanation Note */}
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 leading-relaxed">
@@ -798,11 +639,13 @@ function ViewFundingDetailsModal({
 /* Page Content                                                       */
 /* ------------------------------------------------------------------ */
 
-function FundingContent() {
+function FundingContent({ initial }: { initial: FundingPageData }) {
   const statusFilterId = useId();
   const projectFilterId = useId();
 
-  const [records, setRecords] = useState<FundingRecord[]>(initialRecords);
+  const [records, setRecords] = useState<FundingRecord[]>(initial.records);
+  const projects = initial.projects;
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<
     "All" | FundingConfirmationStatus
@@ -812,32 +655,14 @@ function FundingContent() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [viewingRecord, setViewingRecord] = useState<FundingRecord | null>(null);
 
-  // Exact Summary Calculations
-  const totalMoneyAdded = useMemo(
-    () => records.reduce((sum, r) => sum + r.amount, 0),
-    [records]
-  );
-  const confirmedTotal = useMemo(
-    () =>
-      records
-        .filter((r) => r.status === "Confirmed")
-        .reduce((sum, r) => sum + r.amount, 0),
-    [records]
-  );
-  const waitingTotal = useMemo(
-    () =>
-      records
-        .filter((r) => r.status === "Waiting")
-        .reduce((sum, r) => sum + r.amount, 0),
-    [records]
-  );
-  const disputedTotal = useMemo(
-    () =>
-      records
-        .filter((r) => r.status === "Disputed")
-        .reduce((sum, r) => sum + r.amount, 0),
-    [records]
-  );
+  // Summary (withdrawn funding total ma ginindaina)
+  const sumBy = (status: FundingConfirmationStatus) =>
+    records.filter((r) => r.status === status).reduce((s, r) => s + r.amount, 0);
+
+  const confirmedTotal = useMemo(() => sumBy("Confirmed"), [records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waitingTotal = useMemo(() => sumBy("Waiting"), [records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const disputedTotal = useMemo(() => sumBy("Disputed"), [records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const totalMoneyAdded = confirmedTotal + waitingTotal + disputedTotal;
 
   // Filtered rows
   const query = searchQuery.trim().toLowerCase();
@@ -850,41 +675,27 @@ function FundingContent() {
         r.projectName.toLowerCase().includes(query) ||
         r.paymentMethod.toLowerCase().includes(query);
 
-      const matchesStatus =
-        selectedStatus === "All" || r.status === selectedStatus;
-      const matchesProject =
-        selectedProject === "All" || r.projectName === selectedProject;
+      const matchesStatus = selectedStatus === "All" || r.status === selectedStatus;
+      const matchesProject = selectedProject === "All" || r.projectId === selectedProject;
 
       return matchesSearch && matchesStatus && matchesProject;
     });
   }, [records, query, selectedStatus, selectedProject]);
 
-  function handleSaveFunding(input: NewFundingInput) {
-    const newRecord: FundingRecord = {
-      id: `fnd-${Date.now()}`,
-      code: nextFundingCode(records),
-      donorName: input.donorName,
-      donorEmail: input.donorEmail,
-      projectName: input.projectName,
-      projectCode: "PRJ-001",
-      amount: input.amount,
-      dateReceived: input.dateReceived,
-      paymentMethod: input.paymentMethod,
-      paymentReference: input.paymentReference,
-      paymentProofFileName: input.paymentProofFileName,
-      notes: input.notes,
-      addedBy: `${CURRENT_USER.name} (${CURRENT_USER.role})`,
-      status: "Waiting",
-      donorResponseText: "Not received yet",
-    };
-
-    setRecords((prev) => [newRecord, ...prev]);
-    setIsAddModalOpen(false);
+  async function handleSaveFunding(input: NewFundingInput): Promise<string | null> {
+    try {
+      const result = await addFunding(input);
+      if (!result.ok) return result.error;
+      setRecords((prev) => [result.record, ...prev]);
+      setIsAddModalOpen(false);
+      return null;
+    } catch {
+      return "Could not save the funding record. Please try again.";
+    }
   }
 
   return (
     <>
-      {/* 1. Standard TopBar */}
       <ManagerTopBar
         title="Funding"
         subtitle="Manage donor payments and track confirmations"
@@ -893,9 +704,8 @@ function FundingContent() {
       />
 
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
-        {/* 1. Summary Cards (Exact figures from prompt) */}
+        {/* 1. Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Card 1: Total Money Added */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
             <div className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
@@ -904,16 +714,13 @@ function FundingContent() {
               <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
                 {formatNPR(totalMoneyAdded)}
               </span>
-              <span className="text-xs text-slate-400">
-                All funding records
-              </span>
+              <span className="text-xs text-slate-400">All funding records</span>
             </div>
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
               <Coins className="h-5 w-5" />
             </span>
           </div>
 
-          {/* Card 2: Confirmed by Donors */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
             <div className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">
@@ -931,7 +738,6 @@ function FundingContent() {
             </span>
           </div>
 
-          {/* Card 3: Waiting for Confirmation */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
             <div className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
@@ -949,7 +755,6 @@ function FundingContent() {
             </span>
           </div>
 
-          {/* Card 4: Disputed Records */}
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
             <div className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-rose-700 uppercase tracking-wide">
@@ -971,7 +776,6 @@ function FundingContent() {
         {/* 2. Search, Filters & Action Toolbar */}
         <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-1 flex-wrap items-center gap-3">
-            {/* Search Input */}
             <div className="relative min-w-[220px] flex-1 max-w-sm">
               <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -983,21 +787,15 @@ function FundingContent() {
               />
             </div>
 
-            {/* Status Filter */}
             <div className="flex items-center gap-2">
-              <label
-                htmlFor={statusFilterId}
-                className="text-xs font-semibold text-slate-500"
-              >
+              <label htmlFor={statusFilterId} className="text-xs font-semibold text-slate-500">
                 Status:
               </label>
               <select
                 id={statusFilterId}
                 value={selectedStatus}
                 onChange={(e) =>
-                  setSelectedStatus(
-                    e.target.value as "All" | FundingConfirmationStatus
-                  )
+                  setSelectedStatus(e.target.value as "All" | FundingConfirmationStatus)
                 }
                 className={selectCls}
               >
@@ -1005,15 +803,12 @@ function FundingContent() {
                 <option value="Confirmed">Confirmed</option>
                 <option value="Waiting">Waiting</option>
                 <option value="Disputed">Disputed</option>
+                <option value="Withdrawn">Withdrawn</option>
               </select>
             </div>
 
-            {/* Project Filter */}
             <div className="flex items-center gap-2">
-              <label
-                htmlFor={projectFilterId}
-                className="text-xs font-semibold text-slate-500"
-              >
+              <label htmlFor={projectFilterId} className="text-xs font-semibold text-slate-500">
                 Project:
               </label>
               <select
@@ -1023,15 +818,14 @@ function FundingContent() {
                 className={`${selectCls} max-w-[200px] truncate`}
               >
                 <option value="All">All Projects</option>
-                {PROJECTS.map((p) => (
-                  <option key={p.code} value={p.name}>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* Reset */}
             {(searchQuery || selectedStatus !== "All" || selectedProject !== "All") && (
               <button
                 type="button"
@@ -1048,7 +842,6 @@ function FundingContent() {
             )}
           </div>
 
-          {/* Action button: Add Funding */}
           <button
             type="button"
             onClick={() => setIsAddModalOpen(true)}
@@ -1072,9 +865,13 @@ function FundingContent() {
         {filteredRecords.length === 0 ? (
           <div className="rounded-2xl border border-slate-200/80 bg-white p-12 text-center text-slate-500 shadow-xs">
             <Coins className="mx-auto h-8 w-8 text-slate-300 mb-2" />
-            <p className="font-medium text-slate-700">No funding records found</p>
+            <p className="font-medium text-slate-700">
+              {records.length === 0 ? "No funding recorded yet" : "No funding records found"}
+            </p>
             <p className="text-xs text-slate-400 mt-1">
-              Try adjusting your filters or search terms.
+              {records.length === 0
+                ? "Use “Add Funding” after you receive a payment from a donor."
+                : "Try adjusting your filters or search terms."}
             </p>
           </div>
         ) : (
@@ -1088,7 +885,6 @@ function FundingContent() {
                   className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-md"
                 >
                   <div className="flex flex-col gap-3.5">
-                    {/* Top Row: Code & Status */}
                     <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
                       <span className="font-mono text-xs font-bold text-blue-600">
                         {rec.code}
@@ -1101,18 +897,14 @@ function FundingContent() {
                       </span>
                     </div>
 
-                    {/* Donor Name & Project */}
                     <div>
-                      <h3 className="text-base font-bold text-slate-900">
-                        {rec.donorName}
-                      </h3>
+                      <h3 className="text-base font-bold text-slate-900">{rec.donorName}</h3>
                       <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
                         <FolderKanban className="h-3 w-3 text-slate-400 shrink-0" />
                         <span className="truncate">{rec.projectName}</span>
                       </p>
                     </div>
 
-                    {/* Amount & Date Added */}
                     <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                       <div className="flex items-baseline justify-between">
                         <span className="text-lg font-extrabold text-slate-900">
@@ -1124,7 +916,6 @@ function FundingContent() {
                       </div>
                     </div>
 
-                    {/* Donor Confirmation Status Info */}
                     <div className="rounded-xl border border-slate-100 p-2.5 bg-white text-xs">
                       <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase">
                         <span>
@@ -1141,7 +932,9 @@ function FundingContent() {
                             ? "text-emerald-700"
                             : rec.status === "Waiting"
                             ? "text-amber-700"
-                            : "text-rose-700"
+                            : rec.status === "Disputed"
+                            ? "text-rose-700"
+                            : "text-slate-600"
                         }`}
                       >
                         {rec.status === "Confirmed"
@@ -1151,7 +944,6 @@ function FundingContent() {
                     </div>
                   </div>
 
-                  {/* Footer with View Details */}
                   <div className="flex items-center justify-end border-t border-slate-100 pt-3 mt-4">
                     <button
                       type="button"
@@ -1167,21 +959,16 @@ function FundingContent() {
             })}
           </div>
         )}
-
-        <p className="text-[11px] text-slate-400 text-center mt-2">
-          Sample UI data for design purposes.
-        </p>
       </main>
 
-      {/* Add Funding Modal */}
       {isAddModalOpen && (
         <AddFundingModal
+          projects={projects}
           onClose={() => setIsAddModalOpen(false)}
           onSave={handleSaveFunding}
         />
       )}
 
-      {/* View Details Modal */}
       {viewingRecord && (
         <ViewFundingDetailsModal
           record={viewingRecord}
@@ -1192,30 +979,48 @@ function FundingContent() {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Page: loads data from the server action                            */
+/* ------------------------------------------------------------------ */
+
 export default function FundingPage() {
-  const [mounted, setMounted] = useState(false);
+  const [data, setData] = useState<FundingPageData | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setMounted(true);
+    getFundingPageData()
+      .then(setData)
+      .catch(() =>
+        setError(
+          "Could not load funding records. Make sure you are logged in as a manager linked to an organization."
+        )
+      );
   }, []);
 
-  if (!mounted) {
-    return (
-      <>
-        <ManagerTopBar
-          title="Funding"
-          subtitle="Manage donor payments and track confirmations"
-          searchPlaceholder="Search funding records by donor, ID, project..."
-          onSearch={() => {}}
-        />
-        <main className="p-6 sm:p-8">
+  if (data) return <FundingContent initial={data} />;
+
+  return (
+    <>
+      <ManagerTopBar
+        title="Funding"
+        subtitle="Manage donor payments and track confirmations"
+        searchPlaceholder="Search funding records by donor, ID, project..."
+        onSearch={() => {}}
+      />
+      <main className="p-6 sm:p-8">
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
+          >
+            {error}
+          </div>
+        ) : (
           <p className="text-sm text-slate-500" role="status">
             Loading funding records...
           </p>
-        </main>
-      </>
-    );
-  }
-
-  return <FundingContent />;
+        )}
+      </main>
+    </>
+  );
 }

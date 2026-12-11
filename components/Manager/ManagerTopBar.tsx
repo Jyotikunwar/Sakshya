@@ -1,9 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Search, X, Bell, ChevronDown, LogOut, ArrowRight, Settings } from "lucide-react";
+import { logoutAction } from "@/lib/auth-actions";
+
+const SETTINGS_STORAGE_KEY = "sakshya_user_settings_v1";
+
+function subscribeSettings(callback: () => void) {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+}
+
+function getSettingsSnapshot(): string | null {
+  try {
+    return window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function getSettingsServerSnapshot(): string | null {
+  return null;
+}
 
 export type ManagerNotice = {
   id: string;
@@ -28,19 +47,13 @@ interface ManagerTopBarProps {
   onLogout?: () => void;
 }
 
-const defaultNotices: ManagerNotice[] = [
-  { id: "n1", text: "New expense claim (NPR 40,000) submitted for Digital Literacy", time: "10 min ago", read: false, type: "approval" },
-  { id: "n2", text: "Activity report submitted for Women Health Camp", time: "1 hour ago", read: false, type: "activity" },
-  { id: "n3", text: "Budget utilization reached 88.5% for PRJ-001", time: "Yesterday", read: true, type: "budget" },
-];
-
 export default function ManagerTopBar({
   title = "Dashboard",
   subtitle = "Overview of your organization's projects and activities.",
   showSearch = true,
   searchPlaceholder = "Search projects, activities, expenses...",
   onSearch,
-  managerName = "Sita Sharma",
+  managerName = "Project Manager",
   managerRole = "Project Manager",
   managerInitials = "PM",
   managerAvatarUrl,
@@ -48,28 +61,32 @@ export default function ManagerTopBar({
   onMarkAllRead,
   onLogout,
 }: ManagerTopBarProps) {
-  const router = useRouter();
-
   const [search, setSearch] = useState("");
-  const [internalNotices, setInternalNotices] = useState<ManagerNotice[]>(defaultNotices);
+  const [internalNotices, setInternalNotices] = useState<ManagerNotice[]>([]);
   const [openNotifications, setOpenNotifications] = useState(false);
   const [openUserMenu, setOpenUserMenu] = useState(false);
 
-  const [activeName, setActiveName] = useState(managerName);
-  const [activeRole, setActiveRole] = useState(managerRole);
-  const [activeAvatar, setActiveAvatar] = useState(managerAvatarUrl);
+  const rawSettings = useSyncExternalStore(
+    subscribeSettings,
+    getSettingsSnapshot,
+    getSettingsServerSnapshot
+  );
 
-  useEffect(() => {
+  let storedSettings: { name?: string; designation?: string; avatarUrl?: string } = {};
+  if (rawSettings) {
     try {
-      const raw = localStorage.getItem("sakshya_user_settings_v1");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.name) setActiveName(parsed.name);
-        if (parsed.designation) setActiveRole(parsed.designation);
-        if (parsed.avatarUrl !== undefined) setActiveAvatar(parsed.avatarUrl);
-      }
-    } catch {}
-  }, []);
+      storedSettings = JSON.parse(rawSettings) as typeof storedSettings;
+    } catch {
+      storedSettings = {};
+    }
+  }
+
+  const activeName =
+    managerName !== "Project Manager" ? managerName : storedSettings.name || managerName;
+  const activeRole =
+    managerRole !== "Project Manager" ? managerRole : storedSettings.designation || managerRole;
+  const activeAvatar =
+    managerAvatarUrl !== undefined ? managerAvatarUrl : storedSettings.avatarUrl;
 
   const notices = propNotices ?? internalNotices;
 
@@ -113,7 +130,7 @@ export default function ManagerTopBar({
       return;
     }
     if (!window.confirm("Log out of the project manager portal?")) return;
-    router.push("/");
+    void logoutAction();
   }
 
   return (
@@ -294,8 +311,8 @@ export default function ManagerTopBar({
           {openUserMenu && (
             <div className="absolute right-0 top-12 z-50 w-52 overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xl ring-1 ring-black/5">
               <div className="border-b border-slate-100 px-3 py-2">
-                <p className="text-xs font-bold text-slate-900">{managerName}</p>
-                <p className="text-[10px] text-slate-400">{managerRole}</p>
+                <p className="text-xs font-bold text-slate-900">{activeName}</p>
+                <p className="text-[10px] text-slate-400">{activeRole}</p>
               </div>
               <div className="py-1">
                 <Link

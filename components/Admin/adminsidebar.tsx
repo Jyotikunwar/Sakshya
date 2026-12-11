@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import type { ElementType } from "react";
+import { logoutAction } from "@/lib/auth-actions";
 import {
   LayoutDashboard,
   Building2,
@@ -45,11 +46,10 @@ const groups: Group[] = [
 
 export default function AdminSidebar() {
   const pathname = usePathname();
-  const router = useRouter();
 
   function handleLogout() {
     if (!window.confirm("Log out of the admin panel?")) return;
-    router.push("/");
+    void logoutAction();
   }
 
   return (

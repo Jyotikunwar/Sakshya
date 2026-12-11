@@ -6,8 +6,9 @@
 // review verified activities, view results and access reports.
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import type { ElementType } from "react";
+import { logoutAction } from "@/lib/auth-actions";
 
 import {
   LayoutDashboard,
@@ -95,7 +96,6 @@ export default function DonorSidebar({
   pendingCount?: number;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
 
   const waitingText = `${pendingCount} funding ${
     pendingCount === 1 ? "entry" : "entries"
@@ -103,9 +103,7 @@ export default function DonorSidebar({
 
   function handleLogout() {
     if (!window.confirm("Log out of the donor portal?")) return;
-
-    // TODO: Call logout API and clear the session before redirecting.
-    router.push("/");
+    void logoutAction();
   }
 
   return (

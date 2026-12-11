@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useState, type ElementType } from "react";
+import { logoutAction } from "@/lib/auth-actions";
 import {
   LayoutDashboard,
   ListTodo,
@@ -35,7 +36,6 @@ type Group = {
 
 export default function StaffSidebar() {
   const pathname = usePathname();
-  const router = useRouter();
 
   const [actionNeededCount, setActionNeededCount] = useState<number>(0);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
@@ -68,7 +68,7 @@ export default function StaffSidebar() {
 
   function handleLogout() {
     if (!window.confirm("Log out of the Sakshya Staff Portal?")) return;
-    router.push("/");
+    void logoutAction();
   }
 
   const groups: Group[] = [

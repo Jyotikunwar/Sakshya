@@ -1,0 +1,327 @@
+"use server";
+
+// Donor: Funding Confirmations (backend).
+// The Project Manager records funding (status WAITING). The donor confirms or disputes it here.
+//
+// Rules (BRD):
+// - A donor cannot create or edit funding. Only Confirm or Dispute (RU-6).
+// - Funding counts only after the donor confirms it (RU-5).
+// - A confirmed entry is locked. A mistake is fixed with a NEW entry (RU-7).
+// - "Confirmed" means the donor agrees with the amount. It does not verify the bank transfer.
+
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/lib/supabase/server";
+import { prisma } from "@/lib/prisma";
+import { FundingStatus, UserRole } from "@/app/generated/prisma/client";
+
+/* ------------------------------------------------------------------ */
+/* Types shared with page.tsx (types are erased, so exporting is fine)  */
+/* ------------------------------------------------------------------ */
+
+export type DonorFundingStatus = "Pending" | "Confirmed" | "Disputed";
+
+export type DonorFunding = {
+  id: string;
+  projectId: string;
+  projectName: string;
+  label: string; // "Tranche 1", worked out from the order the entries were recorded
+  reference: string;
+  amount: number;
+  date: string; // YYYY-MM-DD (Nepal time) the Project Manager recorded it
+  recordedBy: string;
+  recordedByRole: string;
+  proof: { name: string; type: "PDF" | "Images" } | null;
+  status: DonorFundingStatus;
+  respondedAt?: string; // YYYY-MM-DD the donor confirmed or disputed
+  myComment?: string;
+};
+
+export type ActionResult = { ok: true } | { ok: false; error: string };
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const ROLE_LABEL: Record<UserRole, string> = {
+  SUPER_ADMIN: "Super Admin",
+  PROJECT_MANAGER: "Project Manager",
+  FINANCE_MANAGER: "Finance Manager",
+  FINANCE_OFFICER: "Finance Officer",
+  STAFF: "Staff",
+  DONOR: "Donor",
+};
+
+// "en-CA" gives YYYY-MM-DD. Using Nepal time so a late-night entry does not show the wrong day.
+const isoDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kathmandu" });
+
+function proofType(fileName: string): "PDF" | "Images" {
+  return fileName.toLowerCase().endsWith(".pdf") ? "PDF" : "Images";
+}
+
+const MAX_COMMENT = 1000;
+
+// A donor may only be auto-linked to a Donor record by email if the email is verified.
+// Otherwise someone could sign up with another person's email and see their funding.
+const REQUIRE_VERIFIED_EMAIL = true;
+
+/* ------------------------------------------------------------------ */
+/* Who is the signed-in donor?                                         */
+/* ------------------------------------------------------------------ */
+
+// The Project Manager's addFunding() creates a Donor from the donor's email but does not link it
+// to a login account (DonorUser). So on the donor's first visit we link them here, by email.
+async function getCurrentDonor() {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getUser();
+  const authUser = data.user;
+  if (!authUser) {
+    console.warn("[donor] no signed-in user");
+    return null;
+  }
+
+  const user = await prisma.user.findFirst({
+    where: {
+      isActive: true,
+      OR: [{ supabaseId: authUser.id }, ...(authUser.email ? [{ email: authUser.email }] : [])],
+    },
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      donorAccount: { select: { donorId: true } },
+    },
+  });
+
+  if (!user) {
+    console.warn("[donor] no active User row for", authUser.email);
+    return null;
+  }
+  if (user.role !== UserRole.DONOR) {
+    console.warn("[donor] user role is", user.role, "not DONOR");
+    return null;
+  }
+
+  let donorId = user.donorAccount?.donorId ?? null;
+
+  if (!donorId) {
+    if (!authUser.email) return null;
+    if (REQUIRE_VERIFIED_EMAIL && !authUser.email_confirmed_at) {
+      console.warn("[donor] email not verified, cannot auto-link", authUser.email);
+      return null;
+    }
+
+    // A Donor with the same email that nobody is linked to yet
+    const donor = await prisma.donor.findFirst({
+      where: {
+        email: { equals: authUser.email, mode: "insensitive" },
+        users: { none: {} },
+      },
+      select: { id: true },
+    });
+    if (!donor) {
+      console.warn("[donor] no unlinked Donor with email", authUser.email);
+      return null;
+    }
+
+    try {
+      await prisma.donorUser.create({ data: { donorId: donor.id, userId: user.id } });
+      donorId = donor.id;
+    } catch {
+      // Two requests at the same time: the other one already made the link.
+      const again = await prisma.donorUser.findUnique({
+        where: { userId: user.id },
+        select: { donorId: true },
+      });
+      donorId = again?.donorId ?? null;
+    }
+  }
+
+  if (!donorId) return null;
+  return { userId: user.id, name: user.name ?? "Donor", donorId };
+}
+
+/* ------------------------------------------------------------------ */
+/* Read                                                                */
+/* ------------------------------------------------------------------ */
+
+// Only this donor's funding. Withdrawn entries are not shown to the donor.
+export async function getMyFundings(): Promise<DonorFunding[]> {
+  const donor = await getCurrentDonor();
+  if (!donor) throw new Error("Not allowed");
+
+  const rows = await prisma.fundingRecord.findMany({
+    where: { donorId: donor.donorId, status: { not: FundingStatus.WITHDRAWN } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      projectId: true,
+      referenceNo: true,
+      description: true,
+      amount: true,
+      createdAt: true,
+      status: true,
+      confirmedAt: true,
+      disputedAt: true,
+      donorResponse: true,
+      paymentProofName: true,
+      project: { select: { name: true } },
+      createdBy: { select: { name: true, role: true } },
+    },
+  });
+
+  // Tranche number per project, in the order the entries were recorded.
+  const counters = new Map<string, number>();
+
+  return rows.map((r): DonorFunding => {
+    const n = (counters.get(r.projectId) ?? 0) + 1;
+    counters.set(r.projectId, n);
+
+    const status: DonorFundingStatus =
+      r.status === FundingStatus.CONFIRMED ? "Confirmed" : r.status === FundingStatus.DISPUTED ? "Disputed" : "Pending";
+    const responded = r.confirmedAt ?? r.disputedAt;
+
+    return {
+      id: r.id,
+      projectId: r.projectId,
+      projectName: r.project.name,
+      label: `Tranche ${n}`,
+      reference: r.description?.trim() || r.referenceNo,
+      amount: Number(r.amount),
+      date: isoDay(r.createdAt),
+      recordedBy: r.createdBy.name ?? "Project team",
+      recordedByRole: ROLE_LABEL[r.createdBy.role],
+      proof: r.paymentProofName ? { name: r.paymentProofName, type: proofType(r.paymentProofName) } : null,
+      status,
+      respondedAt: responded ? isoDay(responded) : undefined,
+      myComment: status === "Disputed" ? (r.donorResponse ?? undefined) : undefined,
+    };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Confirm / Dispute                                                   */
+/* ------------------------------------------------------------------ */
+
+const NOT_WAITING = "This entry is no longer waiting for your decision. The page has been refreshed.";
+
+export async function confirmFunding(id: string): Promise<ActionResult> {
+  const donor = await getCurrentDonor();
+  if (!donor) return { ok: false, error: "You are not allowed to do this." };
+  if (typeof id !== "string" || id === "") return { ok: false, error: "Funding entry not found." };
+
+  try {
+    const record = await prisma.$transaction(async (tx) => {
+      // The WHERE clause does the checking: it must be this donor's entry AND still waiting.
+      // If two requests arrive together, only one can match.
+      const updated = await tx.fundingRecord.updateMany({
+        where: { id, donorId: donor.donorId, status: FundingStatus.WAITING },
+        data: { status: FundingStatus.CONFIRMED, confirmedAt: new Date() },
+      });
+      if (updated.count === 0) return null;
+
+      const rec = await tx.fundingRecord.findUniqueOrThrow({
+        where: { id },
+        select: {
+          referenceNo: true,
+          amount: true,
+          currency: true,
+          createdById: true,
+          project: { select: { name: true } },
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: rec.createdById,
+          type: "FUNDING",
+          title: "Funding confirmed by donor",
+          message: `${donor.name} confirmed ${rec.currency} ${rec.amount.toString()} (${rec.referenceNo}) for ${rec.project.name}.`,
+          link: "/manager/funding", // TODO: adjust to your manager funding page route
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: donor.userId,
+          action: "FUNDING_CONFIRMED",
+          module: "FUNDING",
+          recordId: id,
+          details: `Donor confirmed ${rec.referenceNo}`,
+        },
+      });
+
+      return rec;
+    });
+
+    if (!record) return { ok: false, error: NOT_WAITING };
+
+    // TODO: send the Project Manager an email (respect UserSettings.emailFundingConfirmation).
+    revalidatePath("/donor/confirmations"); // TODO: also revalidate the donor dashboard / sidebar count
+    return { ok: true };
+  } catch (err) {
+    console.error("confirmFunding failed", err);
+    return { ok: false, error: "Something went wrong. Please try again." };
+  }
+}
+
+export async function disputeFunding(id: string, comment: string): Promise<ActionResult> {
+  const donor = await getCurrentDonor();
+  if (!donor) return { ok: false, error: "You are not allowed to do this." };
+  if (typeof id !== "string" || id === "") return { ok: false, error: "Funding entry not found." };
+
+  const reason = typeof comment === "string" ? comment.trim() : "";
+  if (reason === "") return { ok: false, error: "Please tell us what is different." };
+  if (reason.length > MAX_COMMENT) return { ok: false, error: `Comment must be ${MAX_COMMENT} characters or less.` };
+
+  try {
+    const record = await prisma.$transaction(async (tx) => {
+      const updated = await tx.fundingRecord.updateMany({
+        where: { id, donorId: donor.donorId, status: FundingStatus.WAITING },
+        data: { status: FundingStatus.DISPUTED, disputedAt: new Date(), donorResponse: reason },
+      });
+      if (updated.count === 0) return null;
+
+      const rec = await tx.fundingRecord.findUniqueOrThrow({
+        where: { id },
+        select: {
+          referenceNo: true,
+          amount: true,
+          currency: true,
+          createdById: true,
+          project: { select: { name: true } },
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: rec.createdById,
+          type: "FUNDING",
+          title: "Funding disputed by donor",
+          message: `${donor.name} disputed ${rec.currency} ${rec.amount.toString()} (${rec.referenceNo}) for ${rec.project.name}: ${reason}`,
+          link: "/manager/funding", // TODO: adjust to your manager funding page route
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: donor.userId,
+          action: "FUNDING_DISPUTED",
+          module: "FUNDING",
+          recordId: id,
+          details: `Donor disputed ${rec.referenceNo}`,
+        },
+      });
+
+      return rec;
+    });
+
+    if (!record) return { ok: false, error: NOT_WAITING };
+
+    // TODO: send the Project Manager an email (respect UserSettings.emailDisputedFunding).
+    revalidatePath("/donor/confirmations");
+    return { ok: true };
+  } catch (err) {
+    console.error("disputeFunding failed", err);
+    return { ok: false, error: "Something went wrong. Please try again." };
+  }
+}
