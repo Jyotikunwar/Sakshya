@@ -100,6 +100,11 @@ enum TargetStatus {
   CANCELLED
 }
 
+enum TargetLevel {
+  OUTPUT
+  OUTCOME
+}
+
 enum EvidenceType {
   PHOTO
   VIDEO
@@ -192,12 +197,14 @@ model OrganizationDocument {
 // ==========================================
 
 model User {
-  id            String  @id @default(cuid())
-  name          String
-  email         String  @unique
-  emailVerified Boolean @default(false)
+  id            String    @id @default(cuid())
+  supabaseId    String?   @unique
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
   passwordHash  String?
   phone         String?
+  image         String?
   avatar        String?
 
   // Public sign-up accounts default to DONOR.
@@ -218,10 +225,6 @@ model User {
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
-  // Better Auth relations
-  sessions Session[]
-  accounts Account[]
-
   // Self-relation: who created this account
   createdBy    User?  @relation("UserCreatedAccounts", fields: [createdById], references: [id], onDelete: SetNull)
   createdUsers User[] @relation("UserCreatedAccounts")
@@ -239,6 +242,7 @@ model User {
   createdSharedCosts SharedCost[] @relation("SharedCostCreatedBy")
 
   createdActivities       Activity[]       @relation("ActivityCreatedBy")
+  assignedActivities      Activity[]       @relation("ActivityAssignedTo")
   activityUpdates         ActivityUpdate[] @relation("ActivityUpdatedBy")
   verifiedActivityUpdates ActivityUpdate[] @relation("ActivityVerifiedBy")
 
@@ -346,6 +350,9 @@ model Project {
   budget    Decimal  @db.Decimal(14, 2)
   startDate DateTime
   endDate   DateTime
+
+  // The target used to work out "cost per result" on the Target vs Actual page
+  mainTargetId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -497,9 +504,11 @@ model SharedCostAllocation {
 // ==========================================
 
 model Activity {
-  id          String @id @default(cuid())
-  projectId   String
-  createdById String
+  id             String  @id @default(cuid())
+  projectId      String
+  createdById    String
+  assignedToId   String? // field staff who does the work
+  linkedTargetId String? // target that grows when a staff update is approved
 
   code        String         @unique
   title       String
@@ -512,8 +521,10 @@ model Activity {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  createdBy User    @relation("ActivityCreatedBy", fields: [createdById], references: [id])
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy    User    @relation("ActivityCreatedBy", fields: [createdById], references: [id])
+  assignedTo   User?   @relation("ActivityAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  linkedTarget Target? @relation("ActivityLinkedTarget", fields: [linkedTargetId], references: [id], onDelete: SetNull)
 
   updates     ActivityUpdate[]
   evidence    Evidence[]
@@ -522,6 +533,8 @@ model Activity {
 
   @@index([projectId])
   @@index([status])
+  @@index([assignedToId])
+  @@index([linkedTargetId])
 }
 
 // ==========================================
@@ -541,6 +554,10 @@ model ActivityUpdate {
   childrenCount Int?
   youthCount    Int?
   adultCount    Int?
+
+  // The number staff report for the linked target, for example +50 students.
+  // It is added to the target only after the Project Manager approves it.
+  targetIncrement Decimal? @db.Decimal(14, 2)
 
   updateDate DateTime           @default(now())
   status     VerificationStatus @default(PENDING)
@@ -572,6 +589,8 @@ model Target {
   code        String       @unique
   title       String
   description String?
+  level       TargetLevel  @default(OUTPUT)
+  weight      Int          @default(0) // % of the project's overall progress
   targetValue Decimal      @db.Decimal(14, 2)
   unit        String
   deadline    DateTime?
@@ -584,7 +603,8 @@ model Target {
   createdBy  User    @relation("TargetCreatedBy", fields: [createdById], references: [id])
   assignedTo User?   @relation("TargetAssignedTo", fields: [assignedToId], references: [id])
 
-  updates TargetUpdate[]
+  updates    TargetUpdate[]
+  activities Activity[]     @relation("ActivityLinkedTarget")
 
   @@index([projectId])
   @@index([assignedToId])
@@ -601,9 +621,10 @@ model TargetUpdate {
   updatedById  String
   verifiedById String?
 
-  actualValue Decimal  @db.Decimal(14, 2)
-  description String?
-  updateDate  DateTime @default(now())
+  actualValue  Decimal  @db.Decimal(14, 2)
+  description  String?
+  evidenceName String?
+  updateDate   DateTime @default(now())
 
   status     VerificationStatus @default(PENDING)
   reviewNote String?
@@ -615,8 +636,29 @@ model TargetUpdate {
   updatedBy  User   @relation("TargetUpdatedBy", fields: [updatedById], references: [id])
   verifiedBy User?  @relation("TargetVerifiedBy", fields: [verifiedById], references: [id])
 
+  evidence TargetEvidence[]
+
   @@index([targetId])
   @@index([status])
+}
+
+// ==========================================
+// TARGET UPDATE EVIDENCE (photos shown on Target vs Actual)
+// ==========================================
+
+model TargetEvidence {
+  id             String    @id @default(cuid())
+  targetUpdateId String
+  title          String
+  caption        String?
+  fileUrl        String
+  location       String?
+  takenAt        DateTime?
+  createdAt      DateTime  @default(now())
+
+  targetUpdate TargetUpdate @relation(fields: [targetUpdateId], references: [id], onDelete: Cascade)
+
+  @@index([targetUpdateId])
 }
 
 // ==========================================
@@ -685,6 +727,7 @@ model Evidence {
   title       String
   description String?
   fileUrl     String
+  location    String?
   type        EvidenceType
 
   status     VerificationStatus @default(PENDING)
@@ -834,57 +877,4 @@ model AuditLog {
   @@index([userId])
   @@index([module])
   @@index([createdAt])
-}
-
-// ==========================================
-// BETTER AUTHENTICATION
-// ==========================================
-
-model Session {
-  id        String   @id
-  expiresAt DateTime
-  token     String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  ipAddress String?
-  userAgent String?
-  userId    String
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@map("session")
-}
-
-model Account {
-  id                    String    @id
-  accountId             String
-  providerId            String
-  userId                String
-  accessToken           String?
-  refreshToken          String?
-  idToken               String?
-  accessTokenExpiresAt  DateTime?
-  refreshTokenExpiresAt DateTime?
-  scope                 String?
-  password              String?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@map("account")
-}
-
-model Verification {
-  id         String   @id
-  identifier String
-  value      String
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-
-  @@index([identifier])
-  @@map("verification")
 }
