@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Eye,
   FileText,
   History,
@@ -23,84 +24,53 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-
-type ExpenseStatus = "Pending" | "Approved" | "Rejected" | "Withdrawn";
-type LinkKind = "activity" | "shared";
-
-type ActivityRef = { code: string; name: string };
-
-type ProjectInfo = {
-  id: string;
-  name: string;
-  confirmedFunding: number; // NPR, confirmed by funders
-  startDate: string; // ISO date
-  endDate: string; // ISO date
-  activities: ActivityRef[];
-};
-
-type ExpenseLink =
-  | { kind: "activity"; code: string; name: string }
-  | { kind: "shared"; category: string };
-
-type HistoryItem = { date: string; text: string };
-
-type Expense = {
-  id: string;
-  code: string;
-  title: string;
-  projectId: string;
-  link: ExpenseLink;
-  category: string;
-  amount: number; // NPR. A reversal entry has a negative amount.
-  payee: string;
-  invoiceRef: string;
-  billFile: string;
-  recordedBy: string; // the Finance Officer
-  claimedBy?: string; // field staff who made the claim
-  date: string; // ISO date of the expense
-  status: ExpenseStatus;
-  reviewedBy?: string;
-  reviewedOn?: string;
-  rejectionReason?: string;
-  notes?: string;
-  resubmittedFrom?: string; // code of the rejected expense this one replaces
-  resubmittedAs?: string; // code of the new expense that replaced this rejected one
-  reversalOf?: string; // code of the approved expense this entry cancels
-  history: HistoryItem[];
-};
-
-type SeedExpense = Omit<Expense, "history">;
+import {
+  getFinanceExpensesData,
+  createFinanceExpense,
+  updateFinanceExpense,
+  withdrawFinanceExpense,
+  requestExpenseCorrection,
+} from "@/app/actions/finance/expenses";
+import type {
+  FinanceExpense,
+  FinanceExpenseLink,
+  FinanceExpenseStatus,
+  FinanceLinkKind,
+  FinanceProjectOption,
+} from "@/app/actions/finance/expenses";
 
 type FormState = {
   projectId: string;
-  linkKind: LinkKind;
-  activityCode: string;
+  linkKind: FinanceLinkKind;
+  activityId: string;
   sharedCategory: string;
   category: string;
   title: string;
+  description: string;
   payee: string;
   invoiceRef: string;
   amount: string;
   date: string;
-  claimedBy: string;
+  claimedById: string;
   notes: string;
   ackDuplicate: boolean;
 };
 
-type FormErrors = Partial<Record<keyof FormState | "billFile", string>>;
+type FormErrors = Partial<Record<keyof FormState | "billFile" | "submit", string>>;
 
 type FormMode =
   | { kind: "new" }
-  | { kind: "edit"; expense: Expense }
-  | { kind: "fix"; expense: Expense };
+  | { kind: "edit"; expense: FinanceExpense }
+  | { kind: "fix"; expense: FinanceExpense };
 
-// ---------------------------------------------------------------
-// Settings and sample data. Real values will come from the database later.
-// ---------------------------------------------------------------
-const CURRENT_USER = "Anita Basnet"; // the logged-in Finance Officer
 const PAGE_SIZE = 10;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_FILE_TYPES = ["application/pdf", "image/jpeg", "image/png"];
+const ALLOWED_FILE_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+];
 
 const categories = [
   "Equipment & Hardware",
@@ -118,14 +88,6 @@ const sharedCategories = [
   "General vehicle and fuel",
 ];
 
-const staffList = [
-  "Ramesh Thapa",
-  "Dr. Bishal Adhikari",
-  "Dipendra Shahi",
-  "Sunita Chaudhary",
-  "Pooja Gurung",
-];
-
 const reversalPresets = [
   "The amount was entered wrongly.",
   "The expense was recorded under the wrong project or activity.",
@@ -133,213 +95,24 @@ const reversalPresets = [
   "The same expense was recorded twice.",
 ];
 
-const projects: ProjectInfo[] = [
-  {
-    id: "p1",
-    name: "Rural Student Digital Literacy",
-    confirmedFunding: 1000000,
-    startDate: "2026-01-15",
-    endDate: "2026-12-15",
-    activities: [
-      { code: "ACT-01", name: "School Lab Computer Hardware Setup" },
-      { code: "ACT-02", name: "Trainer Training for Rural School Teachers" },
-    ],
-  },
-  {
-    id: "p2",
-    name: "Women Health Camp",
-    confirmedFunding: 500000,
-    startDate: "2026-02-01",
-    endDate: "2026-11-30",
-    activities: [
-      { code: "ACT-03", name: "Maternal Health Screening Camp - Stage 1" },
-      { code: "ACT-04", name: "Medical Supplies Distribution & Logistics" },
-    ],
-  },
-  {
-    id: "p3",
-    name: "Youth Skills Training",
-    confirmedFunding: 400000,
-    startDate: "2026-04-01",
-    endDate: "2027-03-31",
-    activities: [{ code: "ACT-07", name: "Welding Skills Batch 1" }],
-  },
-  {
-    id: "p4",
-    name: "Karnali Safe Drinking Water Initiative",
-    confirmedFunding: 1500000,
-    startDate: "2025-06-01",
-    endDate: "2026-05-31",
-    activities: [
-      { code: "ACT-05", name: "Pipeline Installation" },
-      { code: "ACT-06", name: "Water Quality Testing & Community Handover" },
-    ],
-  },
-  {
-    id: "p5",
-    name: "Climate Resilient Agroforestry",
-    confirmedFunding: 1000000,
-    startDate: "2026-03-01",
-    endDate: "2027-02-28",
-    activities: [{ code: "ACT-08", name: "Seedling Nursery Setup" }],
-  },
-];
-
-const seedExpenses: SeedExpense[] = [
-  {
-    id: "e101",
-    code: "EXP-101",
-    title: "12x Refurbished Desktop PCs & Network Switch",
-    projectId: "p1",
-    link: { kind: "activity", code: "ACT-01", name: "School Lab Computer Hardware Setup" },
-    category: "Equipment & Hardware",
-    amount: 320000,
-    payee: "TechNepal Suppliers Pvt. Ltd.",
-    invoiceRef: "INV-2026-8841",
-    billFile: "INV-2026-8841.pdf",
-    recordedBy: "Anita Basnet",
-    date: "2026-01-20",
-    status: "Approved",
-    reviewedBy: "Sita Sharma",
-    reviewedOn: "2026-01-22",
-  },
-  {
-    id: "e102",
-    code: "EXP-102",
-    title: "Trainer Daily Allowance & Lodging in Nuwakot",
-    projectId: "p1",
-    link: { kind: "activity", code: "ACT-02", name: "Trainer Training for Rural School Teachers" },
-    category: "Training & Workshops",
-    amount: 65000,
-    payee: "Nuwakot Mountain Lodge",
-    invoiceRef: "INV-TRN-041",
-    billFile: "INV-TRN-041.jpg",
-    recordedBy: "Anita Basnet",
-    claimedBy: "Ramesh Thapa",
-    date: "2026-02-18",
-    status: "Approved",
-    reviewedBy: "Sita Sharma",
-    reviewedOn: "2026-02-20",
-  },
-  {
-    id: "e103",
-    code: "EXP-103",
-    title: "Iron Supplements & Nutritional Food Packs",
-    projectId: "p2",
-    link: { kind: "activity", code: "ACT-03", name: "Maternal Health Screening Camp - Stage 1" },
-    category: "Community Supplies",
-    amount: 185000,
-    payee: "Pokhara Pharma Distributors",
-    invoiceRef: "PHARM-99120",
-    billFile: "PHARM-99120.pdf",
-    recordedBy: "Anita Basnet",
-    claimedBy: "Dr. Bishal Adhikari",
-    date: "2026-03-04",
-    status: "Pending",
-  },
-  {
-    id: "e104",
-    code: "EXP-104",
-    title: "4WD Vehicle Rental for Remote Ward Transport",
-    projectId: "p2",
-    link: { kind: "activity", code: "ACT-04", name: "Medical Supplies Distribution & Logistics" },
-    category: "Field Travel & Logistics",
-    amount: 45000,
-    payee: "Himal Rent-A-Car",
-    invoiceRef: "V-RENT-771",
-    billFile: "V-RENT-771.pdf",
-    recordedBy: "Anita Basnet",
-    claimedBy: "Pooja Gurung",
-    date: "2026-03-22",
-    status: "Pending",
-  },
-  {
-    id: "e105",
-    code: "EXP-105",
-    title: "HDPE Pipe Coils & Stainless Taps - 24 Units",
-    projectId: "p4",
-    link: { kind: "activity", code: "ACT-06", name: "Water Quality Testing & Community Handover" },
-    category: "Equipment & Hardware",
-    amount: 410000,
-    payee: "Surkhet Pipe & Fittings",
-    invoiceRef: "SURK-PIPE-330",
-    billFile: "SURK-PIPE-330.pdf",
-    recordedBy: "Anita Basnet",
-    claimedBy: "Dipendra Shahi",
-    date: "2026-02-10",
-    status: "Approved",
-    reviewedBy: "Sita Sharma",
-    reviewedOn: "2026-02-12",
-  },
-  {
-    id: "e106",
-    code: "EXP-106",
-    title: "Printing of Training Banners",
-    projectId: "p1",
-    link: { kind: "activity", code: "ACT-02", name: "Trainer Training for Rural School Teachers" },
-    category: "Other",
-    amount: 28000,
-    payee: "Kathmandu Print House",
-    invoiceRef: "KPH-5521",
-    billFile: "KPH-5521.pdf",
-    recordedBy: "Anita Basnet",
-    claimedBy: "Pooja Gurung",
-    date: "2026-03-28",
-    status: "Rejected",
-    reviewedBy: "Sita Sharma",
-    reviewedOn: "2026-03-30",
-    rejectionReason: "Amount is above the approved plan or quotation.",
-  },
-  {
-    id: "e108",
-    code: "EXP-108",
-    title: "Fuel for Field Vehicle, Women Health Camp",
-    projectId: "p2",
-    link: { kind: "activity", code: "ACT-04", name: "Medical Supplies Distribution & Logistics" },
-    category: "Field Travel & Logistics",
-    amount: 12500,
-    payee: "Pokhara Fuel Station",
-    invoiceRef: "PFS-2204",
-    billFile: "PFS-2204.jpg",
-    recordedBy: "Anita Basnet",
-    claimedBy: "Pooja Gurung",
-    date: "2026-03-25",
-    status: "Rejected",
-    reviewedBy: "Sita Sharma",
-    reviewedOn: "2026-03-29",
-    rejectionReason: "Bill or receipt is missing, unclear or does not match the amount.",
-  },
-];
-
-// Build the first history lines from the sample data.
-function withHistory(e: SeedExpense): Expense {
-  const history: HistoryItem[] = [{ date: e.date, text: `Recorded by ${e.recordedBy}` }];
-  if (e.reviewedBy && e.reviewedOn) {
-    history.push({
-      date: e.reviewedOn,
-      text: `${e.status === "Rejected" ? "Rejected" : "Approved"} by ${e.reviewedBy}`,
-    });
-  }
-  return { ...e, history };
-}
-
 const emptyForm: FormState = {
   projectId: "",
   linkKind: "activity",
-  activityCode: "",
+  activityId: "",
   sharedCategory: "",
   category: "",
   title: "",
+  description: "",
   payee: "",
   invoiceRef: "",
   amount: "",
   date: "",
-  claimedBy: "",
+  claimedById: "",
   notes: "",
   ackDuplicate: false,
 };
 
-const statusStyle: Record<ExpenseStatus, string> = {
+const statusStyle: Record<FinanceExpenseStatus, string> = {
   Pending: "border-amber-200/80 bg-amber-50 text-amber-700",
   Approved: "border-emerald-200/80 bg-emerald-50 text-emerald-700",
   Rejected: "border-rose-200/80 bg-rose-50 text-rose-700",
@@ -349,56 +122,61 @@ const statusStyle: Record<ExpenseStatus, string> = {
 // ---------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------
-// NPR in lakh/crore format, for example NPR 3,20,000
 const npr = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
-const pct1 = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
+const pct1 = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
-// Dates are stored as ISO and shown in AD for now. Bikram Sambat (BS)
-// display will be added together with a date conversion library.
 const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", {
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "short",
     year: "numeric",
     timeZone: "UTC",
   });
 
-const getProject = (id: string): ProjectInfo =>
-  projects.find((p) => p.id === id) ?? projects[0];
-
-const linkText = (l: ExpenseLink) =>
+const linkText = (l: FinanceExpenseLink) =>
   l.kind === "activity" ? `${l.code} · ${l.name}` : `Shared: ${l.category}`;
 
-function periodNote(p: ProjectInfo, date: string): string | null {
-  if (!date) return null;
+const isPdf = (url: string | null, file: string) =>
+  /\.pdf($|\?)/i.test(url ?? "") || file.toLowerCase().endsWith(".pdf");
+
+function periodNote(p: FinanceProjectOption | undefined, date: string): string | null {
+  if (!p || !date) return null;
   if (date < p.startDate) return `Dated before the project start (${fmtDate(p.startDate)}).`;
   if (date > p.endDate) return `Dated after the project end (${fmtDate(p.endDate)}).`;
   return null;
 }
 
-function toForm(e: Expense): FormState {
+function toForm(e: FinanceExpense): FormState {
   return {
     projectId: e.projectId,
     linkKind: e.link.kind,
-    activityCode: e.link.kind === "activity" ? e.link.code : "",
+    activityId: e.link.kind === "activity" ? e.link.id : "",
     sharedCategory: e.link.kind === "shared" ? e.link.category : "",
     category: e.category,
     title: e.title,
-    payee: e.payee,
-    invoiceRef: e.invoiceRef,
+    description: e.description,
+    payee: e.payee === "Not recorded" ? "" : e.payee,
+    invoiceRef: e.invoiceRef === "Not recorded" ? "" : e.invoiceRef,
     amount: String(e.amount),
     date: e.date,
-    claimedBy: e.claimedBy ?? "",
-    notes: e.notes ?? "",
+    claimedById: e.claimedById ?? "",
+    notes: e.notes,
     ackDuplicate: false,
   };
+}
+
+function getInitials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "FO";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 // ---------------------------------------------------------------
 // Small building blocks
 // ---------------------------------------------------------------
-function StatusPill({ status }: { status: ExpenseStatus }) {
+function StatusPill({ status }: { status: FinanceExpenseStatus }) {
   return (
     <span
       className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusStyle[status]}`}
@@ -566,12 +344,24 @@ export default function FinanceExpensesPage() {
   const searchId = useId();
   const formId = useId();
 
-  const [expenses, setExpenses] = useState<Expense[]>(() => seedExpenses.map(withHistory));
+  const [currentUser, setCurrentUser] = useState<{
+    id: string;
+    name: string;
+    roleLabel: string;
+  } | null>(null);
+  const [projects, setProjects] = useState<FinanceProjectOption[]>([]);
+  const [staffList, setStaffList] = useState<{ id: string; name: string }[]>([]);
+  const [expenses, setExpenses] = useState<FinanceExpense[]>([]);
+  const [confirmedTotal, setConfirmedTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [isSaving, startSaving] = useTransition();
+
   const [page, setPage] = useState(1);
 
   // Search and filters
   const [searchQuery, setSearchQuery] = useState("");
-  const [tab, setTab] = useState<"All" | ExpenseStatus>("All");
+  const [tab, setTab] = useState<"All" | FinanceExpenseStatus>("All");
   const [projectFilter, setProjectFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [sortBy, setSortBy] = useState("newest");
@@ -581,12 +371,14 @@ export default function FinanceExpensesPage() {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [billFile, setBillFile] = useState<File | null>(null);
   const [existingBill, setExistingBill] = useState("");
+  const [existingBillUrl, setExistingBillUrl] = useState<string | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
 
   // Other dialogs
-  const [detail, setDetail] = useState<Expense | null>(null);
-  const [withdrawTarget, setWithdrawTarget] = useState<Expense | null>(null);
-  const [reversalTarget, setReversalTarget] = useState<Expense | null>(null);
+  const [detail, setDetail] = useState<FinanceExpense | null>(null);
+  const [previewBill, setPreviewBill] = useState<FinanceExpense | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<FinanceExpense | null>(null);
+  const [reversalTarget, setReversalTarget] = useState<FinanceExpense | null>(null);
   const [reversalReason, setReversalReason] = useState("");
   const [reversalError, setReversalError] = useState("");
 
@@ -596,7 +388,46 @@ export default function FinanceExpensesPage() {
     message: string;
   } | null>(null);
 
-  // ----- Money numbers: only approved spending and confirmed funding count -----
+  async function loadData() {
+    const res = await getFinanceExpensesData();
+    if (!res.ok) {
+      setLoadError(res.error);
+      setLoading(false);
+      return;
+    }
+    setCurrentUser(res.data.currentUser);
+    setProjects(res.data.projects);
+    setStaffList(res.data.staffList);
+    setExpenses(res.data.expenses);
+    setConfirmedTotal(res.data.fundingOverview.totalConfirmedFunding);
+    setLoadError("");
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    let active = true;
+    getFinanceExpensesData().then((res) => {
+      if (!active) return;
+      if (!res.ok) {
+        setLoadError(res.error);
+        setLoading(false);
+        return;
+      }
+      setCurrentUser(res.data.currentUser);
+      setProjects(res.data.projects);
+      setStaffList(res.data.staffList);
+      setExpenses(res.data.expenses);
+      setConfirmedTotal(res.data.fundingOverview.totalConfirmedFunding);
+      setLoadError("");
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const getProject = (id: string) => projects.find((p) => p.id === id);
+
   const approvedFor = (projectId: string) =>
     expenses
       .filter((e) => e.projectId === projectId && e.status === "Approved")
@@ -613,14 +444,15 @@ export default function FinanceExpensesPage() {
       )
       .reduce((sum, e) => sum + e.amount, 0);
 
-  const confirmedTotal = projects.reduce((s, p) => s + p.confirmedFunding, 0);
   const approvedTotal = expenses
     .filter((e) => e.status === "Approved")
     .reduce((s, e) => s + e.amount, 0);
   const remaining = confirmedTotal - approvedTotal;
 
   const pendingList = expenses.filter((e) => e.status === "Pending");
-  const pendingAmount = pendingList.filter((e) => e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const pendingAmount = pendingList
+    .filter((e) => e.amount > 0)
+    .reduce((s, e) => s + e.amount, 0);
   const pendingReversals = pendingList.filter((e) => e.amount < 0).length;
 
   const needFix = expenses.filter((e) => e.status === "Rejected" && !e.resubmittedAs);
@@ -634,13 +466,12 @@ export default function FinanceExpensesPage() {
     Withdrawn: expenses.filter((e) => e.status === "Withdrawn").length,
   };
 
-  // The reversal that is still active for an approved expense (pending or approved)
   const activeReversal = (code: string) =>
     expenses.find(
       (e) => e.reversalOf === code && (e.status === "Pending" || e.status === "Approved")
     );
 
-  // ----- Filter, sort, paginate -----
+  // Filter, sort, paginate
   const q = searchQuery.trim().toLowerCase();
   const filtered = expenses
     .filter((e) => {
@@ -652,10 +483,11 @@ export default function FinanceExpensesPage() {
         (!q ||
           e.code.toLowerCase().includes(q) ||
           e.title.toLowerCase().includes(q) ||
+          e.description.toLowerCase().includes(q) ||
           e.payee.toLowerCase().includes(q) ||
           e.invoiceRef.toLowerCase().includes(q) ||
           (e.claimedBy ?? "").toLowerCase().includes(q) ||
-          project.name.toLowerCase().includes(q) ||
+          (project?.name ?? "").toLowerCase().includes(q) ||
           linkText(e.link).toLowerCase().includes(q))
       );
     })
@@ -688,59 +520,65 @@ export default function FinanceExpensesPage() {
     setPage(1);
   }
 
-  function nextCode() {
-    const max = Math.max(100, ...expenses.map((e) => Number(e.code.replace("EXP-", "")) || 0));
-    return `EXP-${max + 1}`;
-  }
-
-  // ----- Form: open -----
+  // Form openers
   function openNew() {
-    setForm(emptyForm);
+    setForm({ ...emptyForm, date: todayIso() });
     setBillFile(null);
     setExistingBill("");
+    setExistingBillUrl(null);
     setErrors({});
     setFormMode({ kind: "new" });
   }
 
-  function openEdit(expense: Expense) {
+  function openEdit(expense: FinanceExpense) {
     setDetail(null);
     setForm(toForm(expense));
     setBillFile(null);
-    setExistingBill(expense.billFile);
+    setExistingBill(expense.billUrl ? expense.billFile : "");
+    setExistingBillUrl(expense.billUrl);
     setErrors({});
     setFormMode({ kind: "edit", expense });
   }
 
-  function openFix(expense: Expense) {
+  function openFix(expense: FinanceExpense) {
     setDetail(null);
     setForm(toForm(expense));
     setBillFile(null);
-    setExistingBill(expense.billFile);
+    setExistingBill(expense.billUrl ? expense.billFile : "");
+    setExistingBillUrl(expense.billUrl);
     setErrors({});
     setFormMode({ kind: "fix", expense });
   }
 
   function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
-    setErrors((prev) => ({ ...prev, [key]: undefined }));
+    setErrors((prev) => ({ ...prev, [key]: undefined, submit: undefined }));
   }
 
   function chooseProject(projectId: string) {
-    setForm((prev) => ({ ...prev, projectId, activityCode: "" }));
-    setErrors((prev) => ({ ...prev, projectId: undefined, activityCode: undefined }));
+    setForm((prev) => ({ ...prev, projectId, activityId: "" }));
+    setErrors((prev) => ({
+      ...prev,
+      projectId: undefined,
+      activityId: undefined,
+      submit: undefined,
+    }));
   }
 
   function chooseFile(file: File | null) {
     setBillFile(file);
-    setErrors((prev) => ({ ...prev, billFile: undefined }));
+    setErrors((prev) => ({ ...prev, billFile: undefined, submit: undefined }));
   }
 
-  // ----- Form: live checks (warnings, not errors) -----
   const editingId = formMode?.kind === "edit" ? formMode.expense.id : undefined;
   const fixCode = formMode?.kind === "fix" ? formMode.expense.code : undefined;
-  const formProject = form.projectId ? getProject(form.projectId) : null;
+  const formProject = form.projectId ? getProject(form.projectId) : undefined;
+  const formActivity =
+    formProject && form.activityId
+      ? formProject.activities.find((a) => a.id === form.activityId)
+      : undefined;
   const formAmount = Number(form.amount);
-  const formPeriodNote = formProject ? periodNote(formProject, form.date) : null;
+  const formPeriodNote = periodNote(formProject, form.date);
 
   const duplicate =
     form.invoiceRef.trim() && form.payee.trim()
@@ -755,38 +593,51 @@ export default function FinanceExpensesPage() {
         )
       : undefined;
 
-  const projectedSpending =
+  const projectedProjectSpending =
     formProject && formAmount > 0
       ? approvedFor(formProject.id) + pendingFor(formProject.id, editingId) + formAmount
       : 0;
-  const overFunding =
-    formProject && formAmount > 0 && projectedSpending > formProject.confirmedFunding;
+  const projectBudgetCap = formProject
+    ? formProject.allocatedBudget > 0
+      ? formProject.allocatedBudget
+      : formProject.confirmedFunding
+    : 0;
+  const overProjectBudget =
+    !!formProject && formAmount > 0 && projectBudgetCap > 0 && projectedProjectSpending > projectBudgetCap;
+  const overActivityBudget =
+    !!formActivity &&
+    formAmount > 0 &&
+    formActivity.allocatedBudget > 0 &&
+    formActivity.approvedExpenses + formActivity.pendingExpenses + formAmount >
+      formActivity.allocatedBudget;
 
   function validate(): FormErrors {
     const e: FormErrors = {};
-    if (!form.projectId) e.projectId = "Please choose a project.";
-    if (form.linkKind === "activity" && !form.activityCode) {
-      e.activityCode = "Choose the activity this expense belongs to.";
+    if (!form.projectId) e.projectId = "Please choose an authorized project.";
+    if (form.linkKind === "activity" && !form.activityId) {
+      e.activityId = "Choose the activity this expense belongs to.";
     }
     if (form.linkKind === "shared" && !form.sharedCategory) {
       e.sharedCategory = "Choose a shared cost category.";
     }
-    if (!form.category) e.category = "Please choose an expense type.";
-    if (!form.title.trim()) e.title = "A short title is required.";
-    if (!form.payee.trim()) e.payee = "Payee or vendor is required.";
+    if (!form.category) e.category = "Please choose an expense category.";
+    if (!form.title.trim()) e.title = "Expense title is required.";
+    if (!form.description.trim()) e.description = "Expense description is required.";
+    if (!form.payee.trim()) e.payee = "Vendor or paid-to name is required.";
     if (!form.invoiceRef.trim()) e.invoiceRef = "Invoice or bill reference is required.";
     if (!form.amount || !Number.isFinite(formAmount) || formAmount <= 0) {
-      e.amount = "Enter an amount greater than zero.";
+      e.amount = "Enter an amount greater than zero in NPR.";
     }
     if (!form.date) {
       e.date = "Expense date is required.";
     } else if (form.date > todayIso()) {
       e.date = "The date cannot be in the future.";
     }
-    if (!billFile && !existingBill) {
-      e.billFile = "A bill or receipt is required. An expense cannot be saved without one.";
+    if (!form.notes.trim()) e.notes = "Notes are required.";
+    if (!billFile && (!existingBill || !existingBillUrl)) {
+      e.billFile = "A bill, receipt, or invoice file is required.";
     } else if (billFile && !ALLOWED_FILE_TYPES.includes(billFile.type)) {
-      e.billFile = "Use a PDF, JPG or PNG file.";
+      e.billFile = "Use a PDF, JPG, PNG, or WebP file.";
     } else if (billFile && billFile.size > MAX_FILE_BYTES) {
       e.billFile = "The file is larger than 5 MB.";
     }
@@ -796,7 +647,6 @@ export default function FinanceExpensesPage() {
     return e;
   }
 
-  // ----- Form: submit -----
   function submitForm() {
     if (!formMode) return;
     const found = validate();
@@ -805,157 +655,94 @@ export default function FinanceExpensesPage() {
       return;
     }
 
-    const project = getProject(form.projectId);
-    const activity = project.activities.find((a) => a.code === form.activityCode);
-    const link: ExpenseLink =
-      form.linkKind === "activity" && activity
-        ? { kind: "activity", code: activity.code, name: activity.name }
-        : { kind: "shared", category: form.sharedCategory };
-    const today = todayIso();
-    const billName = billFile ? billFile.name : existingBill;
+    const fd = new FormData();
+    fd.set("projectId", form.projectId);
+    fd.set("linkKind", form.linkKind);
+    if (form.linkKind === "activity") {
+      fd.set("activityId", form.activityId);
+    } else {
+      fd.set("sharedCategory", form.sharedCategory);
+    }
+    fd.set("category", form.category);
+    fd.set("title", form.title.trim());
+    fd.set("description", form.description.trim());
+    fd.set("payee", form.payee.trim());
+    fd.set("invoiceRef", form.invoiceRef.trim());
+    fd.set("amount", String(formAmount));
+    fd.set("date", form.date);
+    if (form.claimedById) fd.set("claimedById", form.claimedById);
+    fd.set("notes", form.notes.trim());
+    if (billFile) fd.set("billFile", billFile);
+    if (existingBillUrl) fd.set("existingBillUrl", existingBillUrl);
 
     if (formMode.kind === "edit") {
-      const old = formMode.expense;
-      const changes: string[] = [];
-      if (form.projectId !== old.projectId) changes.push("project");
-      if (linkText(link) !== linkText(old.link)) changes.push("linked to");
-      if (form.category !== old.category) changes.push("type");
-      if (form.title.trim() !== old.title) changes.push("title");
-      if (form.payee.trim() !== old.payee) changes.push("payee");
-      if (form.invoiceRef.trim() !== old.invoiceRef) changes.push("invoice reference");
-      if (formAmount !== old.amount) {
-        changes.push(`amount (${npr(old.amount)} to ${npr(formAmount)})`);
-      }
-      if (form.date !== old.date) changes.push("date");
-      if ((form.claimedBy || undefined) !== old.claimedBy) changes.push("claim by");
-      if ((form.notes.trim() || undefined) !== old.notes) changes.push("notes");
-      if (billName !== old.billFile) changes.push("bill file");
-
-      if (changes.length === 0) {
-        setToast({
-          type: "warn",
-          title: "No changes to save",
-          message: "Nothing was edited in this expense.",
-        });
+      fd.set("expenseId", formMode.expense.id);
+      startSaving(async () => {
+        const res = await updateFinanceExpense(fd);
+        if (!res.ok) {
+          setErrors({ submit: res.error });
+          return;
+        }
+        await loadData();
         setFormMode(null);
-        return;
-      }
-
-      setExpenses((prev) =>
-        prev.map((e) =>
-          e.id === old.id
-            ? {
-                ...e,
-                projectId: form.projectId,
-                link,
-                category: form.category,
-                title: form.title.trim(),
-                payee: form.payee.trim(),
-                invoiceRef: form.invoiceRef.trim(),
-                amount: formAmount,
-                date: form.date,
-                claimedBy: form.claimedBy || undefined,
-                notes: form.notes.trim() || undefined,
-                billFile: billName,
-                history: [
-                  ...e.history,
-                  { date: today, text: `Edited by ${CURRENT_USER}: ${changes.join(", ")}` },
-                ],
-              }
-            : e
-        )
-      );
-      setToast({
-        type: "success",
-        title: `${old.code} updated`,
-        message: `Changed: ${changes.join(", ")}. The old and new values are saved in the Audit Log, and it is still waiting for the Project Manager.`,
+        setToast({
+          type: "success",
+          title: `${res.data.code} updated`,
+          message: "Changes were saved to the database and Audit Log. Still awaiting PM approval.",
+        });
       });
-      setFormMode(null);
       return;
     }
 
-    // New expense or a resubmission after rejection
-    const code = nextCode();
-    const resubmittedFrom = formMode.kind === "fix" ? formMode.expense.code : undefined;
+    if (formMode.kind === "fix") {
+      fd.set("resubmittedFromCode", formMode.expense.code);
+    }
 
-    const created: Expense = {
-      id: `e${Date.now()}`,
-      code,
-      title: form.title.trim(),
-      projectId: form.projectId,
-      link,
-      category: form.category,
-      amount: formAmount,
-      payee: form.payee.trim(),
-      invoiceRef: form.invoiceRef.trim(),
-      billFile: billName,
-      recordedBy: CURRENT_USER,
-      claimedBy: form.claimedBy || undefined,
-      date: form.date,
-      status: "Pending",
-      notes: form.notes.trim() || undefined,
-      resubmittedFrom,
-      history: [
-        {
-          date: today,
-          text: resubmittedFrom
-            ? `Resubmitted by ${CURRENT_USER} (replaces ${resubmittedFrom})`
-            : `Recorded by ${CURRENT_USER}`,
-        },
-      ],
-    };
+    const isFix = formMode.kind === "fix";
+    const fromCode = formMode.kind === "fix" ? formMode.expense.code : undefined;
 
-    setExpenses((prev) => {
-      const updated = resubmittedFrom
-        ? prev.map((e) =>
-            e.code === resubmittedFrom
-              ? {
-                  ...e,
-                  resubmittedAs: code,
-                  history: [...e.history, { date: today, text: `Resubmitted as ${code}` }],
-                }
-              : e
-          )
-        : prev;
-      return [created, ...updated];
-    });
-    clearAllFilters();
-    setFormMode(null);
-    setToast({
-      type: "success",
-      title: resubmittedFrom ? `${code} resubmitted` : `${code} submitted for approval`,
-      message: resubmittedFrom
-        ? `${npr(formAmount)} replaces ${resubmittedFrom} and is Pending again. It is not counted in spending until the Project Manager approves it.`
-        : `${npr(formAmount)} is Pending. It is not counted in spending until the Project Manager approves it. The entry is saved in the Audit Log.`,
+    startSaving(async () => {
+      const res = await createFinanceExpense(fd);
+      if (!res.ok) {
+        setErrors({ submit: res.error });
+        return;
+      }
+      await loadData();
+      clearAllFilters();
+      setFormMode(null);
+      setToast({
+        type: "success",
+        title: isFix
+          ? `${res.data.code} resubmitted`
+          : `${res.data.code} submitted for approval`,
+        message: isFix
+          ? `${npr(formAmount)} replaces ${fromCode} and is Pending Manager review.`
+          : `${npr(formAmount)} is Pending. It will count in spending only after PM approval.`,
+      });
     });
   }
 
-  // ----- Withdraw a pending expense -----
   function confirmWithdraw() {
     if (!withdrawTarget) return;
     const target = withdrawTarget;
-    setExpenses((prev) =>
-      prev.map((e) =>
-        e.id === target.id
-          ? {
-              ...e,
-              status: "Withdrawn",
-              history: [...e.history, { date: todayIso(), text: `Withdrawn by ${CURRENT_USER}` }],
-            }
-          : e
-      )
-    );
-    setDetail(null);
-    setWithdrawTarget(null);
-    setToast({
-      type: "warn",
-      title: `${target.code} withdrawn`,
-      message: "It was taken back before the Project Manager reviewed it. It does not count in spending, and the withdrawal is saved in the Audit Log.",
+    startSaving(async () => {
+      const res = await withdrawFinanceExpense(target.id);
+      if (!res.ok) {
+        setToast({ type: "warn", title: "Could not withdraw", message: res.error });
+        return;
+      }
+      await loadData();
+      setDetail(null);
+      setWithdrawTarget(null);
+      setToast({
+        type: "warn",
+        title: `${res.data.code} withdrawn`,
+        message: "Taken back before PM review. Excluded from spending and logged in Audit Log.",
+      });
     });
   }
 
-  // ----- Request a correction (reversal) for an approved expense -----
-  function openReversal(expense: Expense) {
+  function openReversal(expense: FinanceExpense) {
     setDetail(null);
     setReversalTarget(expense);
     setReversalReason("");
@@ -966,55 +753,37 @@ export default function FinanceExpensesPage() {
     if (!reversalTarget) return;
     const reason = reversalReason.trim();
     if (!reason) {
-      setReversalError("A reason is required. The Project Manager needs it to approve the correction.");
+      setReversalError("A reason is required for the Project Manager to review.");
       return;
     }
     const target = reversalTarget;
-    const code = nextCode();
-    const created: Expense = {
-      ...target,
-      id: `e${Date.now()}`,
-      code,
-      title: `Reversal of ${target.code}: ${target.title}`,
-      amount: -target.amount,
-      recordedBy: CURRENT_USER,
-      date: todayIso(),
-      status: "Pending",
-      reviewedBy: undefined,
-      reviewedOn: undefined,
-      rejectionReason: undefined,
-      resubmittedFrom: undefined,
-      resubmittedAs: undefined,
-      reversalOf: target.code,
-      notes: `Reason for correction: ${reason}`,
-      history: [
-        {
-          date: todayIso(),
-          text: `Correction requested by ${CURRENT_USER} (reverses ${target.code})`,
-        },
-      ],
-    };
-    setExpenses((prev) => [
-      created,
-      ...prev.map((e) =>
-        e.id === target.id
-          ? {
-              ...e,
-              history: [
-                ...e.history,
-                { date: todayIso(), text: `Correction requested as ${code}` },
-              ],
-            }
-          : e
-      ),
-    ]);
-    clearAllFilters();
-    setReversalTarget(null);
-    setToast({
-      type: "success",
-      title: `Correction ${code} requested`,
-      message: `A reversal of ${npr(target.amount)} was sent to the Project Manager. ${target.code} stays unchanged until it is approved. After that, record the corrected expense as a new entry.`,
+    startSaving(async () => {
+      const res = await requestExpenseCorrection(target.id, reason);
+      if (!res.ok) {
+        setReversalError(res.error);
+        return;
+      }
+      await loadData();
+      clearAllFilters();
+      setReversalTarget(null);
+      setToast({
+        type: "success",
+        title: `Correction ${res.data.code} requested`,
+        message: `Reversal of ${npr(target.amount)} for ${res.data.originalCode} was sent to the PM for approval.`,
+      });
     });
+  }
+
+  function openBillPreview(e: FinanceExpense) {
+    if (!e.billUrl) {
+      setToast({
+        type: "warn",
+        title: "No bill attached",
+        message: `${e.code} does not have an uploaded bill file.`,
+      });
+      return;
+    }
+    setPreviewBill(e);
   }
 
   const inputClass = (hasError: boolean) =>
@@ -1027,9 +796,9 @@ export default function FinanceExpensesPage() {
   const ghostBtn =
     "inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50";
 
-  // Row actions depend on the status
-  function rowActions(e: Expense) {
+  function rowActions(e: FinanceExpense) {
     const reversal = e.status === "Approved" ? activeReversal(e.code) : undefined;
+    const isMine = e.recordedById === currentUser?.id;
     return (
       <div className="flex flex-wrap items-center justify-end gap-2">
         <button type="button" onClick={() => setDetail(e)} className={ghostBtn}>
@@ -1037,7 +806,7 @@ export default function FinanceExpensesPage() {
           {e.status === "Approved" ? "View details" : "View"}
         </button>
 
-        {e.status === "Pending" && e.recordedBy === CURRENT_USER && (
+        {e.status === "Pending" && isMine && (
           <>
             <button type="button" onClick={() => openEdit(e)} className={ghostBtn}>
               <Pencil className="h-3 w-3" />
@@ -1078,8 +847,7 @@ export default function FinanceExpensesPage() {
     );
   }
 
-  // Small notes under the status pill
-  function statusNotes(e: Expense) {
+  function statusNotes(e: FinanceExpense) {
     const reversal = e.status === "Approved" ? activeReversal(e.code) : undefined;
     return (
       <div className="mt-1 flex flex-col gap-0.5">
@@ -1112,7 +880,15 @@ export default function FinanceExpensesPage() {
     );
   }
 
+  if (loading) {
+    return <main className="p-8 text-sm text-slate-500">Loading expenses…</main>;
+  }
+  if (loadError) {
+    return <main className="p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
+  }
+
   const detailReversal = detail?.status === "Approved" ? activeReversal(detail.code) : undefined;
+  const userName = currentUser?.name ?? "Finance Officer";
 
   return (
     <>
@@ -1121,7 +897,7 @@ export default function FinanceExpensesPage() {
         <div>
           <h2 className="text-lg font-bold tracking-tight text-slate-900">Expenses</h2>
           <p className="text-xs text-slate-500">
-            Record expenses, upload bills, and fix rejected entries.
+            Record activity-wise expenses with bills, track approvals, and resubmit rejected entries.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-4">
@@ -1135,11 +911,11 @@ export default function FinanceExpensesPage() {
           </button>
           <div className="flex items-center gap-2.5">
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-900 to-blue-700 text-xs font-bold text-white">
-              FO
+              {getInitials(userName)}
             </span>
             <div className="hidden leading-tight sm:block">
-              <p className="text-xs font-bold text-slate-900">{CURRENT_USER}</p>
-              <p className="text-[11px] text-slate-500">Finance Officer</p>
+              <p className="text-xs font-bold text-slate-900">{userName}</p>
+              <p className="text-[11px] text-slate-500">{currentUser?.roleLabel ?? "Finance Officer"}</p>
             </div>
           </div>
         </div>
@@ -1149,6 +925,7 @@ export default function FinanceExpensesPage() {
         {/* Toast */}
         {toast && (
           <div
+            role="status"
             className={`flex items-start justify-between gap-3 rounded-2xl border p-4 shadow-sm animate-in fade-in slide-in-from-top-2 ${
               toast.type === "success"
                 ? "border-emerald-200 bg-emerald-50 text-emerald-900"
@@ -1188,7 +965,7 @@ export default function FinanceExpensesPage() {
           <SummaryCard
             label="Waiting for approval"
             value={String(pendingList.length)}
-            note={`${npr(pendingAmount)} with the Project Manager${
+            note={`${npr(pendingAmount)} with Project Manager${
               pendingReversals > 0 ? ` · ${pendingReversals} correction` : ""
             }`}
             icon={<Clock className="h-5 w-5" />}
@@ -1256,7 +1033,7 @@ export default function FinanceExpensesPage() {
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by expense code, bill ref, payee, project..."
+              placeholder="Search by expense code, bill ref, vendor, project, activity..."
               className="w-full rounded-xl border border-slate-300 bg-slate-50/50 py-2 pl-9 pr-3 text-xs text-slate-800 outline-none transition focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100"
             />
           </div>
@@ -1271,7 +1048,7 @@ export default function FinanceExpensesPage() {
               }}
               options={[
                 { value: "All", label: "All Projects" },
-                ...projects.map((p) => ({ value: p.id, label: p.name })),
+                ...projects.map((p) => ({ value: p.id, label: `${p.code} · ${p.name}` })),
               ]}
             />
             <FilterSelect
@@ -1325,9 +1102,13 @@ export default function FinanceExpensesPage() {
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
               <AlertCircle className="h-6 w-6" />
             </div>
-            <p className="text-base font-bold text-slate-900">No matching expenses</p>
+            <p className="text-base font-bold text-slate-900">
+              {expenses.length === 0 ? "No expenses recorded yet" : "No matching expenses"}
+            </p>
             <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
-              No expenses match your search and filters. Try adjusting or resetting them.
+              {expenses.length === 0
+                ? "Click Record New Expense above to submit an activity expense with a bill for PM review."
+                : "No expenses match your search and filters. Try adjusting or resetting them."}
             </p>
             {hasActiveFilters && (
               <button
@@ -1372,6 +1153,9 @@ export default function FinanceExpensesPage() {
                         <td className="max-w-[260px] py-3.5 pl-6 pr-4">
                           <p className="text-[11px] font-bold text-slate-500">{e.code}</p>
                           <p className="text-sm font-bold leading-snug text-slate-900">{e.title}</p>
+                          {e.description && (
+                            <p className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">{e.description}</p>
+                          )}
                           <p className="mt-0.5 text-[11px] text-slate-400">
                             Ref: {e.invoiceRef} · {e.payee} · {fmtDate(e.date)}
                           </p>
@@ -1391,7 +1175,7 @@ export default function FinanceExpensesPage() {
                           )}
                         </td>
                         <td className="max-w-[170px] py-3.5 pr-4 text-xs font-semibold text-slate-800">
-                          {project.name}
+                          {project?.name ?? "Unknown project"}
                         </td>
                         <td className="max-w-[210px] py-3.5 pr-4 text-xs text-slate-700">
                           <span
@@ -1413,14 +1197,18 @@ export default function FinanceExpensesPage() {
                           {e.amount < 0 ? `- ${npr(-e.amount)}` : npr(e.amount)}
                         </td>
                         <td className="py-3.5 pr-4">
-                          <button
-                            type="button"
-                            onClick={() => setDetail(e)}
-                            className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline"
-                          >
-                            <Paperclip className="h-3 w-3" />
-                            View bill
-                          </button>
+                          {e.billUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => openBillPreview(e)}
+                              className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline"
+                            >
+                              <Paperclip className="h-3 w-3" />
+                              View bill
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-rose-600 font-semibold">Missing</span>
+                          )}
                         </td>
                         <td className="py-3.5 pr-4">
                           <StatusPill status={e.status} />
@@ -1470,7 +1258,7 @@ export default function FinanceExpensesPage() {
         <div className="flex items-start gap-2 text-xs text-slate-400">
           <Receipt className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <p>
-            You record expenses but cannot approve or reject them. Pending, rejected and withdrawn expenses do not count as spending. Approved expenses cannot be edited. To fix one, request a correction, which the Project Manager must approve. Dates are shown in AD for now. Numbers here are sample data.
+            Only PM-approved expenses reduce allocated project and activity budgets. Pending, rejected, and withdrawn entries are excluded from spending. Dates are recorded in AD.
           </p>
         </div>
 
@@ -1486,10 +1274,10 @@ export default function FinanceExpensesPage() {
             }
             subtitle={
               formMode.kind === "new"
-                ? "It stays Pending until the Project Manager approves it"
+                ? "Submit an activity or project expense with its bill for PM approval"
                 : formMode.kind === "edit"
-                ? "You can edit it until the Project Manager reviews it. Changes are saved in the Audit Log."
-                : "A new entry is created that replaces the rejected one"
+                ? "Pending entries can be edited before the PM reviews them"
+                : "Creates a new submission replacing the rejected voucher"
             }
             icon={
               formMode.kind === "new" ? (
@@ -1506,7 +1294,7 @@ export default function FinanceExpensesPage() {
             onClose={() => setFormMode(null)}
             wide
           >
-            <div className="mt-4 max-h-[62vh] space-y-4 overflow-y-auto pr-1">
+            <div className="mt-4 max-h-[64vh] space-y-4 overflow-y-auto pr-1">
               {formMode.kind === "fix" && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
                   <p className="font-bold">
@@ -1524,10 +1312,10 @@ export default function FinanceExpensesPage() {
                   onChange={(e) => chooseProject(e.target.value)}
                   className={`${inputClass(!!errors.projectId)} cursor-pointer`}
                 >
-                  <option value="">Choose a project</option>
+                  <option value="">Choose an authorized project</option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}
+                      {p.code} · {p.name} (Budget Rem: {npr(p.remainingBudget)})
                     </option>
                   ))}
                 </select>
@@ -1550,32 +1338,46 @@ export default function FinanceExpensesPage() {
                           : "text-slate-600 hover:text-slate-900"
                       }`}
                     >
-                      {k === "activity" ? "An activity" : "Shared cost"}
+                      {k === "activity" ? "Activity in selected project" : "Shared project cost"}
                     </button>
                   ))}
                 </div>
 
                 {form.linkKind === "activity" ? (
-                  <Field label="Activity" error={errors.activityCode} htmlFor={`${formId}-activity`}>
+                  <Field
+                    label="Activity belonging to project"
+                    required
+                    error={errors.activityId}
+                    htmlFor={`${formId}-activity`}
+                  >
                     <select
                       id={`${formId}-activity`}
-                      value={form.activityCode}
-                      onChange={(e) => setField("activityCode", e.target.value)}
+                      value={form.activityId}
+                      onChange={(e) => setField("activityId", e.target.value)}
                       disabled={!formProject}
-                      className={`${inputClass(!!errors.activityCode)} cursor-pointer disabled:cursor-not-allowed disabled:opacity-50`}
+                      className={`${inputClass(!!errors.activityId)} cursor-pointer disabled:cursor-not-allowed disabled:opacity-50`}
                     >
                       <option value="">
-                        {formProject ? "Choose an activity" : "Choose a project first"}
+                        {formProject
+                          ? formProject.activities.length > 0
+                            ? "Choose an activity"
+                            : "No activities created for this project yet"
+                          : "Choose a project first"}
                       </option>
                       {formProject?.activities.map((a) => (
-                        <option key={a.code} value={a.code}>
-                          {a.code} · {a.name}
+                        <option key={a.id} value={a.id}>
+                          {a.code} · {a.title} (Alloc: {npr(a.allocatedBudget)}, Rem: {npr(a.remainingBudget)})
                         </option>
                       ))}
                     </select>
                   </Field>
                 ) : (
-                  <Field label="Shared cost category" error={errors.sharedCategory} htmlFor={`${formId}-shared`}>
+                  <Field
+                    label="Shared cost category"
+                    required
+                    error={errors.sharedCategory}
+                    htmlFor={`${formId}-shared`}
+                  >
                     <select
                       id={`${formId}-shared`}
                       value={form.sharedCategory}
@@ -1589,22 +1391,45 @@ export default function FinanceExpensesPage() {
                         </option>
                       ))}
                     </select>
-                    <p className="text-[11px] text-slate-400">
-                      Use this for costs of the whole project, such as rent or salaries.
-                    </p>
                   </Field>
                 )}
               </div>
 
+              {/* Budget preview strip for selected Project & Activity */}
+              {formProject && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-[11px]">
+                  <div>
+                    <span className="text-slate-400 font-semibold block">Project Budget Status</span>
+                    <span className="font-bold text-slate-800">
+                      Allocated {npr(formProject.allocatedBudget)} · Remaining{" "}
+                      <span className={formProject.remainingBudget < 0 ? "text-rose-600" : "text-emerald-700"}>
+                        {npr(formProject.remainingBudget)}
+                      </span>
+                    </span>
+                  </div>
+                  {formActivity && (
+                    <div>
+                      <span className="text-slate-400 font-semibold block">Activity Budget Status</span>
+                      <span className="font-bold text-slate-800">
+                        Allocated {npr(formActivity.allocatedBudget)} · Remaining{" "}
+                        <span className={formActivity.remainingBudget < 0 ? "text-rose-600" : "text-emerald-700"}>
+                          {npr(formActivity.remainingBudget)}
+                        </span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Expense type" required error={errors.category} htmlFor={`${formId}-category`}>
+                <Field label="Expense category" required error={errors.category} htmlFor={`${formId}-category`}>
                   <select
                     id={`${formId}-category`}
                     value={form.category}
                     onChange={(e) => setField("category", e.target.value)}
                     className={`${inputClass(!!errors.category)} cursor-pointer`}
                   >
-                    <option value="">Choose a type</option>
+                    <option value="">Choose a category</option>
                     {categories.map((c) => (
                       <option key={c} value={c}>
                         {c}
@@ -1613,24 +1438,35 @@ export default function FinanceExpensesPage() {
                   </select>
                 </Field>
 
-                <Field label="Title" required error={errors.title} htmlFor={`${formId}-title`}>
+                <Field label="Expense title" required error={errors.title} htmlFor={`${formId}-title`}>
                   <input
                     id={`${formId}-title`}
                     value={form.title}
                     onChange={(e) => setField("title", e.target.value)}
-                    placeholder="For example, Venue rent for Session 6"
+                    placeholder="e.g. Training Venue Rental & Materials"
                     className={inputClass(!!errors.title)}
                   />
                 </Field>
               </div>
 
+              <Field label="Description" required error={errors.description} htmlFor={`${formId}-description`}>
+                <textarea
+                  id={`${formId}-description`}
+                  rows={2}
+                  value={form.description}
+                  onChange={(e) => setField("description", e.target.value)}
+                  placeholder="Detailed breakdown of what was purchased or paid for this activity..."
+                  className={inputClass(!!errors.description)}
+                />
+              </Field>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Payee or vendor" required error={errors.payee} htmlFor={`${formId}-payee`}>
+                <Field label="Vendor / Paid-to" required error={errors.payee} htmlFor={`${formId}-payee`}>
                   <input
                     id={`${formId}-payee`}
                     value={form.payee}
                     onChange={(e) => setField("payee", e.target.value)}
-                    placeholder="Who was paid?"
+                    placeholder="Supplier or person paid"
                     className={inputClass(!!errors.payee)}
                   />
                 </Field>
@@ -1652,6 +1488,7 @@ export default function FinanceExpensesPage() {
                     id={`${formId}-amount`}
                     type="number"
                     min={1}
+                    step="any"
                     value={form.amount}
                     onChange={(e) => setField("amount", e.target.value)}
                     placeholder="40000"
@@ -1670,7 +1507,6 @@ export default function FinanceExpensesPage() {
                 </Field>
               </div>
 
-              {/* Live warnings */}
               {formPeriodNote && (
                 <p className="flex items-start gap-1.5 rounded-xl border border-amber-200/70 bg-amber-50/70 p-3 text-[11px] font-semibold text-amber-800">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -1678,10 +1514,18 @@ export default function FinanceExpensesPage() {
                 </p>
               )}
 
-              {overFunding && formProject && (
+              {(overProjectBudget || overActivityBudget) && formProject && (
                 <p className="flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[11px] font-semibold text-rose-800">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  Approved and pending spending for {formProject.name} would reach {npr(projectedSpending)}, above its confirmed funding of {npr(formProject.confirmedFunding)}. You can still submit, and the Project Manager will see the warning.
+                  <span>
+                    {overActivityBudget && formActivity
+                      ? `Approved + pending spending on ${formActivity.code} would exceed its allocated budget (${npr(formActivity.allocatedBudget)}). `
+                      : ""}
+                    {overProjectBudget
+                      ? `Approved + pending spending on ${formProject.name} would reach ${npr(projectedProjectSpending)}, above its budget (${npr(projectBudgetCap)}). `
+                      : ""}
+                    The Project Manager will see an overrun warning before approving.
+                  </span>
                 </p>
               )}
 
@@ -1712,7 +1556,7 @@ export default function FinanceExpensesPage() {
                 </div>
               )}
 
-              <Field label="Bill or receipt" required error={errors.billFile} htmlFor={`${formId}-bill`}>
+              <Field label="Bill / receipt / invoice upload" required error={errors.billFile} htmlFor={`${formId}-bill`}>
                 <div
                   className={`rounded-xl border border-dashed p-3 ${
                     errors.billFile ? "border-rose-400 bg-rose-50/30" : "border-slate-300 bg-slate-50/50"
@@ -1721,22 +1565,20 @@ export default function FinanceExpensesPage() {
                   {existingBill && !billFile && (
                     <p className="mb-2 flex items-center gap-1.5 text-[11px] text-slate-600">
                       <FileText className="h-3.5 w-3.5 text-blue-600" />
-                      Current bill: <strong className="text-slate-800">{existingBill}</strong>. Choose a new file only if you want to replace it.
+                      Current bill: <strong className="text-slate-800">{existingBill}</strong>. Choose a new file only to replace it.
                     </p>
                   )}
                   <input
                     id={`${formId}-bill`}
                     type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
                     onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
                     className="block w-full cursor-pointer text-xs text-slate-600 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
                   />
                   <p className="mt-2 flex items-center gap-1 text-[11px] text-slate-400">
                     <Upload className="h-3 w-3" />
-                    PDF, JPG or PNG, up to 5 MB.
-                    {billFile && (
-                      <strong className="ml-1 text-slate-700">Selected: {billFile.name}</strong>
-                    )}
+                    PDF, JPG, PNG or WebP, up to 5 MB.
+                    {billFile && <strong className="ml-1 text-slate-700">Selected: {billFile.name}</strong>}
                   </p>
                 </div>
               </Field>
@@ -1745,34 +1587,34 @@ export default function FinanceExpensesPage() {
                 <Field label="Claim by (field staff, optional)" htmlFor={`${formId}-claim`}>
                   <select
                     id={`${formId}-claim`}
-                    value={form.claimedBy}
-                    onChange={(e) => setField("claimedBy", e.target.value)}
+                    value={form.claimedById}
+                    onChange={(e) => setField("claimedById", e.target.value)}
                     className={`${inputClass(false)} cursor-pointer`}
                   >
-                    <option value="">No field claim</option>
+                    <option value="">Direct organization payment</option>
                     {staffList.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
+                      <option key={s.id} value={s.id}>
+                        {s.name}
                       </option>
                     ))}
                   </select>
                 </Field>
 
-                <Field label="Notes" htmlFor={`${formId}-notes`}>
+                <Field label="Notes" required error={errors.notes} htmlFor={`${formId}-notes`}>
                   <input
                     id={`${formId}-notes`}
                     value={form.notes}
                     onChange={(e) => setField("notes", e.target.value)}
-                    placeholder="Anything the approver should know"
-                    className={inputClass(false)}
+                    placeholder="Verification notes for the Project Manager"
+                    className={inputClass(!!errors.notes)}
                   />
                 </Field>
               </div>
 
-              {Object.keys(errors).length > 0 && (
-                <p className="flex items-center gap-1 text-xs font-semibold text-rose-600">
+              {(errors.submit || Object.keys(errors).length > 0) && (
+                <p role="alert" className="flex items-center gap-1 text-xs font-semibold text-rose-600">
                   <AlertCircle className="h-3.5 w-3.5" />
-                  Please fix the highlighted fields.
+                  {errors.submit ?? "Please fix the highlighted fields."}
                 </p>
               )}
             </div>
@@ -1788,10 +1630,13 @@ export default function FinanceExpensesPage() {
               <button
                 type="button"
                 onClick={submitForm}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700"
+                disabled={isSaving}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-60"
               >
                 <Check className="h-4 w-4" />
-                {formMode.kind === "new"
+                {isSaving
+                  ? "Saving…"
+                  : formMode.kind === "new"
                   ? "Submit for Approval"
                   : formMode.kind === "edit"
                   ? "Save Changes"
@@ -1805,7 +1650,7 @@ export default function FinanceExpensesPage() {
         {detail && (
           <Modal
             title={detail.title}
-            subtitle={`${detail.code} · ${getProject(detail.projectId).name}`}
+            subtitle={`${detail.code} · ${getProject(detail.projectId)?.name ?? "Project"}`}
             icon={<Receipt className="h-5 w-5" />}
             iconTone="bg-blue-100 text-blue-700"
             onClose={() => setDetail(null)}
@@ -1859,17 +1704,23 @@ export default function FinanceExpensesPage() {
                     <dd className="font-semibold text-slate-900">{fmtDate(detail.date)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] font-semibold uppercase text-slate-400">Type</dt>
+                    <dt className="text-[10px] font-semibold uppercase text-slate-400">Category</dt>
                     <dd className="font-semibold text-slate-900">{detail.category}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] font-semibold uppercase text-slate-400">Payee</dt>
+                    <dt className="text-[10px] font-semibold uppercase text-slate-400">Vendor / Payee</dt>
                     <dd className="font-semibold text-slate-900">{detail.payee}</dd>
                   </div>
                   <div className="col-span-2 border-t border-slate-200/60 pt-2">
                     <dt className="text-[10px] font-semibold uppercase text-slate-400">Linked to</dt>
                     <dd className="font-semibold text-slate-900">{linkText(detail.link)}</dd>
                   </div>
+                  {detail.description && (
+                    <div className="col-span-2 border-t border-slate-200/60 pt-2">
+                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Description</dt>
+                      <dd className="text-slate-700">{detail.description}</dd>
+                    </div>
+                  )}
                   {detail.claimedBy && (
                     <div className="col-span-2 border-t border-slate-200/60 pt-2">
                       <dt className="text-[10px] font-semibold uppercase text-slate-400">Claim by</dt>
@@ -1886,20 +1737,27 @@ export default function FinanceExpensesPage() {
               </div>
 
               <div>
-                <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">2. Bill</h4>
+                <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">2. Bill / Invoice</h4>
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-3">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
                       <FileText className="h-5 w-5" />
                     </span>
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">{detail.billFile}</p>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{detail.billFile}</p>
                       <p className="text-[11px] text-slate-400">Ref: {detail.invoiceRef}</p>
                     </div>
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    File preview opens here once uploads are connected.
-                  </span>
+                  {detail.billUrl && (
+                    <button
+                      type="button"
+                      onClick={() => openBillPreview(detail)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 transition shrink-0"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Preview Bill
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1931,7 +1789,7 @@ export default function FinanceExpensesPage() {
                 Close
               </button>
               <div className="flex flex-wrap items-center gap-2">
-                {detail.status === "Pending" && detail.recordedBy === CURRENT_USER && (
+                {detail.status === "Pending" && detail.recordedById === currentUser?.id && (
                   <>
                     <button
                       type="button"
@@ -1974,6 +1832,70 @@ export default function FinanceExpensesPage() {
           </Modal>
         )}
 
+        {/* MODAL: Bill Preview */}
+        {previewBill && previewBill.billUrl && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-xs">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Bill preview"
+              className="relative my-6 w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-6 text-white shadow-2xl"
+            >
+              <div className="flex items-start justify-between border-b border-slate-800 pb-4">
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold truncate">{previewBill.title}</h3>
+                  <p className="text-xs text-slate-400 font-mono truncate">
+                    {previewBill.code} · {previewBill.billFile} · Ref: {previewBill.invoiceRef}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewBill(null)}
+                  aria-label="Close preview"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="my-4 flex min-h-[280px] max-h-[500px] items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-4">
+                {isPdf(previewBill.billUrl, previewBill.billFile) ? (
+                  <iframe
+                    src={previewBill.billUrl}
+                    title={previewBill.billFile}
+                    className="h-[460px] w-full rounded-lg bg-white"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={previewBill.billUrl}
+                    alt={previewBill.title}
+                    className="max-h-[460px] w-auto max-w-full rounded-lg object-contain"
+                  />
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+                <a
+                  href={previewBill.billUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download={previewBill.billFile}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-500"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewBill(null)}
+                  className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* MODAL: Withdraw confirmation */}
         {withdrawTarget && (
           <Modal
@@ -1991,7 +1913,7 @@ export default function FinanceExpensesPage() {
                 </p>
               </div>
               <p>
-                The Project Manager will no longer see this expense. It will not count in spending. The withdrawal is saved in the Audit Log, and the record is kept, not deleted. You can record a new expense later if needed.
+                The Project Manager will no longer review this expense and it will not count in spending. The withdrawal is recorded in the Audit Log.
               </p>
             </div>
             <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
@@ -2004,11 +1926,12 @@ export default function FinanceExpensesPage() {
               </button>
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={confirmWithdraw}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60"
               >
                 <Undo2 className="h-4 w-4" />
-                Withdraw
+                {isSaving ? "Withdrawing…" : "Withdraw"}
               </button>
             </div>
           </Modal>
@@ -2027,12 +1950,12 @@ export default function FinanceExpensesPage() {
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
                 <p className="font-bold text-slate-900">{reversalTarget.title}</p>
                 <p className="text-[11px] text-slate-400">
-                  {getProject(reversalTarget.projectId).name} · approved by {reversalTarget.reviewedBy}
+                  {getProject(reversalTarget.projectId)?.name ?? "Project"} · approved by {reversalTarget.reviewedBy}
                 </p>
               </div>
 
               <div className="rounded-xl border border-violet-200/70 bg-violet-50/70 p-3 text-[11px] text-violet-900">
-                Approved expenses cannot be edited. This creates a new entry of <strong>- {npr(reversalTarget.amount)}</strong> that cancels it. The Project Manager must approve it. Until then, {reversalTarget.code} stays as it is. After approval, record the corrected expense as a new entry.
+                Approved expenses cannot be edited. This creates a reversal entry of <strong>- {npr(reversalTarget.amount)}</strong> for PM approval.
               </div>
 
               <div>
@@ -2087,11 +2010,12 @@ export default function FinanceExpensesPage() {
               </button>
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={confirmReversal}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-violet-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-violet-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700 disabled:opacity-60"
               >
                 <RotateCcw className="h-4 w-4" />
-                Send for Approval
+                {isSaving ? "Sending…" : "Send for Approval"}
               </button>
             </div>
           </Modal>

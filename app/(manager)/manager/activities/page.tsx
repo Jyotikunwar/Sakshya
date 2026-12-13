@@ -30,6 +30,7 @@ import {
   Maximize2,
   Files,
   Sparkles,
+  FileText,
 } from "lucide-react";
 import Link from "next/link";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
@@ -73,9 +74,13 @@ type EditForm = {
   title: string;
   description: string;
   assignedToId: string;
+  assignedToIds: string[];
   startDate: string;
   dueDate: string;
   status: EditableStatus;
+  targetTitle: string;
+  targetValue: string;
+  targetUnit: string;
 };
 
 const inputCls =
@@ -233,8 +238,12 @@ export default function ActivitiesPage() {
   const [newProjectId, setNewProjectId] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [newTargetMode, setNewTargetMode] = useState<"create" | "existing" | "none">("create");
+  const [newTargetTitle, setNewTargetTitle] = useState("");
+  const [newTargetValue, setNewTargetValue] = useState("");
+  const [newTargetUnit, setNewTargetUnit] = useState("Beneficiaries");
   const [newLinkedTargetId, setNewLinkedTargetId] = useState("");
-  const [newStaffId, setNewStaffId] = useState("");
+  const [newStaffIds, setNewStaffIds] = useState<string[]>([]);
   const [newStartDate, setNewStartDate] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
   const [formError, setFormError] = useState("");
@@ -253,13 +262,32 @@ export default function ActivitiesPage() {
     setStaff(d.staff);
     // Keep an open details window in sync with the fresh data
     setViewingActivity((prev) => (prev ? d.activities.find((a) => a.id === prev.id) ?? null : null));
-    setNewStaffId((s) => s || d.staff[0]?.id || "");
+    setNewStaffIds((prev) => (prev.length > 0 ? prev : d.staff[0] ? [d.staff[0].id] : []));
     setLoadError("");
     setLoading(false);
   }
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    getActivityPageData().then((res) => {
+      if (!active) return;
+      if (!res.ok) {
+        setLoadError(res.error);
+        setLoading(false);
+        return;
+      }
+      const d = res.data;
+      setActivities(d.activities);
+      setProjects(d.projects);
+      setTargets(d.targets);
+      setStaff(d.staff);
+      setNewStaffIds((prev) => (prev.length > 0 ? prev : d.staff[0] ? [d.staff[0].id] : []));
+      setLoadError("");
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const projectNames = useMemo(() => projects.map((p) => p.name), [projects]);
@@ -273,7 +301,7 @@ export default function ActivitiesPage() {
   // Summary Cards Metrics
   const totalActivities = activities.length;
   const assignedStaffCount = useMemo(
-    () => new Set(activities.filter((a) => a.assignedStaffId).map((a) => a.assignedStaffId)).size,
+    () => new Set(activities.flatMap((a) => a.assignedStaffIds)).size,
     [activities]
   );
   const inProgressCount = useMemo(
@@ -300,7 +328,10 @@ export default function ActivitiesPage() {
         item.projectName.toLowerCase().includes(query) ||
         item.assignedStaff.toLowerCase().includes(query);
       const matchProject = filterProject === "All Projects" || item.projectName === filterProject;
-      const matchStaff = filterStaff === "All Staff" || item.assignedStaff === filterStaff;
+      const matchStaff =
+        filterStaff === "All Staff" ||
+        item.assignedStaffList.some((s) => s.name === filterStaff) ||
+        item.assignedStaff === filterStaff;
       const matchStatus = filterStatus === "All Status" || item.status === filterStatus;
       const matchReview = !filterReview || item.pendingUpdates > 0;
       return matchSearch && matchProject && matchStaff && matchStatus && matchReview;
@@ -310,26 +341,60 @@ export default function ActivitiesPage() {
   function openAddModal() {
     const selected = projects.find((p) => p.name === filterProject);
     setNewProjectId(selected?.id ?? "");
+    setNewTargetMode("create");
+    setNewTargetTitle("");
+    setNewTargetValue("");
+    setNewTargetUnit("Beneficiaries");
     setNewLinkedTargetId("");
+    setNewStaffIds(staff[0] ? [staff[0].id] : []);
     setFormError("");
     setIsAddModalOpen(true);
+  }
+
+  function toggleNewStaff(id: string) {
+    setNewStaffIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   }
 
   function handleCreateActivity(e: FormEvent) {
     e.preventDefault();
     if (!newProjectId) return setFormError("Please choose a project.");
     if (!newTitle.trim()) return setFormError("Activity name is required.");
-    if (!newStaffId) return setFormError("Please select an assigned staff member.");
+    if (newStaffIds.length === 0) return setFormError("Please select at least one assigned staff member.");
     if (!newStartDate || !newDueDate) return setFormError("Start date and due date are required.");
     if (newDueDate < newStartDate) return setFormError("Due date cannot be before the start date.");
+
+    const parsedTargetVal = Number(newTargetValue);
+    if (newTargetMode === "create") {
+      if (!Number.isFinite(parsedTargetVal) || parsedTargetVal <= 0) {
+        return setFormError("Enter a target goal greater than 0 (e.g. 100 Beneficiaries).");
+      }
+      if (!newTargetUnit.trim()) {
+        return setFormError("Enter a unit for the activity target (e.g. Beneficiaries, Students).");
+      }
+    }
+    if (newTargetMode === "existing" && !newLinkedTargetId) {
+      return setFormError("Select an existing target to link, or switch to Create Target.");
+    }
 
     startSaving(async () => {
       const res = await createActivity({
         projectId: newProjectId,
         title: newTitle,
         description: newDescription,
-        linkedTargetId: newLinkedTargetId,
-        assignedToId: newStaffId,
+        linkedTargetId: newTargetMode === "existing" ? newLinkedTargetId : "",
+        newTarget:
+          newTargetMode === "create"
+            ? {
+                title: newTargetTitle.trim() || newTitle.trim(),
+                targetValue: parsedTargetVal,
+                unit: newTargetUnit.trim(),
+                level: "Output",
+              }
+            : null,
+        assignedToId: newStaffIds[0],
+        assignedToIds: newStaffIds,
         startDate: newStartDate,
         dueDate: newDueDate,
       });
@@ -339,9 +404,15 @@ export default function ActivitiesPage() {
       setIsAddModalOpen(false);
       setNewTitle("");
       setNewDescription("");
+      setNewTargetTitle("");
+      setNewTargetValue("");
+      setNewTargetUnit("Beneficiaries");
       setNewLinkedTargetId("");
       setFormError("");
-      setNotification({ type: "success", message: `${res.data.code} was created and assigned.` });
+      setNotification({
+        type: "success",
+        message: `${res.data.code} was created with its target and assigned to staff.`,
+      });
     });
   }
 
@@ -354,10 +425,33 @@ export default function ActivitiesPage() {
       title: act.title,
       description: act.description,
       assignedToId: act.assignedStaffId,
+      assignedToIds:
+        act.assignedStaffIds.length > 0
+          ? act.assignedStaffIds
+          : act.assignedStaffId
+          ? [act.assignedStaffId]
+          : [],
       startDate: act.startIso,
       dueDate: act.dueIso,
       // "Overdue" is automatic, so the form starts from In Progress
       status: act.status === "Overdue" ? "In Progress" : act.status,
+      targetTitle: act.linkedTarget === "No linked target" ? "" : act.linkedTarget,
+      targetValue: act.targetValue > 0 ? String(act.targetValue) : "",
+      targetUnit: act.targetUnit || "Beneficiaries",
+    });
+  }
+
+  function toggleEditStaff(id: string) {
+    setEditForm((prev) => {
+      if (!prev) return prev;
+      const next = prev.assignedToIds.includes(id)
+        ? prev.assignedToIds.filter((x) => x !== id)
+        : [...prev.assignedToIds, id];
+      return {
+        ...prev,
+        assignedToIds: next,
+        assignedToId: next[0] ?? "",
+      };
     });
   }
 
@@ -365,25 +459,37 @@ export default function ActivitiesPage() {
     e.preventDefault();
     if (!editForm) return;
     if (!editForm.title.trim()) return setEditError("Activity name is required.");
-    if (!editForm.assignedToId) return setEditError("Please select an assigned staff member.");
+    if (editForm.assignedToIds.length === 0) {
+      return setEditError("Please select at least one assigned staff member.");
+    }
     if (!editForm.startDate || !editForm.dueDate) return setEditError("Start date and due date are required.");
     if (editForm.dueDate < editForm.startDate) return setEditError("Due date cannot be before the start date.");
+
+    const rawTargetVal = editForm.targetValue.trim();
+    const parsedTargetVal = rawTargetVal ? Number(rawTargetVal) : undefined;
+    if (parsedTargetVal !== undefined && (!Number.isFinite(parsedTargetVal) || parsedTargetVal <= 0)) {
+      return setEditError("Activity target goal must be greater than 0.");
+    }
 
     startSaving(async () => {
       const res = await updateActivity({
         id: editForm.id,
         title: editForm.title,
         description: editForm.description,
-        assignedToId: editForm.assignedToId,
+        assignedToId: editForm.assignedToIds[0],
+        assignedToIds: editForm.assignedToIds,
         startDate: editForm.startDate,
         dueDate: editForm.dueDate,
         status: editForm.status,
+        targetTitle: editForm.targetTitle.trim() || editForm.title.trim(),
+        targetValue: parsedTargetVal,
+        targetUnit: editForm.targetUnit.trim() || "Beneficiaries",
       });
       if (!res.ok) return setEditError(res.error);
 
       await loadData();
       setEditForm(null);
-      setNotification({ type: "success", message: "Activity saved." });
+      setNotification({ type: "success", message: "Activity and target updated." });
     });
   }
 
@@ -581,7 +687,7 @@ export default function ActivitiesPage() {
                 <p className="text-slate-600 mt-0.5 leading-relaxed">
                   Field staff upload work notes and photos here. When you confirm an activity update,
                   the actual count is automatically updated in <strong>Target vs Actual</strong> and confirmed
-                  proof is published to <strong>Documents Hub ("Field Verification & Evidence")</strong> for donor visibility.
+                  proof is published to <strong>Documents Hub (&quot;Field Verification &amp; Evidence&quot;)</strong> for donor visibility.
                 </p>
               </div>
             </div>
@@ -765,10 +871,52 @@ export default function ActivitiesPage() {
 
                     <div className="flex items-center gap-1.5 text-slate-600">
                       <Target className="h-3.5 w-3.5 text-blue-600" />
-                      <span className="text-slate-500">Linked Target:</span>
+                      <span className="text-slate-500">Target:</span>
                       <strong className="text-slate-800">{act.linkedTarget}</strong>
+                      {act.targetValue > 0 && (
+                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-blue-700 border border-blue-200">
+                          {act.verifiedActual} / {act.targetValue} {act.targetUnit}
+                        </span>
+                      )}
+                      {act.pendingActual > 0 && (
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-200">
+                          +{act.pendingActual} pending
+                        </span>
+                      )}
                     </div>
                   </div>
+
+                  {act.targetValue > 0 && (
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 text-xs space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-600">
+                          Target vs Actual:{" "}
+                          <strong className="text-emerald-700">
+                            {act.verifiedActual.toLocaleString()} {act.targetUnit}
+                          </strong>{" "}
+                          of {act.targetValue.toLocaleString()} {act.targetUnit} verified (
+                          {Math.round((act.verifiedActual / act.targetValue) * 100)}%)
+                        </span>
+                        <Link
+                          href="/manager/target"
+                          className="text-[11px] font-bold text-blue-600 hover:underline"
+                        >
+                          Open Target vs Actual →
+                        </Link>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((act.verifiedActual / act.targetValue) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between pt-3 border-t border-slate-100 mt-1">
                     <div className="flex items-center gap-2">
@@ -879,49 +1027,143 @@ export default function ActivitiesPage() {
               </label>
             </div>
 
-            <div>
-              <label className="block">
-                <span className={labelCls}>Linked Target</span>
-                <select
-                  value={newLinkedTargetId}
-                  onChange={(e) => setNewLinkedTargetId(e.target.value)}
-                  disabled={!newProjectId}
-                  className={`${inputCls} cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-50`}
-                >
-                  <option value="">
-                    {newProjectId
-                      ? targetsForNewProject.length > 0
-                        ? "No linked target"
-                        : "This project has no targets yet"
-                      : "Choose a project first"}
-                  </option>
-                  {targetsForNewProject.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.title}
-                    </option>
+            <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className={labelCls}>
+                  Activity Target (Beneficiaries / Output) <span className="text-rose-500">*</span>
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
+                  {[
+                    { id: "create" as const, label: "Set Target" },
+                    { id: "existing" as const, label: "Link Existing" },
+                    { id: "none" as const, label: "None" },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setNewTargetMode(m.id)}
+                      className={`rounded-md px-2.5 py-1 cursor-pointer transition ${
+                        newTargetMode === m.id
+                          ? "bg-blue-600 text-white"
+                          : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
                   ))}
-                </select>
-              </label>
+                </div>
+              </div>
+
+              {newTargetMode === "create" && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Target Value <span className="text-rose-500">*</span>
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        placeholder="e.g. 100"
+                        value={newTargetValue}
+                        onChange={(e) => setNewTargetValue(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Unit <span className="text-rose-500">*</span>
+                      </span>
+                      <input
+                        type="text"
+                        placeholder="e.g. Beneficiaries, Students"
+                        value={newTargetUnit}
+                        onChange={(e) => setNewTargetUnit(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Target Indicator Name (optional — defaults to activity name)
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="e.g. Rural students trained in digital literacy"
+                      value={newTargetTitle}
+                      onChange={(e) => setNewTargetTitle(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {newTargetMode === "existing" && (
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    Choose Existing Project Target
+                  </span>
+                  <select
+                    value={newLinkedTargetId}
+                    onChange={(e) => setNewLinkedTargetId(e.target.value)}
+                    disabled={!newProjectId}
+                    className={`${inputCls} bg-white cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-50`}
+                  >
+                    <option value="">
+                      {newProjectId
+                        ? targetsForNewProject.length > 0
+                          ? "Choose a target"
+                          : "No existing targets in this project yet"
+                        : "Choose a project first"}
+                    </option>
+                    {targetsForNewProject.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.targetValue} {t.unit})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {newTargetMode === "none" && (
+                <p className="text-[11px] text-slate-500">
+                  Without a target, staff can only upload notes and photos without beneficiary counts.
+                </p>
+              )}
             </div>
 
             <div>
-              <label className="block">
-                <span className={labelCls}>
-                  Assigned Staff <span className="text-rose-500">*</span>
-                </span>
-                <select
-                  value={newStaffId}
-                  onChange={(e) => setNewStaffId(e.target.value)}
-                  className={`${inputCls} cursor-pointer`}
-                >
-                  {staff.length === 0 && <option value="">No staff available</option>}
-                  {staff.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <span className={labelCls}>
+                Assigned Staff (select one or more) <span className="text-rose-500">*</span>
+              </span>
+              {staff.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-400">No active staff available in your organization.</p>
+              ) : (
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-2 overflow-y-auto rounded-xl border border-slate-200 p-2.5">
+                  {staff.map((s) => {
+                    const checked = newStaffIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => toggleNewStaff(s.id)}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          checked
+                            ? "border-blue-500 bg-blue-50 text-blue-800"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span>{checked ? "✓" : "+"}</span>
+                        <span>{s.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="mt-1 text-[11px] text-slate-400">
+                {newStaffIds.length} staff member{newStaffIds.length === 1 ? "" : "s"} selected
+              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -1104,8 +1346,30 @@ export default function ActivitiesPage() {
                           ))}
                         </div>
                       ) : (
-                        <p className="text-[11px] font-semibold text-amber-800">No photos attached to this update.</p>
+                        update.files.length === 0 && (
+                          <p className="text-[11px] font-semibold text-amber-800">No evidence attached to this update.</p>
+                        )
                       );
+
+                    const fileList =
+                      update.files.length > 0 ? (
+                        <ul className="flex flex-col gap-1">
+                          {update.files.map((f) => (
+                            <li key={f.id}>
+                              <a
+                                href={f.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50"
+                              >
+                                <FileText className="h-3 w-3" />
+                                <span className="max-w-[260px] truncate">{f.title}</span>
+                                <span className="text-slate-400">({f.fileName})</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null;
 
                     if (update.status === "Pending Review") {
                       return (
@@ -1126,6 +1390,7 @@ export default function ActivitiesPage() {
                           </div>
                           <p className="text-slate-800 font-medium leading-relaxed">&quot;{update.note}&quot;</p>
                           {photoStrip}
+                          {fileList}
                           <div className="text-[11px] text-slate-500">
                             Submitted by <strong className="text-slate-700">{update.submittedBy}</strong> on {update.date}
                           </div>
@@ -1216,6 +1481,7 @@ export default function ActivitiesPage() {
                           </span>
                         </div>
                         {update.photos.length > 0 && photoStrip}
+                        {fileList}
                         <span className="text-[10px] text-slate-400 mt-1">
                           Logged by <strong className="text-slate-600">{update.submittedBy}</strong> on {update.date} · Published to Documents Hub & Donor View
                         </span>
@@ -1347,21 +1613,34 @@ export default function ActivitiesPage() {
             </div>
 
             <div>
-              <label className="block">
-                <span className={labelCls}>Assigned Staff</span>
-                <select
-                  value={editForm.assignedToId}
-                  onChange={(e) => setEditForm({ ...editForm, assignedToId: e.target.value })}
-                  className={`${inputCls} cursor-pointer`}
-                >
-                  {!staff.some((s) => s.id === editForm.assignedToId) && <option value="">Select staff</option>}
-                  {staff.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <span className={labelCls}>Assigned Staff (select one or more)</span>
+              {staff.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-400">No staff available.</p>
+              ) : (
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-2 overflow-y-auto rounded-xl border border-slate-200 p-2.5">
+                  {staff.map((s) => {
+                    const checked = editForm.assignedToIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => toggleEditStaff(s.id)}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          checked
+                            ? "border-blue-500 bg-blue-50 text-blue-800"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span>{checked ? "✓" : "+"}</span>
+                        <span>{s.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="mt-1 text-[11px] text-slate-400">
+                {editForm.assignedToIds.length} staff member{editForm.assignedToIds.length === 1 ? "" : "s"} assigned
+              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -1383,6 +1662,44 @@ export default function ActivitiesPage() {
                   min={editForm.startDate || undefined}
                   onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })}
                   className={inputCls}
+                />
+              </label>
+            </div>
+
+            <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3.5 space-y-2.5">
+              <span className={labelCls}>Activity Target</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-slate-600">Target Goal</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step="any"
+                    placeholder="e.g. 100"
+                    value={editForm.targetValue}
+                    onChange={(e) => setEditForm({ ...editForm, targetValue: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-slate-600">Unit</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. Beneficiaries"
+                    value={editForm.targetUnit}
+                    onChange={(e) => setEditForm({ ...editForm, targetUnit: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="text-[11px] font-semibold text-slate-600">Target Title (optional)</span>
+                <input
+                  type="text"
+                  placeholder="Defaults to activity name"
+                  value={editForm.targetTitle}
+                  onChange={(e) => setEditForm({ ...editForm, targetTitle: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
                 />
               </label>
             </div>

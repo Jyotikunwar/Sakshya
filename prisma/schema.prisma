@@ -76,6 +76,7 @@ enum ExpenseStatus {
   PENDING
   APPROVED
   REJECTED
+  WITHDRAWN
 }
 
 enum ActivityStatus {
@@ -256,13 +257,15 @@ model User {
 
   createdExpenses  Expense[] @relation("ExpenseCreatedBy")
   reviewedExpenses Expense[] @relation("ExpenseReviewedBy")
+  claimedExpenses  Expense[] @relation("ExpenseClaimedBy")
 
   createdSharedCosts SharedCost[] @relation("SharedCostCreatedBy")
 
-  createdActivities       Activity[]       @relation("ActivityCreatedBy")
-  assignedActivities      Activity[]       @relation("ActivityAssignedTo")
-  activityUpdates         ActivityUpdate[] @relation("ActivityUpdatedBy")
-  verifiedActivityUpdates ActivityUpdate[] @relation("ActivityVerifiedBy")
+  createdActivities       Activity[]           @relation("ActivityCreatedBy")
+  assignedActivities      Activity[]           @relation("ActivityAssignedTo")
+  activityAssignments     ActivityAssignment[]
+  activityUpdates         ActivityUpdate[]     @relation("ActivityUpdatedBy")
+  verifiedActivityUpdates ActivityUpdate[]     @relation("ActivityVerifiedBy")
 
   uploadedEvidence Evidence[] @relation("EvidenceUploadedBy")
   verifiedEvidence Evidence[] @relation("EvidenceVerifiedBy")
@@ -365,9 +368,10 @@ model Project {
   municipality String?
   location     String?
 
-  budget    Decimal  @db.Decimal(14, 2)
-  startDate DateTime
-  endDate   DateTime
+  budget          Decimal  @db.Decimal(14, 2)
+  allocatedBudget Decimal  @default(0) @db.Decimal(14, 2)
+  startDate       DateTime
+  endDate         DateTime
 
   // The target used to work out "cost per result" on the Target vs Actual page
   mainTargetId String?
@@ -467,16 +471,24 @@ model FundingRecord {
 model Expense {
   id           String  @id @default(cuid())
   projectId    String
-  createdById  String
-  reviewedById String?
+  createdById  String // Finance Officer who recorded it
+  reviewedById String? // Project Manager who approved or rejected it
+  activityId   String? // empty means a shared cost
+  claimedById  String? // field staff who made the claim, if any
 
-  referenceNo String   @unique
-  title       String
-  description String?
-  category    String
-  amount      Decimal  @db.Decimal(14, 2)
-  expenseDate DateTime
-  billUrl     String?
+  referenceNo         String   @unique
+  title               String
+  description         String?
+  notes               String?
+  sharedCategory      String?
+  category            String
+  amount              Decimal  @db.Decimal(14, 2)
+  expenseDate         DateTime
+  billUrl             String?
+  payee               String?
+  invoiceRef          String?
+  resubmittedFromCode String?
+  reversalOfCode      String?
 
   status     ExpenseStatus @default(PENDING)
   reviewNote String?
@@ -488,10 +500,13 @@ model Expense {
   project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   createdBy  User    @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
   reviewedBy User?   @relation("ExpenseReviewedBy", fields: [reviewedById], references: [id])
+  activity   Activity? @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  claimedBy  User?     @relation("ExpenseClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
 
   @@index([projectId])
   @@index([status])
   @@index([expenseDate])
+  @@index([activityId])
 }
 
 // ==========================================
@@ -543,13 +558,14 @@ model Activity {
   assignedToId   String? // field staff who does the work
   linkedTargetId String? // target that grows when a staff update is approved
 
-  code        String         @unique
-  title       String
-  description String?
-  location    String?
-  startDate   DateTime?
-  endDate     DateTime?
-  status      ActivityStatus @default(PLANNED)
+  code            String         @unique
+  title           String
+  description     String?
+  location        String?
+  allocatedBudget Decimal        @default(0) @db.Decimal(14, 2)
+  startDate       DateTime?
+  endDate         DateTime?
+  status          ActivityStatus @default(PLANNED)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -559,15 +575,33 @@ model Activity {
   assignedTo   User?   @relation("ActivityAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
   linkedTarget Target? @relation("ActivityLinkedTarget", fields: [linkedTargetId], references: [id], onDelete: SetNull)
 
-  updates     ActivityUpdate[]
-  evidence    Evidence[]
-  reviews     DonorReview[]
-  allocations SharedCostAllocation[]
+  updates        ActivityUpdate[]
+  assignments    ActivityAssignment[]
+  primaryTargets Target[]             @relation("TargetPrimaryActivity")
+  targetUpdates  TargetUpdate[]
+  evidence       Evidence[]
+  reviews        DonorReview[]
+  allocations    SharedCostAllocation[]
+  expenses       Expense[]
 
   @@index([projectId])
   @@index([status])
   @@index([assignedToId])
   @@index([linkedTargetId])
+}
+
+model ActivityAssignment {
+  id         String   @id @default(cuid())
+  activityId String
+  userId     String
+  assignedAt DateTime @default(now())
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, userId])
+  @@index([activityId])
+  @@index([userId])
 }
 
 // ==========================================
@@ -603,7 +637,8 @@ model ActivityUpdate {
   updatedBy  User     @relation("ActivityUpdatedBy", fields: [updatedById], references: [id])
   verifiedBy User?    @relation("ActivityVerifiedBy", fields: [verifiedById], references: [id])
 
-  evidence Evidence[]
+  evidence     Evidence[]
+  targetUpdate TargetUpdate?
 
   @@index([activityId])
   @@index([status])
@@ -616,6 +651,7 @@ model ActivityUpdate {
 model Target {
   id           String  @id @default(cuid())
   projectId    String
+  activityId   String?
   createdById  String
   assignedToId String?
 
@@ -632,14 +668,17 @@ model Target {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  createdBy  User    @relation("TargetCreatedBy", fields: [createdById], references: [id])
-  assignedTo User?   @relation("TargetAssignedTo", fields: [assignedToId], references: [id])
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activity   Activity? @relation("TargetPrimaryActivity", fields: [activityId], references: [id], onDelete: SetNull)
+  createdBy  User      @relation("TargetCreatedBy", fields: [createdById], references: [id])
+  assignedTo User?     @relation("TargetAssignedTo", fields: [assignedToId], references: [id])
 
   updates    TargetUpdate[]
   activities Activity[]     @relation("ActivityLinkedTarget")
+  evidence   Evidence[]
 
   @@index([projectId])
+  @@index([activityId])
   @@index([assignedToId])
   @@index([status])
 }
@@ -649,10 +688,12 @@ model Target {
 // ==========================================
 
 model TargetUpdate {
-  id           String  @id @default(cuid())
-  targetId     String
-  updatedById  String
-  verifiedById String?
+  id               String  @id @default(cuid())
+  targetId         String
+  activityId       String?
+  activityUpdateId String? @unique
+  updatedById      String
+  verifiedById     String?
 
   actualValue  Decimal  @db.Decimal(14, 2)
   description  String?
@@ -665,29 +706,34 @@ model TargetUpdate {
 
   createdAt DateTime @default(now())
 
-  target     Target @relation(fields: [targetId], references: [id], onDelete: Cascade)
-  updatedBy  User   @relation("TargetUpdatedBy", fields: [updatedById], references: [id])
-  verifiedBy User?  @relation("TargetVerifiedBy", fields: [verifiedById], references: [id])
+  target         Target          @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  activity       Activity?       @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  activityUpdate ActivityUpdate? @relation(fields: [activityUpdateId], references: [id], onDelete: SetNull)
+  updatedBy      User            @relation("TargetUpdatedBy", fields: [updatedById], references: [id])
+  verifiedBy     User?           @relation("TargetVerifiedBy", fields: [verifiedById], references: [id])
 
-  evidence TargetEvidence[]
+  evidence      TargetEvidence[]
+  evidenceFiles Evidence[]       @relation("EvidenceTargetUpdate")
 
   @@index([targetId])
+  @@index([activityId])
   @@index([status])
 }
 
 // ==========================================
-// TARGET UPDATE EVIDENCE (photos shown on Target vs Actual)
+// TARGET UPDATE EVIDENCE (photos & documents shown on Target vs Actual)
 // ==========================================
 
 model TargetEvidence {
-  id             String    @id @default(cuid())
+  id             String       @id @default(cuid())
   targetUpdateId String
   title          String
   caption        String?
   fileUrl        String
+  fileType       EvidenceType @default(PHOTO)
   location       String?
   takenAt        DateTime?
-  createdAt      DateTime  @default(now())
+  createdAt      DateTime     @default(now())
 
   targetUpdate TargetUpdate @relation(fields: [targetUpdateId], references: [id], onDelete: Cascade)
 
@@ -752,8 +798,10 @@ model IndicatorValue {
 
 model Evidence {
   id               String  @id @default(cuid())
-  activityId       String
+  activityId       String?
   activityUpdateId String?
+  targetId         String?
+  targetUpdateId   String?
   uploadedById     String
   verifiedById     String?
 
@@ -769,13 +817,17 @@ model Evidence {
 
   createdAt DateTime @default(now())
 
-  activity       Activity        @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  activity       Activity?       @relation(fields: [activityId], references: [id], onDelete: Cascade)
   activityUpdate ActivityUpdate? @relation(fields: [activityUpdateId], references: [id], onDelete: SetNull)
+  target         Target?         @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  targetUpdate   TargetUpdate?   @relation("EvidenceTargetUpdate", fields: [targetUpdateId], references: [id], onDelete: SetNull)
 
   uploadedBy User  @relation("EvidenceUploadedBy", fields: [uploadedById], references: [id])
   verifiedBy User? @relation("EvidenceVerifiedBy", fields: [verifiedById], references: [id])
 
   @@index([activityId])
+  @@index([targetId])
+  @@index([targetUpdateId])
   @@index([status])
 }
 

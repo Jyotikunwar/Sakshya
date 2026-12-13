@@ -262,3 +262,21 @@ export async function requireManager() {
 export async function requireAdmin(): Promise<AppSessionUser> {
   return requirePortalRole(["SUPER_ADMIN"]);
 }
+
+export async function requireFinanceUser(): Promise<
+  (AppSessionUser & { organizationId: string }) | null
+> {
+  const user = await getCurrentUser();
+  if (
+    !user ||
+    !user.isActive ||
+    !user.organizationId ||
+    (user.role !== "FINANCE_OFFICER" && user.role !== "FINANCE_MANAGER")
+  ) {
+    return null;
+  }
+  return {
+    ...user,
+    organizationId: user.organizationId,
+  };
+}
