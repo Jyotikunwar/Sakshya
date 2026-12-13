@@ -1,14 +1,13 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { prisma } from "@/lib/prisma"; // your PrismaClient singleton
-import { createClient } from "@/lib/supabase/server"; // your Supabase server client (auth only)
+import { prisma } from "@/lib/prisma";
+import { getCurrentUser as getAuthUser } from "@/lib/auth";
+import { revalidateTargetFlowPaths } from "@/lib/revalidation";
 
 /* ------------------------------------------------------------------ */
 /* Types (page.tsx imports these with `import type`)                   */
 /* ------------------------------------------------------------------ */
 
-// "Overdue" is worked out from the due date, it is never stored.
 export type ActivityStatus = "Completed" | "In Progress" | "Overdue" | "Pending";
 export type EditableStatus = "Completed" | "In Progress" | "Pending";
 
@@ -19,8 +18,9 @@ export type WorkUpdate = {
   date: string;
   status: "Pending Review" | "Confirmed" | "Needs Correction";
   targetIncrement?: number;
-  reviewNote?: string; // why it was sent back
-  photos: EvidenceItem[]; // photos attached to this update
+  reviewNote?: string;
+  photos: EvidenceItem[];
+  files: { id: string; title: string; url: string; fileName: string }[];
 };
 
 export type EvidenceItem = {
@@ -39,6 +39,8 @@ export type HistoryItem = {
   description: string;
 };
 
+export type StaffOption = { id: string; name: string };
+
 export type ActivityItem = {
   id: string;
   code: string;
@@ -46,24 +48,35 @@ export type ActivityItem = {
   projectId: string;
   projectName: string;
   assignedStaffId: string;
+  assignedStaffIds: string[];
+  assignedStaffList: StaffOption[];
   assignedStaff: string;
-  startDate: string; // shown
-  dueDate: string; // shown
-  startIso: string; // yyyy-mm-dd, for the edit form
+  startDate: string;
+  dueDate: string;
+  startIso: string;
   dueIso: string;
   linkedTargetId: string | null;
   linkedTarget: string;
+  targetValue: number;
+  verifiedActual: number;
+  pendingActual: number;
+  targetUnit: string;
   status: ActivityStatus;
   description: string;
   workUpdates: WorkUpdate[];
-  pendingUpdates: number; // staff updates waiting for the Project Manager
+  pendingUpdates: number;
   evidencePhotos: EvidenceItem[];
   history: HistoryItem[];
 };
 
 export type ProjectOption = { id: string; name: string };
-export type TargetOption = { id: string; title: string; projectId: string };
-export type StaffOption = { id: string; name: string };
+export type TargetOption = {
+  id: string;
+  title: string;
+  projectId: string;
+  targetValue: number;
+  unit: string;
+};
 
 export type ActivityPageData = {
   currentUser: { id: string; name: string };
@@ -82,7 +95,14 @@ export type NewActivityInput = {
   title: string;
   description: string;
   linkedTargetId: string; // "" when none
+  newTarget?: {
+    title?: string;
+    targetValue: number;
+    unit: string;
+    level?: "Output" | "Outcome";
+  } | null;
   assignedToId: string;
+  assignedToIds?: string[]; // supports multi-staff assignment
   startDate: string; // yyyy-mm-dd
   dueDate: string; // yyyy-mm-dd
 };
@@ -90,7 +110,7 @@ export type NewActivityInput = {
 export type EditWorkUpdateInput = {
   id: string;
   note: string;
-  targetIncrement: number | null; // null = no number to add to the target
+  targetIncrement: number | null;
 };
 
 export type EditActivityInput = {
@@ -98,17 +118,19 @@ export type EditActivityInput = {
   title: string;
   description: string;
   assignedToId: string;
+  assignedToIds?: string[];
   startDate: string;
   dueDate: string;
   status: EditableStatus;
+  linkedTargetId?: string;
+  targetTitle?: string;
+  targetValue?: number;
+  targetUnit?: string;
 };
 
 /* ------------------------------------------------------------------ */
-/* Helpers (not exported, so they stay private to the server)          */
+/* Helpers (private to server module)                                  */
 /* ------------------------------------------------------------------ */
-
-const PAGE_PATH = "/manager/activities"; // change to your real route
-const TARGET_PAGE_PATH = "/manager/target"; // refreshed after a confirmation
 
 class ActionError extends Error {}
 
@@ -134,40 +156,45 @@ const fmtDateTime = (d: Date) =>
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const parseDay = (s: string) => new Date(`${s}T00:00:00.000Z`);
 
-async function getCurrentUser() {
-  const supabase = await createClient();
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser();
-  if (!authUser) return null;
-
-  const user = await prisma.user.findUnique({
-    where: { supabaseId: authUser.id },
-    select: { id: true, name: true, email: true, role: true, organizationId: true, isActive: true },
-  });
+async function requireManagerUser() {
+  const user = await getAuthUser();
   if (!user || !user.isActive) return null;
-  return user;
+  if (user.role !== "PROJECT_MANAGER" && user.role !== "SUPER_ADMIN") {
+    return { unauthorized: true as const };
+  }
+  if (user.role === "PROJECT_MANAGER" && !user.organizationId) {
+    return { noOrg: true as const };
+  }
+  return { user };
 }
 
-type CurrentUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+type ManagerUser = NonNullable<
+  Extract<Awaited<ReturnType<typeof requireManagerUser>>, { user: unknown }>["user"]
+>;
 
-const canManage = (u: CurrentUser) => u.role === "PROJECT_MANAGER" || u.role === "SUPER_ADMIN";
+const projectScope = (u: ManagerUser) =>
+  u.role === "SUPER_ADMIN"
+    ? {}
+    : { organizationId: u.organizationId ?? "__none__" };
 
-const projectScope = (u: CurrentUser) =>
-  u.role === "SUPER_ADMIN" ? {} : { organizationId: u.organizationId ?? "__none__" };
-
-const staffScope = (u: CurrentUser) =>
-  u.role === "SUPER_ADMIN" ? {} : { organizationId: u.organizationId };
+const staffScope = (u: ManagerUser) =>
+  u.role === "SUPER_ADMIN"
+    ? {}
+    : { organizationId: u.organizationId ?? "__none__" };
 
 const errMsg = (e: unknown) =>
-  e instanceof ActionError ? e.message : "Something went wrong. Please try again.";
+  e instanceof ActionError
+    ? e.message
+    : "Something went wrong. Please try again.";
 
 function toUiStatus(dbStatus: string, endDate: Date | null): ActivityStatus {
   if (dbStatus === "COMPLETED" || dbStatus === "VERIFIED") return "Completed";
-  const todayUtc = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z");
+  const todayUtc = new Date(
+    new Date().toISOString().slice(0, 10) + "T00:00:00.000Z"
+  );
   if (endDate && endDate < todayUtc) return "Overdue";
   if (dbStatus === "PLANNED") return "Pending";
-  return "In Progress"; // IN_PROGRESS, PENDING_REVIEW, REJECTED
+  return "In Progress";
 }
 
 function toEvidence(e: {
@@ -188,7 +215,10 @@ function toEvidence(e: {
   };
 }
 
-function parseDetails(details: string | null): { title?: string; description?: string } {
+function parseDetails(details: string | null): {
+  title?: string;
+  description?: string;
+} {
   if (!details) return {};
   try {
     return JSON.parse(details);
@@ -197,12 +227,13 @@ function parseDetails(details: string | null): { title?: string; description?: s
   }
 }
 
-// An activity shows PENDING_REVIEW while staff updates wait. When none are left it goes back to IN_PROGRESS.
 async function releaseReviewStatus(
   tx: Pick<typeof prisma, "activity" | "activityUpdate">,
   activityId: string
 ) {
-  const waiting = await tx.activityUpdate.count({ where: { activityId, status: "PENDING" } });
+  const waiting = await tx.activityUpdate.count({
+    where: { activityId, status: "PENDING" },
+  });
   if (waiting === 0) {
     await tx.activity.updateMany({
       where: { id: activityId, status: "PENDING_REVIEW" },
@@ -212,77 +243,153 @@ async function releaseReviewStatus(
 }
 
 function validateDates(start: string, due: string) {
-  if (!start || !due) throw new ActionError("Start date and due date are required.");
-  if (parseDay(due) < parseDay(start)) throw new ActionError("Due date cannot be before the start date.");
+  if (!start || !due)
+    throw new ActionError("Start date and due date are required.");
+  if (parseDay(due) < parseDay(start)) {
+    throw new ActionError("Due date cannot be before the start date.");
+  }
+}
+
+function normalizeStaffIds(
+  assignedToId: string,
+  assignedToIds?: string[]
+): string[] {
+  const list = (
+    assignedToIds && assignedToIds.length > 0
+      ? assignedToIds
+      : assignedToId
+      ? [assignedToId]
+      : []
+  )
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return [...new Set(list)];
 }
 
 /* ------------------------------------------------------------------ */
 /* Read                                                                */
 /* ------------------------------------------------------------------ */
 
-export async function getActivityPageData(): Promise<ActionResult<ActivityPageData>> {
+export async function getActivityPageData(): Promise<
+  ActionResult<ActivityPageData>
+> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can open this page." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return { ok: false, error: "Only a Project Manager can open this page." };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
-    const [projectRows, targetRows, staffRows, activityRows] = await Promise.all([
-      prisma.project.findMany({
-        where: { ...projectScope(me), status: { not: "CANCELLED" } },
-        select: { id: true, name: true },
-        orderBy: { name: "asc" },
-      }),
-      prisma.target.findMany({
-        where: { project: projectScope(me), status: { not: "CANCELLED" } },
-        select: { id: true, title: true, projectId: true },
-        orderBy: { createdAt: "asc" },
-      }),
-      prisma.user.findMany({
-        where: { role: "STAFF", isActive: true, ...staffScope(me) },
-        select: { id: true, name: true, email: true },
-        orderBy: { name: "asc" },
-      }),
-      prisma.activity.findMany({
-        where: { project: projectScope(me) },
-        orderBy: { createdAt: "desc" },
-        include: {
-          project: { select: { name: true } },
-          assignedTo: { select: { id: true, name: true, email: true } },
-          linkedTarget: { select: { id: true, title: true } },
-          evidence: { where: { type: "PHOTO" }, orderBy: { createdAt: "asc" } },
-          updates: {
-            orderBy: { createdAt: "desc" },
-            include: {
-              updatedBy: { select: { name: true, email: true } },
-              evidence: { where: { type: "PHOTO" }, orderBy: { createdAt: "asc" } },
+    const [projectRows, targetRows, staffRows, activityRows] = await Promise.all(
+      [
+        prisma.project.findMany({
+          where: { ...projectScope(me), status: { not: "CANCELLED" } },
+          select: { id: true, name: true },
+          orderBy: { name: "asc" },
+        }),
+        prisma.target.findMany({
+          where: { project: projectScope(me), status: { not: "CANCELLED" } },
+          select: {
+            id: true,
+            title: true,
+            projectId: true,
+            targetValue: true,
+            unit: true,
+          },
+          orderBy: { createdAt: "asc" },
+        }),
+        prisma.user.findMany({
+          where: { role: "STAFF", isActive: true, ...staffScope(me) },
+          select: { id: true, name: true, email: true },
+          orderBy: { name: "asc" },
+        }),
+        prisma.activity.findMany({
+          where: { project: projectScope(me) },
+          orderBy: { createdAt: "desc" },
+          include: {
+            project: { select: { name: true } },
+            assignedTo: { select: { id: true, name: true, email: true } },
+            assignments: {
+              orderBy: { assignedAt: "asc" },
+              include: {
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+            linkedTarget: {
+              select: {
+                id: true,
+                title: true,
+                targetValue: true,
+                unit: true,
+                updates: {
+                  where: { status: { not: "REJECTED" } },
+                  select: { status: true, actualValue: true },
+                },
+              },
+            },
+            primaryTargets: {
+              where: { status: { not: "CANCELLED" } },
+              select: {
+                id: true,
+                title: true,
+                targetValue: true,
+                unit: true,
+                updates: {
+                  where: { status: { not: "REJECTED" } },
+                  select: { status: true, actualValue: true },
+                },
+              },
+              take: 1,
+            },
+            evidence: { where: { type: "PHOTO" }, orderBy: { createdAt: "asc" } },
+            updates: {
+              orderBy: { createdAt: "desc" },
+              include: {
+                updatedBy: { select: { name: true, email: true } },
+                evidence: { orderBy: { createdAt: "asc" } },
+              },
             },
           },
-        },
-      }),
-    ]);
+        }),
+      ]
+    );
 
     const ids = activityRows.map((a) => a.id);
-    const logs = await prisma.auditLog.findMany({
-      where: { module: "ACTIVITY", recordId: { in: ids } },
-      orderBy: { createdAt: "desc" },
-    });
+    const logs =
+      ids.length > 0
+        ? await prisma.auditLog.findMany({
+            where: { module: "ACTIVITY", recordId: { in: ids } },
+            orderBy: { createdAt: "desc" },
+          })
+        : [];
     const logsByActivity = new Map<string, typeof logs>();
     for (const l of logs) {
       if (!l.recordId) continue;
-      logsByActivity.set(l.recordId, [...(logsByActivity.get(l.recordId) ?? []), l]);
+      logsByActivity.set(l.recordId, [
+        ...(logsByActivity.get(l.recordId) ?? []),
+        l,
+      ]);
     }
 
     const activities: ActivityItem[] = activityRows.map((a) => {
-      const history: HistoryItem[] = (logsByActivity.get(a.id) ?? []).map((l) => {
-        const d = parseDetails(l.details);
-        return {
-          id: l.id,
-          date: fmtDateTime(l.createdAt),
-          title: d.title ?? l.action,
-          description: d.description ?? "",
-        };
-      });
-      // Older activities may have no log yet, so always show when it was created.
+      const history: HistoryItem[] = (logsByActivity.get(a.id) ?? []).map(
+        (l) => {
+          const d = parseDetails(l.details);
+          return {
+            id: l.id,
+            date: fmtDateTime(l.createdAt),
+            title: d.title ?? l.action,
+            description: d.description ?? "",
+          };
+        }
+      );
       history.push({
         id: `created-${a.id}`,
         date: fmtDate(a.createdAt),
@@ -290,20 +397,59 @@ export async function getActivityPageData(): Promise<ActionResult<ActivityPageDa
         description: `Planned under ${a.project.name}.`,
       });
 
+      const staffMap = new Map<string, StaffOption>();
+      for (const asg of a.assignments) {
+        staffMap.set(asg.user.id, {
+          id: asg.user.id,
+          name: asg.user.name ?? asg.user.email,
+        });
+      }
+      if (a.assignedTo && !staffMap.has(a.assignedTo.id)) {
+        staffMap.set(a.assignedTo.id, {
+          id: a.assignedTo.id,
+          name: a.assignedTo.name ?? a.assignedTo.email,
+        });
+      }
+      const assignedStaffList = [...staffMap.values()];
+      const assignedStaffIds = assignedStaffList.map((s) => s.id);
+      const primaryStaffId = assignedStaffIds[0] ?? "";
+      const assignedStaffLabel =
+        assignedStaffList.length > 0
+          ? assignedStaffList.map((s) => s.name).join(", ")
+          : "Unassigned";
+
+      const resolvedTarget = a.linkedTarget ?? a.primaryTargets[0] ?? null;
+      const verifiedActual = resolvedTarget
+        ? resolvedTarget.updates
+            .filter((u) => u.status === "VERIFIED")
+            .reduce((sum, u) => sum + Number(u.actualValue), 0)
+        : 0;
+      const pendingActual = resolvedTarget
+        ? resolvedTarget.updates
+            .filter((u) => u.status === "PENDING")
+            .reduce((sum, u) => sum + Number(u.actualValue), 0)
+        : 0;
+
       return {
         id: a.id,
         code: a.code,
         title: a.title,
         projectId: a.projectId,
         projectName: a.project.name,
-        assignedStaffId: a.assignedTo?.id ?? "",
-        assignedStaff: a.assignedTo ? a.assignedTo.name ?? a.assignedTo.email : "Unassigned",
+        assignedStaffId: primaryStaffId,
+        assignedStaffIds,
+        assignedStaffList,
+        assignedStaff: assignedStaffLabel,
         startDate: a.startDate ? fmtDate(a.startDate) : "Not set",
         dueDate: a.endDate ? fmtDate(a.endDate) : "Not set",
         startIso: a.startDate ? isoDay(a.startDate) : "",
         dueIso: a.endDate ? isoDay(a.endDate) : "",
-        linkedTargetId: a.linkedTarget?.id ?? null,
-        linkedTarget: a.linkedTarget?.title ?? "No linked target",
+        linkedTargetId: resolvedTarget?.id ?? null,
+        linkedTarget: resolvedTarget?.title ?? "No linked target",
+        targetValue: resolvedTarget ? Number(resolvedTarget.targetValue) : 0,
+        verifiedActual,
+        pendingActual,
+        targetUnit: resolvedTarget?.unit ?? "",
         status: toUiStatus(a.status, a.endDate),
         description: a.description ?? "",
         workUpdates: a.updates.map((u) => ({
@@ -317,9 +463,24 @@ export async function getActivityPageData(): Promise<ActionResult<ActivityPageDa
               : u.status === "REJECTED"
               ? ("Needs Correction" as const)
               : ("Confirmed" as const),
-          targetIncrement: u.targetIncrement ? Number(u.targetIncrement) : undefined,
-          reviewNote: u.status === "REJECTED" ? u.reviewNote ?? undefined : undefined,
-          photos: u.evidence.map(toEvidence),
+          targetIncrement: u.targetIncrement
+            ? Number(u.targetIncrement)
+            : undefined,
+          reviewNote:
+            u.status === "REJECTED" ? u.reviewNote ?? undefined : undefined,
+          photos: u.evidence
+            .filter((e) => e.type === "PHOTO")
+            .map(toEvidence),
+          files: u.evidence
+            .filter((e) => e.type !== "PHOTO")
+            .map((e) => ({
+              id: e.id,
+              title: e.title,
+              url: e.fileUrl,
+              fileName: decodeURIComponent(
+                e.fileUrl.split("?")[0].split("/").pop() ?? "file"
+              ).replace(/^[0-9a-f-]{36}-/, ""),
+            })),
         })),
         pendingUpdates: a.updates.filter((u) => u.status === "PENDING").length,
         evidencePhotos: a.evidence.map(toEvidence),
@@ -332,7 +493,13 @@ export async function getActivityPageData(): Promise<ActionResult<ActivityPageDa
       data: {
         currentUser: { id: me.id, name: me.name ?? me.email },
         projects: projectRows,
-        targets: targetRows,
+        targets: targetRows.map((t) => ({
+          id: t.id,
+          title: t.title,
+          projectId: t.projectId,
+          targetValue: Number(t.targetValue),
+          unit: t.unit,
+        })),
         staff: staffRows.map((s) => ({ id: s.id, name: s.name ?? s.email })),
         activities,
       },
@@ -351,40 +518,75 @@ export async function createActivity(
   input: NewActivityInput
 ): Promise<ActionResult<{ code: string }>> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can add activities." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can add activities.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const title = input.title.trim();
+    const staffIds = normalizeStaffIds(input.assignedToId, input.assignedToIds);
     if (!title) return { ok: false, error: "Activity name is required." };
-    if (!input.assignedToId) return { ok: false, error: "Please select an assigned staff member." };
+    if (staffIds.length === 0) {
+      return { ok: false, error: "Please select at least one staff member." };
+    }
     validateDates(input.startDate, input.dueDate);
 
     const result = await prisma.$transaction(async (tx) => {
       const project = await tx.project.findFirst({
         where: { id: input.projectId, ...projectScope(me) },
-        select: { id: true, code: true, name: true },
+        select: { id: true, code: true, name: true, mainTargetId: true },
       });
       if (!project) throw new ActionError("Please choose a project.");
 
-      const staff = await tx.user.findFirst({
-        where: { id: input.assignedToId, role: "STAFF", isActive: true, ...staffScope(me) },
+      const staffList = await tx.user.findMany({
+        where: {
+          id: { in: staffIds },
+          role: "STAFF",
+          isActive: true,
+          ...staffScope(me),
+        },
         select: { id: true, name: true, email: true },
       });
-      if (!staff) throw new ActionError("Choose a valid staff member.");
-
-      if (input.linkedTargetId) {
-        const target = await tx.target.findFirst({
-          where: { id: input.linkedTargetId, projectId: project.id },
-          select: { id: true },
-        });
-        if (!target) throw new ActionError("The linked target does not belong to this project.");
+      if (staffList.length !== staffIds.length) {
+        throw new ActionError(
+          "One or more selected staff members do not belong to your organization."
+        );
       }
 
-      // Next free code for this project, for example NUW-A03
-      let n = (await tx.activity.count({ where: { projectId: project.id } })) + 1;
+      let existingTarget: { id: string; activityId: string | null } | null = null;
+      if (input.linkedTargetId) {
+        existingTarget = await tx.target.findFirst({
+          where: { id: input.linkedTargetId, projectId: project.id },
+          select: { id: true, activityId: true },
+        });
+        if (!existingTarget) {
+          throw new ActionError(
+            "The linked target does not belong to this project."
+          );
+        }
+      }
+
+      if (input.newTarget && !(Number(input.newTarget.targetValue) > 0)) {
+        throw new ActionError("Target goal must be greater than 0.");
+      }
+
+      let n =
+        (await tx.activity.count({ where: { projectId: project.id } })) + 1;
       let code = `${project.code}-A${String(n).padStart(2, "0")}`;
-      while (await tx.activity.findUnique({ where: { code }, select: { id: true } })) {
+      while (
+        await tx.activity.findUnique({ where: { code }, select: { id: true } })
+      ) {
         n += 1;
         code = `${project.code}-A${String(n).padStart(2, "0")}`;
       }
@@ -393,17 +595,76 @@ export async function createActivity(
         data: {
           projectId: project.id,
           createdById: me.id,
-          assignedToId: staff.id,
-          linkedTargetId: input.linkedTargetId || null,
+          assignedToId: staffIds[0],
+          linkedTargetId: existingTarget?.id ?? null,
           code,
           title,
           description:
-            input.description.trim() || "Project operational activity configured by Project Manager.",
+            input.description.trim() ||
+            "Project operational activity configured by Project Manager.",
           startDate: parseDay(input.startDate),
           endDate: parseDay(input.dueDate),
           status: "IN_PROGRESS",
+          assignments: {
+            createMany: {
+              data: staffIds.map((userId) => ({ userId })),
+            },
+          },
         },
       });
+
+      if (input.newTarget && Number(input.newTarget.targetValue) > 0) {
+        let tn =
+          (await tx.target.count({ where: { projectId: project.id } })) + 1;
+        let tCode = `${project.code}-T${String(tn).padStart(2, "0")}`;
+        while (
+          await tx.target.findUnique({ where: { code: tCode }, select: { id: true } })
+        ) {
+          tn += 1;
+          tCode = `${project.code}-T${String(tn).padStart(2, "0")}`;
+        }
+
+        const tUnit = input.newTarget.unit.trim() || "Beneficiaries";
+        const tTitle = input.newTarget.title?.trim() || title;
+        const tValue = Number(input.newTarget.targetValue);
+
+        const createdTarget = await tx.target.create({
+          data: {
+            projectId: project.id,
+            activityId: activity.id,
+            createdById: me.id,
+            assignedToId: staffIds[0],
+            code: tCode,
+            title: tTitle,
+            description: `Target set for activity ${code}: ${title}`,
+            level: input.newTarget.level === "Outcome" ? "OUTCOME" : "OUTPUT",
+            weight: 0,
+            targetValue: tValue,
+            unit: tUnit,
+            deadline: parseDay(input.dueDate),
+          },
+          select: { id: true },
+        });
+
+        await tx.activity.update({
+          where: { id: activity.id },
+          data: { linkedTargetId: createdTarget.id },
+        });
+
+        if (!project.mainTargetId) {
+          await tx.project.update({
+            where: { id: project.id },
+            data: { mainTargetId: createdTarget.id },
+          });
+        }
+      } else if (existingTarget && !existingTarget.activityId) {
+        await tx.target.update({
+          where: { id: existingTarget.id },
+          data: { activityId: activity.id },
+        });
+      }
+
+      const staffNames = staffList.map((s) => s.name ?? s.email).join(", ");
 
       await tx.auditLog.create({
         data: {
@@ -413,24 +674,25 @@ export async function createActivity(
           recordId: activity.id,
           details: JSON.stringify({
             title: "Activity Created",
-            description: `Planned under ${project.name} and assigned to ${staff.name ?? staff.email} by Project Manager.`,
+            description: `Planned under ${project.name} and assigned to ${staffNames} by Project Manager.`,
           }),
         },
       });
 
-      await tx.notification.create({
-        data: {
-          userId: staff.id,
+      await tx.notification.createMany({
+        data: staffIds.map((userId) => ({
+          userId,
           title: "New activity assigned",
           message: `${code}: ${title}`,
-          type: "ACTIVITY",
-        },
+          type: "ACTIVITY" as const,
+          link: `/staff/activities?code=${code}`,
+        })),
       });
 
       return { code };
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: result };
   } catch (e) {
     console.error("createActivity", e);
@@ -442,46 +704,161 @@ export async function createActivity(
 /* Edit / status                                                       */
 /* ------------------------------------------------------------------ */
 
-const DB_STATUS: Record<EditableStatus, "COMPLETED" | "IN_PROGRESS" | "PLANNED"> = {
+const DB_STATUS: Record<
+  EditableStatus,
+  "COMPLETED" | "IN_PROGRESS" | "PLANNED"
+> = {
   Completed: "COMPLETED",
   "In Progress": "IN_PROGRESS",
   Pending: "PLANNED",
 };
 
-export async function updateActivity(input: EditActivityInput): Promise<ActionResult> {
+export async function updateActivity(
+  input: EditActivityInput
+): Promise<ActionResult> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can edit activities." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can edit activities.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const title = input.title.trim();
+    const staffIds = normalizeStaffIds(input.assignedToId, input.assignedToIds);
     if (!title) return { ok: false, error: "Activity name is required." };
+    if (staffIds.length === 0) {
+      return { ok: false, error: "Please select at least one staff member." };
+    }
     validateDates(input.startDate, input.dueDate);
 
     await prisma.$transaction(async (tx) => {
       const existing = await tx.activity.findFirst({
         where: { id: input.id, project: projectScope(me) },
-        select: { id: true, assignedToId: true },
+        select: {
+          id: true,
+          code: true,
+          projectId: true,
+          linkedTargetId: true,
+          assignedToId: true,
+          project: { select: { code: true } },
+          assignments: { select: { userId: true } },
+        },
       });
       if (!existing) throw new ActionError("Activity not found.");
 
-      const staff = await tx.user.findFirst({
-        where: { id: input.assignedToId, role: "STAFF", isActive: true, ...staffScope(me) },
+      const staffList = await tx.user.findMany({
+        where: {
+          id: { in: staffIds },
+          role: "STAFF",
+          isActive: true,
+          ...staffScope(me),
+        },
         select: { id: true },
       });
-      if (!staff) throw new ActionError("Choose a valid staff member.");
+      if (staffList.length !== staffIds.length) {
+        throw new ActionError(
+          "One or more selected staff members do not belong to your organization."
+        );
+      }
+
+      let nextLinkedTargetId = existing.linkedTargetId;
+      if (input.targetValue !== undefined && Number(input.targetValue) > 0) {
+        const tVal = Number(input.targetValue);
+        const tUnit = input.targetUnit?.trim() || "Beneficiaries";
+        const tTitle = input.targetTitle?.trim() || title;
+
+        if (existing.linkedTargetId) {
+          await tx.target.update({
+            where: { id: existing.linkedTargetId },
+            data: {
+              title: tTitle,
+              targetValue: tVal,
+              unit: tUnit,
+              deadline: parseDay(input.dueDate),
+              assignedToId: staffIds[0],
+            },
+          });
+        } else {
+          let tn =
+            (await tx.target.count({ where: { projectId: existing.projectId } })) + 1;
+          let tCode = `${existing.project.code}-T${String(tn).padStart(2, "0")}`;
+          while (
+            await tx.target.findUnique({ where: { code: tCode }, select: { id: true } })
+          ) {
+            tn += 1;
+            tCode = `${existing.project.code}-T${String(tn).padStart(2, "0")}`;
+          }
+          const createdTarget = await tx.target.create({
+            data: {
+              projectId: existing.projectId,
+              activityId: existing.id,
+              createdById: me.id,
+              assignedToId: staffIds[0],
+              code: tCode,
+              title: tTitle,
+              description: `Target set for activity ${existing.code}: ${title}`,
+              level: "OUTPUT",
+              weight: 0,
+              targetValue: tVal,
+              unit: tUnit,
+              deadline: parseDay(input.dueDate),
+            },
+            select: { id: true },
+          });
+          nextLinkedTargetId = createdTarget.id;
+        }
+      } else if (input.linkedTargetId !== undefined) {
+        if (input.linkedTargetId) {
+          const valid = await tx.target.findFirst({
+            where: { id: input.linkedTargetId, projectId: existing.projectId },
+            select: { id: true },
+          });
+          if (!valid) {
+            throw new ActionError("Selected target does not belong to this project.");
+          }
+          nextLinkedTargetId = valid.id;
+        } else {
+          nextLinkedTargetId = null;
+        }
+      }
 
       await tx.activity.update({
         where: { id: existing.id },
         data: {
           title,
           description: input.description.trim() || null,
-          assignedToId: staff.id,
+          assignedToId: staffIds[0],
+          linkedTargetId: nextLinkedTargetId,
           startDate: parseDay(input.startDate),
           endDate: parseDay(input.dueDate),
           status: DB_STATUS[input.status],
         },
       });
+
+      await tx.activityAssignment.deleteMany({
+        where: { activityId: existing.id },
+      });
+      await tx.activityAssignment.createMany({
+        data: staffIds.map((userId) => ({ activityId: existing.id, userId })),
+      });
+
+      const previousIds = new Set(
+        [
+          ...(existing.assignedToId ? [existing.assignedToId] : []),
+          ...existing.assignments.map((a) => a.userId),
+        ].filter(Boolean)
+      );
+      const newlyAssigned = staffIds.filter((id) => !previousIds.has(id));
 
       await tx.auditLog.create({
         data: {
@@ -496,19 +873,20 @@ export async function updateActivity(input: EditActivityInput): Promise<ActionRe
         },
       });
 
-      if (existing.assignedToId !== staff.id) {
-        await tx.notification.create({
-          data: {
-            userId: staff.id,
+      if (newlyAssigned.length > 0) {
+        await tx.notification.createMany({
+          data: newlyAssigned.map((userId) => ({
+            userId,
             title: "Activity assigned to you",
-            message: title,
-            type: "ACTIVITY",
-          },
+            message: `${existing.code}: ${title}`,
+            type: "ACTIVITY" as const,
+            link: `/staff/activities?code=${existing.code}`,
+          })),
         });
       }
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: null };
   } catch (e) {
     console.error("updateActivity", e);
@@ -521,9 +899,21 @@ export async function setActivityStatus(
   status: EditableStatus
 ): Promise<ActionResult> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can change the status." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can change the status.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     await prisma.$transaction(async (tx) => {
       const changed = await tx.activity.updateMany({
@@ -546,7 +936,7 @@ export async function setActivityStatus(
       });
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: null };
   } catch (e) {
     console.error("setActivityStatus", e);
@@ -558,19 +948,27 @@ export async function setActivityStatus(
 /* Confirm a staff work update                                         */
 /* ------------------------------------------------------------------ */
 
-// One transaction does all of this:
-//  1. marks the work update and its evidence as VERIFIED (visible in Documents and to donors)
-//  2. adds the reported number to the linked target as an already verified TargetUpdate,
-//     so Target vs Actual, the graphs and cost per result include it
-//  3. marks the target ACHIEVED when it reaches 100%
-//  4. writes the audit log and notifies the staff member
 export async function confirmWorkUpdate(
-  updateId: string
+  updateId: string,
+  feedback?: string
 ): Promise<ActionResult<{ targetTitle: string | null }>> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can confirm updates." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can confirm updates.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
+    const cleanedFeedback = feedback?.trim() || null;
 
     const out = await prisma.$transaction(async (tx) => {
       const u = await tx.activityUpdate.findFirst({
@@ -581,60 +979,129 @@ export async function confirmWorkUpdate(
               id: true,
               code: true,
               status: true,
-              linkedTarget: { select: { id: true, title: true, targetValue: true, status: true } },
+              linkedTarget: {
+                select: { id: true, title: true, targetValue: true, status: true },
+              },
+              primaryTargets: {
+                where: { status: { not: "CANCELLED" } },
+                select: { id: true, title: true, targetValue: true, status: true },
+                take: 1,
+              },
             },
           },
-          evidence: { where: { type: "PHOTO" } },
+          evidence: true,
+          targetUpdate: {
+            include: {
+              target: {
+                select: { id: true, title: true, targetValue: true, status: true },
+              },
+            },
+          },
         },
       });
       if (!u) throw new ActionError("Update not found.");
-      if (u.status !== "PENDING") throw new ActionError("This update was already reviewed.");
+      if (u.status !== "PENDING") {
+        throw new ActionError("This update was already reviewed.");
+      }
       if (u.updatedById === me.id) {
-        throw new ActionError("You submitted this update yourself, so another person must confirm it.");
+        throw new ActionError(
+          "You submitted this update yourself, so another person must confirm it."
+        );
       }
 
       const now = new Date();
 
-      // The status inside `where` stops two people confirming the same update.
       const changed = await tx.activityUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },
-        data: { status: "VERIFIED", verifiedById: me.id, verifiedAt: now, reviewNote: null },
+        data: {
+          status: "VERIFIED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          reviewNote: cleanedFeedback,
+        },
       });
-      if (changed.count !== 1) throw new ActionError("This update was already reviewed.");
+      if (changed.count !== 1) {
+        throw new ActionError("This update was already reviewed.");
+      }
 
-      await tx.evidence.updateMany({
-        where: { activityUpdateId: u.id },
-        data: { status: "VERIFIED", verifiedById: me.id, verifiedAt: now },
-      });
-
-      await releaseReviewStatus(tx, u.activity.id);
-
-      const target = u.activity.linkedTarget;
+      const target =
+        u.targetUpdate?.target ??
+        u.activity.linkedTarget ??
+        u.activity.primaryTargets[0] ??
+        null;
       const increment = u.targetIncrement ? Number(u.targetIncrement) : 0;
 
-      if (target && increment > 0) {
-        await tx.targetUpdate.create({
+      let verifiedTargetUpdateId: string | null = u.targetUpdate?.id ?? null;
+
+      if (u.targetUpdate) {
+        const tuChanged = await tx.targetUpdate.updateMany({
+          where: { id: u.targetUpdate.id, status: "PENDING" },
+          data: {
+            status: "VERIFIED",
+            verifiedById: me.id,
+            verifiedAt: now,
+            reviewNote: cleanedFeedback,
+          },
+        });
+        if (tuChanged.count !== 1) {
+          throw new ActionError("The linked target update was already reviewed.");
+        }
+      } else if (target && increment > 0) {
+        const createdTu = await tx.targetUpdate.create({
           data: {
             targetId: target.id,
+            activityId: u.activity.id,
+            activityUpdateId: u.id,
             updatedById: u.updatedById,
             verifiedById: me.id,
             verifiedAt: now,
             status: "VERIFIED",
+            reviewNote: cleanedFeedback,
             actualValue: increment,
+            updateDate: u.updateDate,
             description: `From activity ${u.activity.code}: ${u.description ?? ""}`.trim(),
-            evidenceName: u.evidence.length > 0 ? `${u.evidence.length} photo(s) from ${u.activity.code}` : null,
+            evidenceName:
+              u.evidence.length > 0
+                ? `${u.evidence.length} file(s) from ${u.activity.code}`
+                : null,
             evidence: {
               create: u.evidence.map((e) => ({
                 title: e.title,
                 caption: e.description,
                 fileUrl: e.fileUrl,
+                fileType: e.type,
                 location: e.location,
                 takenAt: e.createdAt,
               })),
             },
           },
         });
+        verifiedTargetUpdateId = createdTu.id;
+      }
 
+      await tx.evidence.updateMany({
+        where: {
+          OR: [
+            { activityUpdateId: u.id },
+            ...(verifiedTargetUpdateId
+              ? [{ targetUpdateId: verifiedTargetUpdateId }]
+              : []),
+          ],
+        },
+        data: {
+          status: "VERIFIED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          ...(target ? { targetId: target.id } : {}),
+          ...(verifiedTargetUpdateId
+            ? { targetUpdateId: verifiedTargetUpdateId }
+            : {}),
+        },
+      });
+
+      await releaseReviewStatus(tx, u.activity.id);
+
+      if (target && (u.targetUpdate || increment > 0)) {
         const sum = await tx.targetUpdate.aggregate({
           where: { targetId: target.id, status: "VERIFIED" },
           _sum: { actualValue: true },
@@ -643,7 +1110,10 @@ export async function confirmWorkUpdate(
         if (target.status !== "CANCELLED") {
           await tx.target.update({
             where: { id: target.id },
-            data: { status: total >= Number(target.targetValue) ? "ACHIEVED" : "ACTIVE" },
+            data: {
+              status:
+                total >= Number(target.targetValue) ? "ACHIEVED" : "ACTIVE",
+            },
           });
         }
       }
@@ -652,8 +1122,11 @@ export async function confirmWorkUpdate(
         data: {
           userId: u.updatedById,
           title: "Work update confirmed",
-          message: `Your update for ${u.activity.code} was confirmed and published.`,
+          message: `Your update for ${u.activity.code} was confirmed and published.${
+            cleanedFeedback ? ` Feedback: ${cleanedFeedback}` : ""
+          }`,
           type: "ACTIVITY",
+          link: `/staff/activities?code=${u.activity.code}`,
         },
       });
 
@@ -666,10 +1139,12 @@ export async function confirmWorkUpdate(
           details: JSON.stringify({
             title: "PM Verified & Published Evidence",
             description: target
-              ? `Project Manager verified the staff work update. Linked target (${target.title}) was updated in Target vs Actual${
+              ? `Project Manager verified the staff work update. Linked target (${
+                  target.title
+                }) was updated in Target vs Actual${
                   increment > 0 ? ` by +${increment}` : ""
-                }, and ${u.evidence.length} proof photo(s) were published to Documents for donor visibility.`
-              : `Project Manager verified the staff work update and published ${u.evidence.length} proof photo(s) to Documents.`,
+                }, and ${u.evidence.length} proof file(s) were published to Documents for donor visibility.`
+              : `Project Manager verified the staff work update and published ${u.evidence.length} proof file(s) to Documents.`,
           }),
         },
       });
@@ -677,8 +1152,7 @@ export async function confirmWorkUpdate(
       return { targetTitle: target?.title ?? null };
     });
 
-    revalidatePath(PAGE_PATH);
-    revalidatePath(TARGET_PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: out };
   } catch (e) {
     console.error("confirmWorkUpdate", e);
@@ -690,34 +1164,89 @@ export async function confirmWorkUpdate(
 /* Reject a staff work update                                          */
 /* ------------------------------------------------------------------ */
 
-export async function rejectWorkUpdate(updateId: string, reason: string): Promise<ActionResult> {
+export async function rejectWorkUpdate(
+  updateId: string,
+  reason: string
+): Promise<ActionResult> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can reject updates." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can reject updates.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const cleaned = reason.trim();
     if (!cleaned) {
-      return { ok: false, error: "A reason is required so the staff member knows what to fix." };
+      return {
+        ok: false,
+        error: "A reason is required so the staff member knows what to fix.",
+      };
     }
 
     await prisma.$transaction(async (tx) => {
       const u = await tx.activityUpdate.findFirst({
         where: { id: updateId, activity: { project: projectScope(me) } },
-        include: { activity: { select: { id: true, code: true } } },
+        include: {
+          activity: { select: { id: true, code: true } },
+          targetUpdate: { select: { id: true } },
+        },
       });
       if (!u) throw new ActionError("Update not found.");
+      if (u.updatedById === me.id) {
+        throw new ActionError(
+          "You submitted this update yourself, so another person must review it."
+        );
+      }
 
       const now = new Date();
       const changed = await tx.activityUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },
-        data: { status: "REJECTED", verifiedById: me.id, verifiedAt: now, reviewNote: cleaned },
+        data: {
+          status: "REJECTED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          reviewNote: cleaned,
+        },
       });
-      if (changed.count !== 1) throw new ActionError("This update was already reviewed.");
+      if (changed.count !== 1) {
+        throw new ActionError("This update was already reviewed.");
+      }
+
+      if (u.targetUpdate) {
+        await tx.targetUpdate.updateMany({
+          where: { id: u.targetUpdate.id, status: "PENDING" },
+          data: {
+            status: "REJECTED",
+            verifiedById: me.id,
+            verifiedAt: now,
+            reviewNote: cleaned,
+          },
+        });
+      }
 
       await tx.evidence.updateMany({
-        where: { activityUpdateId: u.id },
-        data: { status: "REJECTED", verifiedById: me.id, verifiedAt: now, reviewNote: cleaned },
+        where: {
+          OR: [
+            { activityUpdateId: u.id },
+            ...(u.targetUpdate ? [{ targetUpdateId: u.targetUpdate.id }] : []),
+          ],
+        },
+        data: {
+          status: "REJECTED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          reviewNote: cleaned,
+        },
       });
 
       await releaseReviewStatus(tx, u.activity.id);
@@ -728,6 +1257,7 @@ export async function rejectWorkUpdate(updateId: string, reason: string): Promis
           title: "Work update needs correction",
           message: `${u.activity.code}: ${cleaned}`,
           type: "ACTIVITY",
+          link: `/staff/activities?code=${u.activity.code}&submit=true`,
         },
       });
 
@@ -745,7 +1275,7 @@ export async function rejectWorkUpdate(updateId: string, reason: string): Promis
       });
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: null };
   } catch (e) {
     console.error("rejectWorkUpdate", e);
@@ -757,36 +1287,86 @@ export async function rejectWorkUpdate(updateId: string, reason: string): Promis
 /* Edit a pending staff work update                                    */
 /* ------------------------------------------------------------------ */
 
-// The Project Manager can fix the note or the number before confirming.
-// The old and new values go into the audit log and the staff member is told.
-export async function editWorkUpdate(input: EditWorkUpdateInput): Promise<ActionResult> {
+export async function editWorkUpdate(
+  input: EditWorkUpdateInput
+): Promise<ActionResult> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can edit updates." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can edit updates.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const note = input.note.trim();
     if (!note) return { ok: false, error: "The work note cannot be empty." };
     if (input.targetIncrement !== null && !(input.targetIncrement > 0)) {
-      return { ok: false, error: "The number to add must be greater than 0." };
+      return {
+        ok: false,
+        error: "The number to add must be greater than 0.",
+      };
     }
 
     await prisma.$transaction(async (tx) => {
       const u = await tx.activityUpdate.findFirst({
         where: { id: input.id, activity: { project: projectScope(me) } },
-        include: { activity: { select: { id: true, code: true, linkedTargetId: true } } },
+        include: {
+          activity: {
+            select: {
+              id: true,
+              code: true,
+              linkedTargetId: true,
+              primaryTargets: {
+                where: { status: { not: "CANCELLED" } },
+                select: { id: true },
+                take: 1,
+              },
+            },
+          },
+          targetUpdate: { select: { id: true } },
+        },
       });
       if (!u) throw new ActionError("Update not found.");
-      if (u.status !== "PENDING") throw new ActionError("Only updates waiting for review can be edited.");
-      if (input.targetIncrement !== null && !u.activity.linkedTargetId) {
-        throw new ActionError("This activity has no linked target, so there is no number to add.");
+      if (u.status !== "PENDING") {
+        throw new ActionError("Only updates waiting for review can be edited.");
+      }
+      const effectiveTargetId =
+        u.activity.linkedTargetId ?? u.activity.primaryTargets[0]?.id ?? null;
+      if (input.targetIncrement !== null && !effectiveTargetId) {
+        throw new ActionError(
+          "This activity has no linked target, so there is no number to add."
+        );
       }
 
       const changed = await tx.activityUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },
         data: { description: note, targetIncrement: input.targetIncrement },
       });
-      if (changed.count !== 1) throw new ActionError("This update was already reviewed.");
+      if (changed.count !== 1) {
+        throw new ActionError("This update was already reviewed.");
+      }
+
+      if (u.targetUpdate) {
+        if (input.targetIncrement !== null) {
+          await tx.targetUpdate.updateMany({
+            where: { id: u.targetUpdate.id, status: "PENDING" },
+            data: { actualValue: input.targetIncrement, description: note },
+          });
+        } else {
+          await tx.targetUpdate.deleteMany({
+            where: { id: u.targetUpdate.id, status: "PENDING" },
+          });
+        }
+      }
 
       const before = u.targetIncrement ? Number(u.targetIncrement) : null;
 
@@ -796,6 +1376,7 @@ export async function editWorkUpdate(input: EditWorkUpdateInput): Promise<Action
           title: "Your work update was edited",
           message: `The Project Manager edited your update for ${u.activity.code} before review.`,
           type: "ACTIVITY",
+          link: `/staff/activities?code=${u.activity.code}`,
         },
       });
 
@@ -807,15 +1388,19 @@ export async function editWorkUpdate(input: EditWorkUpdateInput): Promise<Action
           recordId: u.activity.id,
           details: JSON.stringify({
             title: "Staff Update Edited by PM",
-            description: `Number changed from ${before ?? "none"} to ${input.targetIncrement ?? "none"}.${
-              (u.description ?? "") !== note ? " The note text was changed." : ""
+            description: `Number changed from ${before ?? "none"} to ${
+              input.targetIncrement ?? "none"
+            }.${
+              (u.description ?? "") !== note
+                ? " The note text was changed."
+                : ""
             }`,
           }),
         },
       });
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: null };
   } catch (e) {
     console.error("editWorkUpdate", e);

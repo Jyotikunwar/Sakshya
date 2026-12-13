@@ -25,11 +25,19 @@ import {
   FileText,
   CreditCard,
   ArrowRight,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
-import { addFunding, getFundingPageData } from "@/app/actions/manager/funding";
+import {
+  addFunding,
+  deleteFunding,
+  getFundingPageData,
+  updateFunding,
+} from "@/app/actions/manager/funding";
 import type {
   FundingConfirmationStatus,
+  FundingDonorOption,
   FundingPageData,
   FundingProjectOption,
   FundingRecord,
@@ -197,28 +205,49 @@ const iconBox = (bg: string, fg: string, icon: ReactNode) => (
 );
 
 /* ------------------------------------------------------------------ */
-/* Modal 1: Add Funding Form                                          */
+/* Modal 1: Add / Edit Funding Form                                   */
 /* ------------------------------------------------------------------ */
 
-function AddFundingModal({
+function FundingFormModal({
   projects,
+  donors,
+  initialRecord,
   onClose,
   onSave,
 }: {
   projects: FundingProjectOption[];
+  donors: FundingDonorOption[];
+  initialRecord?: FundingRecord | null;
   onClose: () => void;
   // returns an error message, or null when saved
   onSave: (input: NewFundingInput) => Promise<string | null>;
 }) {
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
-  const [donorName, setDonorName] = useState("");
-  const [donorEmail, setDonorEmail] = useState("");
-  const [amount, setAmount] = useState("");
-  const [dateReceived, setDateReceived] = useState(todayLocal());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Bank Transfer");
-  const [paymentReference, setPaymentReference] = useState("");
-  const [paymentProofFileName, setPaymentProofFileName] = useState("");
-  const [notes, setNotes] = useState("");
+  const isEditing = Boolean(initialRecord);
+  const initialEmailLower = initialRecord?.donorEmail.toLowerCase() ?? "";
+  const [projectId, setProjectId] = useState(
+    initialRecord?.projectId ?? projects[0]?.id ?? ""
+  );
+  const [selectedDonorEmail, setSelectedDonorEmail] = useState(
+    donors.some((d) => d.email === initialEmailLower) ? initialEmailLower : ""
+  );
+  const [donorName, setDonorName] = useState(initialRecord?.donorName ?? "");
+  const [donorEmail, setDonorEmail] = useState(initialRecord?.donorEmail ?? "");
+  const [amount, setAmount] = useState(
+    initialRecord ? String(initialRecord.amount) : ""
+  );
+  const [dateReceived, setDateReceived] = useState(
+    initialRecord?.dateReceivedIso ?? todayLocal()
+  );
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    initialRecord?.paymentMethod ?? "Bank Transfer"
+  );
+  const [paymentReference, setPaymentReference] = useState(
+    initialRecord?.paymentReference ?? ""
+  );
+  const [paymentProofFileName, setPaymentProofFileName] = useState(
+    initialRecord?.paymentProofFileName ?? ""
+  );
+  const [notes, setNotes] = useState(initialRecord?.notes ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -253,9 +282,24 @@ function AddFundingModal({
   return (
     <Modal
       wide
-      title="Add Funding"
-      subtitle="Fill in the details after receiving payment from the donor"
-      icon={iconBox("bg-blue-50", "text-blue-600", <Coins className="h-4 w-4" />)}
+      eyebrow={
+        initialRecord
+          ? initialRecord.trancheLabel
+            ? `${initialRecord.code} · ${initialRecord.trancheLabel}`
+            : initialRecord.code
+          : undefined
+      }
+      title={isEditing ? "Edit Funding" : "Add Funding"}
+      subtitle={
+        isEditing
+          ? "Update details before the donor confirms this payment"
+          : "Fill in the details after receiving payment from the donor"
+      }
+      icon={iconBox(
+        "bg-blue-50",
+        "text-blue-600",
+        isEditing ? <Pencil className="h-4 w-4" /> : <Coins className="h-4 w-4" />
+      )}
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 flex flex-col gap-4">
@@ -280,6 +324,40 @@ function AddFundingModal({
             </select>
           </label>
         </div>
+
+        {/* Registered Donor Quick-Select */}
+        {donors.length > 0 && (
+          <div>
+            <label className="block">
+              <span className={labelCls}>Registered Donor (Quick Select)</span>
+              <select
+                value={selectedDonorEmail}
+                onChange={(e) => {
+                  const chosenEmail = e.target.value;
+                  setSelectedDonorEmail(chosenEmail);
+                  const found = donors.find((d) => d.email === chosenEmail);
+                  if (found) {
+                    setError("");
+                    setDonorName(found.name);
+                    setDonorEmail(found.email);
+                  }
+                }}
+                className={`${inputCls} cursor-pointer`}
+              >
+                <option value="">Choose a registered donor or type below...</option>
+                {donors.map((d) => (
+                  <option key={d.email} value={d.email}>
+                    {d.name} ({d.email})
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] text-slate-400 mt-1 block">
+                Use the donor&apos;s exact login email so this funding appears on their Donor
+                Confirmations page for approval or rejection.
+              </span>
+            </label>
+          </div>
+        )}
 
         {/* Donor Name & Email */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -397,20 +475,26 @@ function AddFundingModal({
           </div>
         </div>
 
-        {/* Payment Proof (file name only for now) */}
+        {/* Payment Proof */}
         <div>
           <label className="block">
             <span className={labelCls}>Payment Proof (Optional)</span>
             <input
+              type="file"
+              accept=".pdf,image/*"
+              onChange={(e) => {
+                const picked = e.target.files?.[0];
+                if (picked) setPaymentProofFileName(picked.name);
+              }}
+              className={`${inputCls} cursor-pointer text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-700`}
+            />
+            <input
               type="text"
-              placeholder="e.g. Nabil_Bank_Slip_500k.pdf"
+              placeholder="Or enter receipt/bank slip name (e.g. Nabil_Bank_Slip_500k.pdf)"
               value={paymentProofFileName}
               onChange={(e) => setPaymentProofFileName(e.target.value)}
-              className={inputCls}
+              className={`${inputCls} mt-2`}
             />
-            <span className="text-[11px] text-slate-400 mt-1 block">
-              Only the file name of the receipt or bank slip is saved for now. File upload will be added later.
-            </span>
           </label>
         </div>
 
@@ -448,7 +532,7 @@ function AddFundingModal({
             className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Check className="h-4 w-4" />
-            {saving ? "Saving..." : "Save Funding"}
+            {saving ? "Saving..." : isEditing ? "Save Changes" : "Save Funding"}
           </button>
         </div>
       </form>
@@ -463,16 +547,21 @@ function AddFundingModal({
 function ViewFundingDetailsModal({
   record,
   onClose,
+  onEdit,
+  onDelete,
 }: {
   record: FundingRecord;
   onClose: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   const st = statusStyles[record.status];
+  const canModify = record.status !== "Confirmed";
 
   return (
     <Modal
       wide
-      eyebrow={record.code}
+      eyebrow={record.trancheLabel ? `${record.code} · ${record.trancheLabel}` : record.code}
       title={record.donorName}
       subtitle={record.projectName}
       icon={iconBox("bg-blue-50", "text-blue-600", <Building2 className="h-4 w-4" />)}
@@ -622,7 +711,29 @@ function ViewFundingDetailsModal({
         </div>
       </div>
 
-      <div className="flex justify-end border-t border-slate-100 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 p-4">
+        <div className="flex items-center gap-2">
+          {canModify && onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Edit
+            </button>
+          )}
+          {canModify && onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </button>
+          )}
+        </div>
         <button
           type="button"
           onClick={onClose}
@@ -630,6 +741,79 @@ function ViewFundingDetailsModal({
         >
           Close
         </button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Modal 3: Delete Confirmation Modal                                 */
+/* ------------------------------------------------------------------ */
+
+function DeleteFundingModal({
+  record,
+  onClose,
+  onConfirm,
+}: {
+  record: FundingRecord;
+  onClose: () => void;
+  onConfirm: () => Promise<string | null>;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleConfirm() {
+    if (deleting) return;
+    setError("");
+    setDeleting(true);
+    const err = await onConfirm();
+    setDeleting(false);
+    if (err) setError(err);
+  }
+
+  return (
+    <Modal
+      eyebrow={record.trancheLabel ? `${record.code} · ${record.trancheLabel}` : record.code}
+      title="Delete Funding Record?"
+      subtitle="This action cannot be undone"
+      icon={iconBox("bg-rose-50", "text-rose-600", <Trash2 className="h-4 w-4" />)}
+      onClose={onClose}
+    >
+      <div className="p-6 flex flex-col gap-4 text-sm">
+        <p className="text-slate-600">
+          Are you sure you want to delete{" "}
+          <span className="font-semibold text-slate-900">{record.code}</span> (
+          <span className="font-semibold text-slate-900">{formatNPR(record.amount)}</span>{" "}
+          from <span className="font-semibold text-slate-900">{record.donorName}</span> for{" "}
+          <span className="font-semibold text-slate-900">{record.projectName}</span>)?
+        </p>
+        <p className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+          This funding has not been confirmed by the donor yet. Deleting it will permanently
+          remove the entry from Manager Funding and Donor Confirmations.
+        </p>
+        {error && (
+          <p role="alert" className="text-xs font-semibold text-rose-600">
+            {error}
+          </p>
+        )}
+        <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={deleting}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {deleting ? "Deleting..." : "Delete Funding"}
+          </button>
+        </div>
       </div>
     </Modal>
   );
@@ -644,6 +828,7 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
   const projectFilterId = useId();
 
   const [records, setRecords] = useState<FundingRecord[]>(initial.records);
+  const [donors, setDonors] = useState<FundingDonorOption[]>(initial.donors);
   const projects = initial.projects;
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -653,6 +838,8 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
   const [selectedProject, setSelectedProject] = useState("All");
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingRecord, setEditingRecord] = useState<FundingRecord | null>(null);
+  const [deletingRecord, setDeletingRecord] = useState<FundingRecord | null>(null);
   const [viewingRecord, setViewingRecord] = useState<FundingRecord | null>(null);
 
   // Summary (withdrawn funding total ma ginindaina)
@@ -682,15 +869,47 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
     });
   }, [records, query, selectedStatus, selectedProject]);
 
+  async function refreshFundingData() {
+    const fresh = await getFundingPageData();
+    setRecords(fresh.records);
+    setDonors(fresh.donors);
+  }
+
   async function handleSaveFunding(input: NewFundingInput): Promise<string | null> {
     try {
       const result = await addFunding(input);
       if (!result.ok) return result.error;
-      setRecords((prev) => [result.record, ...prev]);
+      await refreshFundingData();
       setIsAddModalOpen(false);
       return null;
     } catch {
       return "Could not save the funding record. Please try again.";
+    }
+  }
+
+  async function handleUpdateFunding(input: NewFundingInput): Promise<string | null> {
+    if (!editingRecord) return "No funding record selected.";
+    try {
+      const result = await updateFunding(editingRecord.id, input);
+      if (!result.ok) return result.error;
+      await refreshFundingData();
+      setEditingRecord(null);
+      return null;
+    } catch {
+      return "Could not update the funding record. Please try again.";
+    }
+  }
+
+  async function handleDeleteFunding(): Promise<string | null> {
+    if (!deletingRecord) return "No funding record selected.";
+    try {
+      const result = await deleteFunding(deletingRecord.id);
+      if (!result.ok) return result.error;
+      await refreshFundingData();
+      setDeletingRecord(null);
+      return null;
+    } catch {
+      return "Could not delete the funding record. Please try again.";
     }
   }
 
@@ -701,6 +920,8 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
         subtitle="Manage donor payments and track confirmations"
         searchPlaceholder="Search funding records by donor, ID, project..."
         onSearch={setSearchQuery}
+        managerName={initial.currentUser.name}
+        managerRole={initial.currentUser.role}
       />
 
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
@@ -944,7 +1165,31 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end border-t border-slate-100 pt-3 mt-4">
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 mt-4">
+                    <div className="flex items-center gap-1.5">
+                      {rec.status !== "Confirmed" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setEditingRecord(rec)}
+                            aria-label={`Edit ${rec.code}`}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingRecord(rec)}
+                            aria-label={`Delete ${rec.code}`}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => setViewingRecord(rec)}
@@ -961,11 +1206,17 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
         )}
       </main>
 
-      {isAddModalOpen && (
-        <AddFundingModal
+      {(isAddModalOpen || editingRecord) && (
+        <FundingFormModal
+          key={editingRecord?.id ?? "new"}
           projects={projects}
-          onClose={() => setIsAddModalOpen(false)}
-          onSave={handleSaveFunding}
+          donors={donors}
+          initialRecord={editingRecord}
+          onClose={() => {
+            setIsAddModalOpen(false);
+            setEditingRecord(null);
+          }}
+          onSave={editingRecord ? handleUpdateFunding : handleSaveFunding}
         />
       )}
 
@@ -973,6 +1224,24 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
         <ViewFundingDetailsModal
           record={viewingRecord}
           onClose={() => setViewingRecord(null)}
+          onEdit={() => {
+            const target = viewingRecord;
+            setViewingRecord(null);
+            setEditingRecord(target);
+          }}
+          onDelete={() => {
+            const target = viewingRecord;
+            setViewingRecord(null);
+            setDeletingRecord(target);
+          }}
+        />
+      )}
+
+      {deletingRecord && (
+        <DeleteFundingModal
+          record={deletingRecord}
+          onClose={() => setDeletingRecord(null)}
+          onConfirm={handleDeleteFunding}
         />
       )}
     </>

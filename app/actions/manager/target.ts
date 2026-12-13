@@ -1,15 +1,25 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { prisma } from "@/lib/prisma"; // your PrismaClient singleton
-import { createClient } from "@/lib/supabase/server"; // your Supabase server client (auth only)
+import { prisma } from "@/lib/prisma";
+import { getCurrentUser as getAuthUser } from "@/lib/auth";
+import { revalidateTargetFlowPaths } from "@/lib/revalidation";
+import {
+  computeTargetMetrics,
+  round1,
+  type TargetDynamicStatus,
+} from "@/lib/target-metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (page.tsx imports these with `import type`)                   */
 /* ------------------------------------------------------------------ */
 
-export type TargetStatus = "In progress" | "Achieved";
-export type ShownStatus = "In progress" | "Pending Review" | "Achieved";
+export type TargetStatus = TargetDynamicStatus;
+export type ShownStatus =
+  | "Not Started"
+  | "In Progress"
+  | "Pending Review"
+  | "Achieved"
+  | "Delayed";
 export type TargetLevel = "Output" | "Outcome";
 
 export type EvidencePhoto = {
@@ -19,39 +29,82 @@ export type EvidencePhoto = {
   caption: string;
   timestamp: string;
   location?: string;
+  fileType?: "PHOTO" | "VIDEO" | "DOCUMENT" | "RECEIPT" | "OTHER";
 };
 
 export type StaffUpdate = {
   id: string;
   targetId: string;
+  activityId?: string;
+  activityTitle?: string;
   staffId: string;
   indicatorTitle: string;
   staffName: string;
   projectName: string;
   submittedActual: number;
   unit: string;
+  description: string;
   evidenceName: string;
   evidencePhotos: EvidencePhoto[];
+  evidenceDocuments: EvidencePhoto[];
+  submissionDate: string;
   submittedDate: string;
   status: "Pending Review" | "Needs Correction";
   rejectionReason?: string;
+};
+
+export type LinkedActivitySummary = {
+  id: string;
+  code: string;
+  title: string;
+  assignedStaff: string;
 };
 
 export type TargetItem = {
   id: string;
   code: string;
   title: string;
+  projectId: string;
   projectName: string;
   level: TargetLevel;
   weight: number;
   target: number;
   actual: number; // sum of VERIFIED updates only
+  remaining: number; // max(target - actual, 0)
+  achievementPct: number; // safe (actual / target) * 100
+  pendingValue: number; // sum of PENDING updates
+  pendingCount: number;
   unit: string;
   status: TargetStatus;
   deadline: string;
+  deadlineIso: string | null;
+  isOverdue: boolean;
   assignedStaff: string;
   description: string;
+  activityId: string | null;
+  activityLabel: string | null;
+  linkedActivities: LinkedActivitySummary[];
   evidencePhotos?: EvidencePhoto[];
+  evidenceDocuments?: EvidencePhoto[];
+};
+
+export type ActivityComparisonRow = {
+  activityId: string;
+  activityCode: string;
+  activityTitle: string;
+  projectId: string;
+  projectName: string;
+  assignedStaff: string;
+  targetCount: number;
+  targetValue: number;
+  verifiedActual: number;
+  remaining: number;
+  pendingValue: number;
+  pendingCount: number;
+  achievementPct: number;
+  unit: string;
+  status: TargetDynamicStatus;
+  deadline: string;
 };
 
 export type ProjectInfo = {
@@ -64,14 +117,23 @@ export type ProjectInfo = {
   end: string; // yyyy-mm-dd
 };
 
+export type ActivityOption = {
+  id: string;
+  code: string;
+  title: string;
+  projectId: string;
+};
+
 export type StaffMember = { id: string; name: string };
 
 export type TargetPageData = {
   currentUser: { id: string; name: string };
   projects: ProjectInfo[];
+  activities: ActivityOption[];
   staff: StaffMember[];
   targets: TargetItem[];
   staffUpdates: StaffUpdate[];
+  activityComparisons: ActivityComparisonRow[];
 };
 
 export type ActionResult<T = null> =
@@ -80,7 +142,9 @@ export type ActionResult<T = null> =
 
 export type NewTargetInput = {
   projectId: string;
+  activityId?: string;
   title: string;
+  description?: string;
   level: TargetLevel;
   weight: number;
   targetValue: number;
@@ -90,10 +154,8 @@ export type NewTargetInput = {
 };
 
 /* ------------------------------------------------------------------ */
-/* Helpers (not exported, so they stay private to the server)          */
+/* Helpers (private to server module)                                  */
 /* ------------------------------------------------------------------ */
-
-const PAGE_PATH = "/manager/target-vs-actual"; // change to your real route
 
 class ActionError extends Error {}
 
@@ -129,75 +191,184 @@ const fmtDateTime = (d: Date) =>
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-async function getCurrentUser() {
-  const supabase = await createClient();
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser();
-  if (!authUser) return null;
-
-  const user = await prisma.user.findUnique({
-    where: { supabaseId: authUser.id },
-    select: { id: true, name: true, email: true, role: true, organizationId: true, isActive: true },
-  });
+async function requireManagerUser() {
+  const user = await getAuthUser();
   if (!user || !user.isActive) return null;
-  return user;
+  if (user.role !== "PROJECT_MANAGER" && user.role !== "SUPER_ADMIN") {
+    return { unauthorized: true as const };
+  }
+  if (user.role === "PROJECT_MANAGER" && !user.organizationId) {
+    return { noOrg: true as const };
+  }
+  return { user };
 }
 
-type CurrentUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+type ManagerUser = NonNullable<
+  Extract<Awaited<ReturnType<typeof requireManagerUser>>, { user: unknown }>["user"]
+>;
 
-const canManage = (u: CurrentUser) => u.role === "PROJECT_MANAGER" || u.role === "SUPER_ADMIN";
+const projectScope = (u: ManagerUser) =>
+  u.role === "SUPER_ADMIN"
+    ? {}
+    : { organizationId: u.organizationId ?? "__none__" };
 
-// A manager only sees projects of their own organization (super admin sees all).
-const projectScope = (u: CurrentUser) =>
-  u.role === "SUPER_ADMIN" ? {} : { organizationId: u.organizationId ?? "__none__" };
+const staffScope = (u: ManagerUser) =>
+  u.role === "SUPER_ADMIN"
+    ? {}
+    : { organizationId: u.organizationId ?? "__none__" };
 
-function toPhoto(e: {
-  id: string;
-  title: string;
-  fileUrl: string;
-  caption: string | null;
-  location: string | null;
-  takenAt: Date | null;
-  createdAt: Date;
-}): EvidencePhoto {
-  return {
-    id: e.id,
-    title: e.title,
-    url: e.fileUrl,
-    caption: e.caption ?? "",
-    timestamp: fmtDateTime(e.takenAt ?? e.createdAt),
-    location: e.location ?? undefined,
-  };
+function isImageEvidence(
+  fileType: string | undefined,
+  fileUrl: string
+): boolean {
+  if (fileType === "PHOTO") return true;
+  if (fileType && fileType !== "PHOTO") return false;
+  return /\.(jpe?g|png|webp|gif)(\?|$)/i.test(fileUrl);
+}
+
+function mapEvidenceList(
+  targetEvidence: Array<{
+    id: string;
+    title: string;
+    fileUrl: string;
+    fileType?: string;
+    caption: string | null;
+    location: string | null;
+    takenAt: Date | null;
+    createdAt: Date;
+  }>,
+  linkedEvidence: Array<{
+    id: string;
+    title: string;
+    fileUrl: string;
+    type: string;
+    description: string | null;
+    location: string | null;
+    createdAt: Date;
+  }>
+): { photos: EvidencePhoto[]; documents: EvidencePhoto[] } {
+  const seenUrls = new Set<string>();
+  const photos: EvidencePhoto[] = [];
+  const documents: EvidencePhoto[] = [];
+
+  for (const e of targetEvidence) {
+    if (seenUrls.has(e.fileUrl)) continue;
+    seenUrls.add(e.fileUrl);
+    const ft = (e.fileType ?? "PHOTO") as EvidencePhoto["fileType"];
+    const item: EvidencePhoto = {
+      id: e.id,
+      title: e.title,
+      url: e.fileUrl,
+      caption: e.caption ?? "",
+      timestamp: fmtDateTime(e.takenAt ?? e.createdAt),
+      location: e.location ?? undefined,
+      fileType: ft,
+    };
+    if (isImageEvidence(ft, e.fileUrl)) {
+      photos.push(item);
+    } else {
+      documents.push(item);
+    }
+  }
+
+  for (const e of linkedEvidence) {
+    if (seenUrls.has(e.fileUrl)) continue;
+    seenUrls.add(e.fileUrl);
+    const ft = e.type as EvidencePhoto["fileType"];
+    const item: EvidencePhoto = {
+      id: e.id,
+      title: e.title,
+      url: e.fileUrl,
+      caption: e.description ?? "",
+      timestamp: fmtDateTime(e.createdAt),
+      location: e.location ?? undefined,
+      fileType: ft,
+    };
+    if (isImageEvidence(ft, e.fileUrl)) {
+      photos.push(item);
+    } else {
+      documents.push(item);
+    }
+  }
+
+  return { photos, documents };
 }
 
 const errMsg = (e: unknown) =>
-  e instanceof ActionError ? e.message : "Something went wrong. Please try again.";
+  e instanceof ActionError
+    ? e.message
+    : "Something went wrong. Please try again.";
 
 /* ------------------------------------------------------------------ */
 /* Read                                                                */
 /* ------------------------------------------------------------------ */
 
-export async function getTargetPageData(): Promise<ActionResult<TargetPageData>> {
+export async function getTargetPageData(): Promise<
+  ActionResult<TargetPageData>
+> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can open this page." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return { ok: false, error: "Only a Project Manager can open this page." };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const projectRows = await prisma.project.findMany({
       where: { ...projectScope(me), status: { not: "CANCELLED" } },
       orderBy: { createdAt: "asc" },
       include: {
+        activities: {
+          orderBy: { createdAt: "asc" },
+          include: {
+            assignedTo: { select: { id: true, name: true, email: true } },
+            assignments: {
+              include: {
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+          },
+        },
         targets: {
           where: { status: { not: "CANCELLED" } },
           orderBy: { createdAt: "asc" },
           include: {
-            assignedTo: { select: { name: true } },
+            assignedTo: { select: { name: true, email: true } },
+            activity: {
+              select: {
+                id: true,
+                code: true,
+                title: true,
+                assignedTo: { select: { name: true, email: true } },
+                assignments: {
+                  include: { user: { select: { name: true, email: true } } },
+                },
+              },
+            },
+            activities: {
+              select: {
+                id: true,
+                code: true,
+                title: true,
+                assignedTo: { select: { name: true, email: true } },
+                assignments: {
+                  include: { user: { select: { name: true, email: true } } },
+                },
+              },
+            },
             updates: {
               orderBy: { createdAt: "desc" },
               include: {
                 updatedBy: { select: { id: true, name: true, email: true } },
+                activity: { select: { id: true, code: true, title: true } },
                 evidence: true,
+                evidenceFiles: true,
               },
             },
           },
@@ -207,18 +378,23 @@ export async function getTargetPageData(): Promise<ActionResult<TargetPageData>>
 
     const projectIds = projectRows.map((p) => p.id);
 
-    const spentRows = await prisma.expense.groupBy({
-      by: ["projectId"],
-      where: { projectId: { in: projectIds }, status: "APPROVED" },
-      _sum: { amount: true },
-    });
-    const spentByProject = new Map(spentRows.map((r) => [r.projectId, Number(r._sum.amount ?? 0)]));
+    const spentRows =
+      projectIds.length > 0
+        ? await prisma.expense.groupBy({
+            by: ["projectId"],
+            where: { projectId: { in: projectIds }, status: "APPROVED" },
+            _sum: { amount: true },
+          })
+        : [];
+    const spentByProject = new Map(
+      spentRows.map((r) => [r.projectId, Number(r._sum.amount ?? 0)])
+    );
 
     const staffRows = await prisma.user.findMany({
       where: {
         role: "STAFF",
         isActive: true,
-        ...(me.role === "SUPER_ADMIN" ? {} : { organizationId: me.organizationId }),
+        ...staffScope(me),
       },
       select: { id: true, name: true, email: true },
       orderBy: { name: "asc" },
@@ -234,72 +410,265 @@ export async function getTargetPageData(): Promise<ActionResult<TargetPageData>>
       end: isoDay(p.endDate),
     }));
 
+    const activities: ActivityOption[] = projectRows.flatMap((p) =>
+      p.activities.map((a) => ({
+        id: a.id,
+        code: a.code,
+        title: a.title,
+        projectId: p.id,
+      }))
+    );
+
     const targets: TargetItem[] = [];
     const staffUpdates: StaffUpdate[] = [];
+    const activityTargetBucket = new Map<
+      string,
+      {
+        activityId: string;
+        activityCode: string;
+        activityTitle: string;
+        projectId: string;
+        projectName: string;
+        assignedStaff: string;
+        dueDate: Date | null;
+        targets: TargetItem[];
+      }
+    >();
+
+    const formatStaffNames = (
+      primary: { name: string | null; email: string } | null,
+      assignments: Array<{ user: { name: string | null; email: string } }>
+    ) => {
+      const names = new Set<string>();
+      if (primary) names.add(primary.name ?? primary.email);
+      for (const a of assignments) {
+        names.add(a.user.name ?? a.user.email);
+      }
+      return names.size > 0 ? [...names].join(", ") : "Unassigned";
+    };
+
+    const now = new Date();
 
     for (const p of projectRows) {
+      const activityById = new Map(p.activities.map((a) => [a.id, a]));
+
       for (const t of p.targets) {
         const verified = t.updates.filter((u) => u.status === "VERIFIED");
-        const actual = verified.reduce((s, u) => s + Number(u.actualValue), 0);
-        const photos = verified.flatMap((u) => u.evidence.map(toPhoto));
+        const pending = t.updates.filter((u) => u.status === "PENDING");
+        const actual = verified.reduce(
+          (s, u) => s + Number(u.actualValue),
+          0
+        );
+        const pendingValue = pending.reduce(
+          (s, u) => s + Number(u.actualValue),
+          0
+        );
 
-        targets.push({
+        const metrics = computeTargetMetrics({
+          targetValue: Number(t.targetValue),
+          verifiedActual: actual,
+          pendingActual: pendingValue,
+          deadline: t.deadline,
+          dbStatus: t.status,
+          now,
+        });
+
+        const verifiedEvidence = mapEvidenceList(
+          verified.flatMap((u) => u.evidence),
+          verified.flatMap((u) => u.evidenceFiles)
+        );
+
+        const linkedMap = new Map<string, LinkedActivitySummary>();
+        const pushActivity = (a: {
+          id: string;
+          code: string;
+          title: string;
+          assignedTo: { name: string | null; email: string } | null;
+          assignments: Array<{ user: { name: string | null; email: string } }>;
+        }) => {
+          if (linkedMap.has(a.id)) return;
+          linkedMap.set(a.id, {
+            id: a.id,
+            code: a.code,
+            title: a.title,
+            assignedStaff: formatStaffNames(a.assignedTo, a.assignments),
+          });
+        };
+
+        if (t.activity) pushActivity(t.activity);
+        for (const a of t.activities) pushActivity(a);
+        const linkedActivities = [...linkedMap.values()];
+        const primaryAct = linkedActivities[0] ?? null;
+
+        const targetItem: TargetItem = {
           id: t.id,
           code: t.code,
           title: t.title,
+          projectId: p.id,
           projectName: p.name,
           level: t.level === "OUTCOME" ? "Outcome" : "Output",
           weight: t.weight,
-          target: Number(t.targetValue),
-          actual,
+          target: metrics.target,
+          actual: metrics.actual,
+          remaining: metrics.remaining,
+          achievementPct: metrics.achievementPct,
+          pendingValue: metrics.pendingValue,
+          pendingCount: pending.length,
           unit: t.unit,
-          status: t.status === "ACHIEVED" ? "Achieved" : "In progress",
+          status: metrics.status,
           deadline: t.deadline ? fmtDate(t.deadline) : "No deadline",
-          assignedStaff: t.assignedTo?.name ?? "Unassigned",
+          deadlineIso: t.deadline ? isoDay(t.deadline) : null,
+          isOverdue: metrics.isOverdue,
+          assignedStaff: t.assignedTo
+            ? (t.assignedTo.name ?? t.assignedTo.email)
+            : primaryAct?.assignedStaff ?? "Unassigned",
           description: t.description ?? "",
-          evidencePhotos: photos.length > 0 ? photos : undefined,
-        });
+          activityId: primaryAct?.id ?? null,
+          activityLabel: primaryAct
+            ? `${primaryAct.code} · ${primaryAct.title}`
+            : null,
+          linkedActivities,
+          evidencePhotos:
+            verifiedEvidence.photos.length > 0
+              ? verifiedEvidence.photos
+              : undefined,
+          evidenceDocuments:
+            verifiedEvidence.documents.length > 0
+              ? verifiedEvidence.documents
+              : undefined,
+        };
+
+        targets.push(targetItem);
+
+        for (const act of linkedActivities) {
+          const fullAct = activityById.get(act.id);
+          const existing = activityTargetBucket.get(act.id);
+          if (existing) {
+            existing.targets.push(targetItem);
+          } else {
+            activityTargetBucket.set(act.id, {
+              activityId: act.id,
+              activityCode: act.code,
+              activityTitle: act.title,
+              projectId: p.id,
+              projectName: p.name,
+              assignedStaff: act.assignedStaff,
+              dueDate: fullAct?.endDate ?? t.deadline,
+              targets: [targetItem],
+            });
+          }
+        }
 
         for (const u of t.updates) {
           if (u.status === "VERIFIED") continue;
 
-          // A rejected update disappears once the same person sent a newer one.
           if (
             u.status === "REJECTED" &&
             t.updates.some(
-              (o) => o.updatedById === u.updatedById && o.createdAt > u.createdAt && o.status !== "REJECTED"
+              (o) =>
+                o.updatedById === u.updatedById &&
+                o.createdAt > u.createdAt &&
+                o.status !== "REJECTED"
             )
           ) {
             continue;
           }
 
+          const mapped = mapEvidenceList(u.evidence, u.evidenceFiles);
+          const totalFiles = mapped.photos.length + mapped.documents.length;
+
           staffUpdates.push({
             id: u.id,
             targetId: t.id,
+            activityId: u.activity?.id ?? primaryAct?.id,
+            activityTitle: u.activity
+              ? `${u.activity.code} · ${u.activity.title}`
+              : primaryAct
+              ? `${primaryAct.code} · ${primaryAct.title}`
+              : undefined,
             staffId: u.updatedById,
             indicatorTitle: t.title,
             staffName: u.updatedBy.name ?? u.updatedBy.email,
             projectName: p.name,
             submittedActual: Number(u.actualValue),
             unit: t.unit,
-            evidenceName: u.evidenceName ?? (u.evidence.length > 0 ? `${u.evidence.length} file(s)` : "No evidence"),
-            evidencePhotos: u.evidence.map(toPhoto),
+            description: u.description ?? "",
+            evidenceName:
+              u.evidenceName ??
+              (totalFiles > 0 ? `${totalFiles} file(s)` : "No evidence"),
+            evidencePhotos: mapped.photos,
+            evidenceDocuments: mapped.documents,
+            submissionDate: fmtDate(u.updateDate),
             submittedDate: fmtDateTime(u.createdAt),
-            status: u.status === "PENDING" ? "Pending Review" : "Needs Correction",
+            status:
+              u.status === "PENDING" ? "Pending Review" : "Needs Correction",
             rejectionReason: u.reviewNote ?? undefined,
           });
         }
       }
     }
 
+    const activityComparisons: ActivityComparisonRow[] = [
+      ...activityTargetBucket.values(),
+    ].map((bucket) => {
+      const targetValue = bucket.targets.reduce((s, t) => s + t.target, 0);
+      const verifiedActual = bucket.targets.reduce((s, t) => s + t.actual, 0);
+      const pendingValue = bucket.targets.reduce(
+        (s, t) => s + t.pendingValue,
+        0
+      );
+      const pendingCount = bucket.targets.reduce(
+        (s, t) => s + t.pendingCount,
+        0
+      );
+      const units = [...new Set(bucket.targets.map((t) => t.unit))];
+      const unitLabel = units.length === 1 ? units[0] : "units";
+      const metrics = computeTargetMetrics({
+        targetValue,
+        verifiedActual,
+        pendingActual: pendingValue,
+        deadline: bucket.dueDate,
+        now,
+      });
+      const avgAchievement =
+        bucket.targets.length > 0
+          ? round1(
+              bucket.targets.reduce((s, t) => s + t.achievementPct, 0) /
+                bucket.targets.length
+            )
+          : 0;
+
+      return {
+        activityId: bucket.activityId,
+        activityCode: bucket.activityCode,
+        activityTitle: bucket.activityTitle,
+        projectId: bucket.projectId,
+        projectName: bucket.projectName,
+        assignedStaff: bucket.assignedStaff,
+        targetCount: bucket.targets.length,
+        targetValue,
+        verifiedActual,
+        remaining: metrics.remaining,
+        pendingValue,
+        pendingCount,
+        achievementPct:
+          units.length === 1 ? metrics.achievementPct : avgAchievement,
+        unit: unitLabel,
+        status: metrics.status,
+        deadline: bucket.dueDate ? fmtDate(bucket.dueDate) : "No deadline",
+      };
+    });
+
     return {
       ok: true,
       data: {
         currentUser: { id: me.id, name: me.name ?? me.email },
         projects,
+        activities,
         staff: staffRows.map((s) => ({ id: s.id, name: s.name ?? s.email })),
         targets,
         staffUpdates,
+        activityComparisons,
       },
     };
   } catch (e) {
@@ -316,15 +685,36 @@ export async function createTarget(
   input: NewTargetInput
 ): Promise<ActionResult<{ code: string; title: string }>> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can add targets." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return { ok: false, error: "Only a Project Manager can add targets." };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const title = input.title.trim();
+    const description =
+      input.description?.trim() ||
+      "Planned target added by the Project Manager.";
     if (!title) return { ok: false, error: "Target title is required." };
-    if (!(input.targetValue > 0)) return { ok: false, error: "Target value must be greater than 0." };
-    if (!Number.isInteger(input.weight) || input.weight < 1 || input.weight > 100) {
-      return { ok: false, error: "Weight must be a whole number from 1 to 100." };
+    if (!(input.targetValue > 0) || !Number.isFinite(input.targetValue)) {
+      return { ok: false, error: "Target value must be greater than 0." };
+    }
+    if (
+      !Number.isInteger(input.weight) ||
+      input.weight < 1 ||
+      input.weight > 100
+    ) {
+      return {
+        ok: false,
+        error: "Weight must be a whole number from 1 to 100.",
+      };
     }
     if (!input.deadline) return { ok: false, error: "Deadline is required." };
 
@@ -340,11 +730,32 @@ export async function createTarget(
           id: input.assignedToId,
           role: "STAFF",
           isActive: true,
-          ...(me.role === "SUPER_ADMIN" ? {} : { organizationId: me.organizationId }),
+          ...staffScope(me),
         },
-        select: { id: true },
+        select: { id: true, name: true },
       });
       if (!staff) throw new ActionError("Choose a valid staff member.");
+
+      let linkedActivity: {
+        id: string;
+        code: string;
+        linkedTargetId: string | null;
+      } | null = null;
+      if (input.activityId) {
+        linkedActivity = await tx.activity.findFirst({
+          where: {
+            id: input.activityId,
+            projectId: project.id,
+            project: projectScope(me),
+          },
+          select: { id: true, code: true, linkedTargetId: true },
+        });
+        if (!linkedActivity) {
+          throw new ActionError(
+            "Selected activity does not belong to this project."
+          );
+        }
+      }
 
       const used = await tx.target.aggregate({
         where: { projectId: project.id, status: { not: "CANCELLED" } },
@@ -353,21 +764,31 @@ export async function createTarget(
       const usedWeight = used._sum.weight ?? 0;
       if (input.weight > 100 - usedWeight) {
         throw new ActionError(
-          `Weights in this project add up to ${usedWeight}% already. Only ${Math.max(0, 100 - usedWeight)}% is left, so this weight is too high.`
+          `Weights in this project add up to ${usedWeight}% already. Only ${Math.max(
+            0,
+            100 - usedWeight
+          )}% is left, so this weight is too high.`
         );
       }
 
-      const count = await tx.target.count({ where: { projectId: project.id } });
-      const code = `${project.code}-T${String(count + 1).padStart(2, "0")}`;
+      let n = (await tx.target.count({ where: { projectId: project.id } })) + 1;
+      let code = `${project.code}-T${String(n).padStart(2, "0")}`;
+      while (
+        await tx.target.findUnique({ where: { code }, select: { id: true } })
+      ) {
+        n += 1;
+        code = `${project.code}-T${String(n).padStart(2, "0")}`;
+      }
 
       const target = await tx.target.create({
         data: {
           projectId: project.id,
+          activityId: linkedActivity?.id ?? null,
           createdById: me.id,
           assignedToId: staff.id,
           code,
           title,
-          description: "Planned target added by the Project Manager.",
+          description,
           level: input.level === "Outcome" ? "OUTCOME" : "OUTPUT",
           weight: input.weight,
           targetValue: input.targetValue,
@@ -376,10 +797,29 @@ export async function createTarget(
         },
       });
 
-      // The first target of a project is used for cost per result until changed.
-      if (!project.mainTargetId) {
-        await tx.project.update({ where: { id: project.id }, data: { mainTargetId: target.id } });
+      if (linkedActivity && !linkedActivity.linkedTargetId) {
+        await tx.activity.update({
+          where: { id: linkedActivity.id },
+          data: { linkedTargetId: target.id },
+        });
       }
+
+      if (!project.mainTargetId) {
+        await tx.project.update({
+          where: { id: project.id },
+          data: { mainTargetId: target.id },
+        });
+      }
+
+      await tx.notification.create({
+        data: {
+          userId: staff.id,
+          title: "New target assigned",
+          message: `${code}: ${title} (${input.targetValue} ${input.unit.trim() || "units"}) under ${project.name}.`,
+          type: "TARGET",
+          link: "/staff/activities",
+        },
+      });
 
       await tx.auditLog.create({
         data: {
@@ -387,14 +827,20 @@ export async function createTarget(
           action: "CREATE_TARGET",
           module: "TARGET",
           recordId: target.id,
-          details: JSON.stringify({ code, title, weight: input.weight, level: input.level }),
+          details: JSON.stringify({
+            code,
+            title,
+            weight: input.weight,
+            level: input.level,
+            activityId: linkedActivity?.id ?? null,
+          }),
         },
       });
 
       return { code, title };
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: created };
   } catch (e) {
     console.error("createTarget", e);
@@ -406,29 +852,101 @@ export async function createTarget(
 /* Approve / reject                                                    */
 /* ------------------------------------------------------------------ */
 
-export async function approveUpdate(updateId: string): Promise<ActionResult> {
+export async function approveUpdate(
+  updateId: string,
+  feedback?: string
+): Promise<ActionResult> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can approve updates." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can approve updates.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
+    const cleanedFeedback = feedback?.trim() || null;
 
     await prisma.$transaction(async (tx) => {
       const u = await tx.targetUpdate.findFirst({
         where: { id: updateId, target: { project: projectScope(me) } },
-        include: { target: { select: { id: true, title: true, targetValue: true, status: true } } },
+        include: {
+          target: {
+            select: {
+              id: true,
+              title: true,
+              targetValue: true,
+              status: true,
+            },
+          },
+        },
       });
       if (!u) throw new ActionError("Update not found.");
-      if (u.status !== "PENDING") throw new ActionError("This update was already reviewed.");
+      if (u.status !== "PENDING") {
+        throw new ActionError("This update was already reviewed.");
+      }
       if (u.updatedById === me.id) {
-        throw new ActionError("You submitted this update yourself, so another person must approve it.");
+        throw new ActionError(
+          "You submitted this update yourself, so another person must approve it."
+        );
       }
 
-      // updateMany with the status in `where` stops two people approving the same update.
+      const now = new Date();
       const changed = await tx.targetUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },
-        data: { status: "VERIFIED", verifiedById: me.id, verifiedAt: new Date(), reviewNote: null },
+        data: {
+          status: "VERIFIED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          reviewNote: cleanedFeedback,
+        },
       });
-      if (changed.count !== 1) throw new ActionError("This update was already reviewed.");
+      if (changed.count !== 1) {
+        throw new ActionError("This update was already reviewed.");
+      }
+
+      if (u.activityUpdateId) {
+        await tx.activityUpdate.updateMany({
+          where: { id: u.activityUpdateId, status: "PENDING" },
+          data: {
+            status: "VERIFIED",
+            verifiedById: me.id,
+            verifiedAt: now,
+            reviewNote: cleanedFeedback,
+          },
+        });
+      }
+
+      await tx.evidence.updateMany({
+        where: {
+          OR: [
+            { targetUpdateId: u.id },
+            ...(u.activityUpdateId
+              ? [{ activityUpdateId: u.activityUpdateId }]
+              : []),
+          ],
+        },
+        data: { status: "VERIFIED", verifiedById: me.id, verifiedAt: now },
+      });
+
+      if (u.activityId) {
+        const waiting = await tx.activityUpdate.count({
+          where: { activityId: u.activityId, status: "PENDING" },
+        });
+        if (waiting === 0) {
+          await tx.activity.updateMany({
+            where: { id: u.activityId, status: "PENDING_REVIEW" },
+            data: { status: "IN_PROGRESS" },
+          });
+        }
+      }
 
       const sum = await tx.targetUpdate.aggregate({
         where: { targetId: u.targetId, status: "VERIFIED" },
@@ -439,16 +957,22 @@ export async function approveUpdate(updateId: string): Promise<ActionResult> {
       if (u.target.status !== "CANCELLED") {
         await tx.target.update({
           where: { id: u.targetId },
-          data: { status: total >= Number(u.target.targetValue) ? "ACHIEVED" : "ACTIVE" },
+          data: {
+            status:
+              total >= Number(u.target.targetValue) ? "ACHIEVED" : "ACTIVE",
+          },
         });
       }
 
       await tx.notification.create({
         data: {
           userId: u.updatedById,
-          title: "Update approved",
-          message: `Your update for "${u.target.title}" (+${Number(u.actualValue)}) was approved.`,
+          title: "Target update approved",
+          message: `Your update for "${u.target.title}" (+${Number(
+            u.actualValue
+          )}) was approved.${cleanedFeedback ? ` Feedback: ${cleanedFeedback}` : ""}`,
           type: "TARGET",
+          link: "/staff/activities",
         },
       });
 
@@ -462,12 +986,13 @@ export async function approveUpdate(updateId: string): Promise<ActionResult> {
             targetId: u.targetId,
             added: Number(u.actualValue),
             newActual: total,
+            feedback: cleanedFeedback,
           }),
         },
       });
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: null };
   } catch (e) {
     console.error("approveUpdate", e);
@@ -475,15 +1000,33 @@ export async function approveUpdate(updateId: string): Promise<ActionResult> {
   }
 }
 
-export async function rejectUpdate(updateId: string, reason: string): Promise<ActionResult> {
+export async function rejectUpdate(
+  updateId: string,
+  reason: string
+): Promise<ActionResult> {
   try {
-    const me = await getCurrentUser();
-    if (!me) return { ok: false, error: "You must be signed in." };
-    if (!canManage(me)) return { ok: false, error: "Only a Project Manager can reject updates." };
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return {
+        ok: false,
+        error: "Only a Project Manager can reject updates.",
+      };
+    }
+    if ("noOrg" in auth) {
+      return {
+        ok: false,
+        error: "Your account is not linked to an organization.",
+      };
+    }
+    const me = auth.user;
 
     const cleaned = reason.trim();
     if (!cleaned) {
-      return { ok: false, error: "A reason is required so the staff member knows what to fix." };
+      return {
+        ok: false,
+        error: "A reason is required so the staff member knows what to fix.",
+      };
     }
 
     await prisma.$transaction(async (tx) => {
@@ -492,19 +1035,74 @@ export async function rejectUpdate(updateId: string, reason: string): Promise<Ac
         include: { target: { select: { title: true } } },
       });
       if (!u) throw new ActionError("Update not found.");
+      if (u.updatedById === me.id) {
+        throw new ActionError(
+          "You submitted this update yourself, so another person must review it."
+        );
+      }
 
+      const now = new Date();
       const changed = await tx.targetUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },
-        data: { status: "REJECTED", verifiedById: me.id, verifiedAt: new Date(), reviewNote: cleaned },
+        data: {
+          status: "REJECTED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          reviewNote: cleaned,
+        },
       });
-      if (changed.count !== 1) throw new ActionError("This update was already reviewed.");
+      if (changed.count !== 1) {
+        throw new ActionError("This update was already reviewed.");
+      }
+
+      if (u.activityUpdateId) {
+        await tx.activityUpdate.updateMany({
+          where: { id: u.activityUpdateId, status: "PENDING" },
+          data: {
+            status: "REJECTED",
+            verifiedById: me.id,
+            verifiedAt: now,
+            reviewNote: cleaned,
+          },
+        });
+      }
+
+      await tx.evidence.updateMany({
+        where: {
+          OR: [
+            { targetUpdateId: u.id },
+            ...(u.activityUpdateId
+              ? [{ activityUpdateId: u.activityUpdateId }]
+              : []),
+          ],
+        },
+        data: {
+          status: "REJECTED",
+          verifiedById: me.id,
+          verifiedAt: now,
+          reviewNote: cleaned,
+        },
+      });
+
+      if (u.activityId) {
+        const waiting = await tx.activityUpdate.count({
+          where: { activityId: u.activityId, status: "PENDING" },
+        });
+        if (waiting === 0) {
+          await tx.activity.updateMany({
+            where: { id: u.activityId, status: "PENDING_REVIEW" },
+            data: { status: "IN_PROGRESS" },
+          });
+        }
+      }
 
       await tx.notification.create({
         data: {
           userId: u.updatedById,
-          title: "Update needs correction",
+          title: "Target update needs correction",
           message: `Your update for "${u.target.title}" was sent back: ${cleaned}`,
           type: "TARGET",
+          link: "/staff/activities",
         },
       });
 
@@ -519,7 +1117,7 @@ export async function rejectUpdate(updateId: string, reason: string): Promise<Ac
       });
     });
 
-    revalidatePath(PAGE_PATH);
+    revalidateTargetFlowPaths();
     return { ok: true, data: null };
   } catch (e) {
     console.error("rejectUpdate", e);

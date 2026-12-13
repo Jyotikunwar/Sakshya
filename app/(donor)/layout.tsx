@@ -1,16 +1,23 @@
 import { Suspense, type ReactNode } from "react";
 import DonorSidebar from "@/components/Donor/DonorSidebar";
 import RoleGuard from "@/components/auth/RoleGuard";
+import { getMyPendingFundingCount } from "@/app/actions/donor/confirmations";
 
-// TODO: read from the API. Same number as the Waiting for My Confirmation card on the dashboard.
-const PENDING_CONFIRMATIONS = 1;
+async function DonorSidebarWithCount() {
+  const pendingCount = await getMyPendingFundingCount();
+  return <DonorSidebar pendingCount={pendingCount} />;
+}
 
 export default function DonorLayout({ children }: { children: ReactNode }) {
   return (
     <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
       <RoleGuard allowedRoles={["DONOR"]}>
         <div className="flex min-h-screen bg-slate-50">
-          <DonorSidebar pendingCount={PENDING_CONFIRMATIONS} />
+          <Suspense
+            fallback={<aside className="hidden w-72 shrink-0 bg-slate-900 md:block" />}
+          >
+            <DonorSidebarWithCount />
+          </Suspense>
           <div className="flex min-w-0 flex-1 flex-col">{children}</div>
         </div>
       </RoleGuard>

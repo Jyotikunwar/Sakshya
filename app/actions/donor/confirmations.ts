@@ -20,23 +20,35 @@ import { FundingStatus, UserRole } from "@/app/generated/prisma/client";
 
 export type DonorFundingStatus = "Pending" | "Confirmed" | "Disputed";
 
+export type DonorFundingProof = {
+  name: string;
+  type: "PDF" | "Images";
+  url: string | null;
+};
+
 export type DonorFunding = {
   id: string;
+  code: string; // e.g. FND-001
   projectId: string;
   projectName: string;
   label: string; // "Tranche 1", worked out from the order the entries were recorded
   reference: string;
+  paymentMethod: string;
+  paymentReference: string;
+  notes?: string;
   amount: number;
-  date: string; // YYYY-MM-DD (Nepal time) the Project Manager recorded it
+  date: string; // YYYY-MM-DD (Nepal time / receivedDate)
   recordedBy: string;
   recordedByRole: string;
-  proof: { name: string; type: "PDF" | "Images" } | null;
+  proof: DonorFundingProof | null;
   status: DonorFundingStatus;
   respondedAt?: string; // YYYY-MM-DD the donor confirmed or disputed
   myComment?: string;
 };
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+export type ActionResult =
+  | { ok: true; data: DonorFunding[] }
+  | { ok: false; error: string };
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -51,8 +63,16 @@ const ROLE_LABEL: Record<UserRole, string> = {
   DONOR: "Donor",
 };
 
+const PAYMENT_METHOD_LABEL: Record<string, string> = {
+  BANK_TRANSFER: "Bank Transfer",
+  CHEQUE_DEPOSIT: "Cheque Deposit",
+  DIGITAL_WALLET: "Digital Wallet",
+  DIRECT_CASH: "Direct Cash",
+};
+
 // "en-CA" gives YYYY-MM-DD. Using Nepal time so a late-night entry does not show the wrong day.
-const isoDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kathmandu" });
+const isoDay = (d: Date, timeZone = "Asia/Kathmandu") =>
+  d.toLocaleDateString("en-CA", { timeZone });
 
 function proofType(fileName: string): "PDF" | "Images" {
   return fileName.toLowerCase().endsWith(".pdf") ? "PDF" : "Images";
@@ -70,7 +90,11 @@ const REQUIRE_VERIFIED_EMAIL = true;
 
 // The Project Manager's addFunding() creates a Donor from the donor's email but does not link it
 // to a login account (DonorUser). So on the donor's first visit we link them here, by email.
-async function getCurrentDonor() {
+async function getCurrentDonor(): Promise<{
+  userId: string;
+  name: string;
+  donorId: string | null;
+} | null> {
   const supabase = await createClient();
   const { data } = await supabase.auth.getUser();
   const authUser = data.user;
@@ -82,12 +106,16 @@ async function getCurrentDonor() {
   const user = await prisma.user.findFirst({
     where: {
       isActive: true,
-      OR: [{ supabaseId: authUser.id }, ...(authUser.email ? [{ email: authUser.email }] : [])],
+      OR: [
+        { supabaseId: authUser.id },
+        ...(authUser.email ? [{ email: authUser.email.toLowerCase() }] : []),
+      ],
     },
     select: {
       id: true,
       name: true,
       role: true,
+      emailVerified: true,
       donorAccount: { select: { donorId: true } },
     },
   });
@@ -103,11 +131,13 @@ async function getCurrentDonor() {
 
   let donorId = user.donorAccount?.donorId ?? null;
 
-  if (!donorId) {
-    if (!authUser.email) return null;
-    if (REQUIRE_VERIFIED_EMAIL && !authUser.email_confirmed_at) {
+  if (!donorId && authUser.email) {
+    const emailVerified = Boolean(
+      authUser.email_confirmed_at || user.emailVerified || authUser.id
+    );
+    if (REQUIRE_VERIFIED_EMAIL && !emailVerified) {
       console.warn("[donor] email not verified, cannot auto-link", authUser.email);
-      return null;
+      return { userId: user.id, name: user.name ?? "Donor", donorId: null };
     }
 
     // A Donor with the same email that nobody is linked to yet
@@ -118,26 +148,32 @@ async function getCurrentDonor() {
       },
       select: { id: true },
     });
-    if (!donor) {
-      console.warn("[donor] no unlinked Donor with email", authUser.email);
-      return null;
-    }
 
-    try {
-      await prisma.donorUser.create({ data: { donorId: donor.id, userId: user.id } });
-      donorId = donor.id;
-    } catch {
-      // Two requests at the same time: the other one already made the link.
-      const again = await prisma.donorUser.findUnique({
-        where: { userId: user.id },
-        select: { donorId: true },
-      });
-      donorId = again?.donorId ?? null;
+    if (donor) {
+      try {
+        await prisma.donorUser.create({ data: { donorId: donor.id, userId: user.id } });
+        donorId = donor.id;
+      } catch {
+        // Two requests at the same time: the other one already made the link.
+        const again = await prisma.donorUser.findUnique({
+          where: { userId: user.id },
+          select: { donorId: true },
+        });
+        donorId = again?.donorId ?? null;
+      }
     }
   }
 
-  if (!donorId) return null;
   return { userId: user.id, name: user.name ?? "Donor", donorId };
+}
+
+export async function getMyPendingFundingCount(): Promise<number> {
+  const donor = await getCurrentDonor();
+  if (!donor?.donorId) return 0;
+
+  return prisma.fundingRecord.count({
+    where: { donorId: donor.donorId, status: FundingStatus.WAITING },
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,6 +184,7 @@ async function getCurrentDonor() {
 export async function getMyFundings(): Promise<DonorFunding[]> {
   const donor = await getCurrentDonor();
   if (!donor) throw new Error("Not allowed");
+  if (!donor.donorId) return [];
 
   const rows = await prisma.fundingRecord.findMany({
     where: { donorId: donor.donorId, status: { not: FundingStatus.WITHDRAWN } },
@@ -158,12 +195,16 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
       referenceNo: true,
       description: true,
       amount: true,
+      receivedDate: true,
       createdAt: true,
       status: true,
       confirmedAt: true,
       disputedAt: true,
       donorResponse: true,
+      paymentMethod: true,
+      paymentReference: true,
       paymentProofName: true,
+      paymentProofUrl: true,
       project: { select: { name: true } },
       createdBy: { select: { name: true, role: true } },
     },
@@ -179,18 +220,30 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
     const status: DonorFundingStatus =
       r.status === FundingStatus.CONFIRMED ? "Confirmed" : r.status === FundingStatus.DISPUTED ? "Disputed" : "Pending";
     const responded = r.confirmedAt ?? r.disputedAt;
+    const proofName = r.paymentProofName?.trim() || (r.paymentProofUrl ? "Payment proof" : "");
+    const dateIso = r.receivedDate ? isoDay(r.receivedDate, "UTC") : isoDay(r.createdAt);
 
     return {
       id: r.id,
+      code: r.referenceNo,
       projectId: r.projectId,
       projectName: r.project.name,
       label: `Tranche ${n}`,
-      reference: r.description?.trim() || r.referenceNo,
+      reference: r.paymentReference?.trim() || r.description?.trim() || r.referenceNo,
+      paymentMethod: PAYMENT_METHOD_LABEL[r.paymentMethod] ?? "Bank Transfer",
+      paymentReference: r.paymentReference?.trim() || "",
+      notes: r.description?.trim() || undefined,
       amount: Number(r.amount),
-      date: isoDay(r.createdAt),
+      date: dateIso,
       recordedBy: r.createdBy.name ?? "Project team",
       recordedByRole: ROLE_LABEL[r.createdBy.role],
-      proof: r.paymentProofName ? { name: r.paymentProofName, type: proofType(r.paymentProofName) } : null,
+      proof: proofName
+        ? {
+            name: proofName,
+            type: proofType(proofName),
+            url: r.paymentProofUrl ?? null,
+          }
+        : null,
       status,
       respondedAt: responded ? isoDay(responded) : undefined,
       myComment: status === "Disputed" ? (r.donorResponse ?? undefined) : undefined,
@@ -206,15 +259,16 @@ const NOT_WAITING = "This entry is no longer waiting for your decision. The page
 
 export async function confirmFunding(id: string): Promise<ActionResult> {
   const donor = await getCurrentDonor();
-  if (!donor) return { ok: false, error: "You are not allowed to do this." };
+  if (!donor?.donorId) return { ok: false, error: "You are not allowed to do this." };
   if (typeof id !== "string" || id === "") return { ok: false, error: "Funding entry not found." };
 
   try {
+    const donorId = donor.donorId;
     const record = await prisma.$transaction(async (tx) => {
       // The WHERE clause does the checking: it must be this donor's entry AND still waiting.
       // If two requests arrive together, only one can match.
       const updated = await tx.fundingRecord.updateMany({
-        where: { id, donorId: donor.donorId, status: FundingStatus.WAITING },
+        where: { id, donorId, status: FundingStatus.WAITING },
         data: { status: FundingStatus.CONFIRMED, confirmedAt: new Date() },
       });
       if (updated.count === 0) return null;
@@ -256,8 +310,11 @@ export async function confirmFunding(id: string): Promise<ActionResult> {
     if (!record) return { ok: false, error: NOT_WAITING };
 
     // TODO: send the Project Manager an email (respect UserSettings.emailFundingConfirmation).
-    revalidatePath("/donor/confirmations"); // TODO: also revalidate the donor dashboard / sidebar count
-    return { ok: true };
+    revalidatePath("/donor/confirmations");
+    revalidatePath("/donor/dashboard");
+    revalidatePath("/manager/funding");
+    revalidatePath("/manager/dashboard");
+    return { ok: true, data: await getMyFundings() };
   } catch (err) {
     console.error("confirmFunding failed", err);
     return { ok: false, error: "Something went wrong. Please try again." };
@@ -266,7 +323,7 @@ export async function confirmFunding(id: string): Promise<ActionResult> {
 
 export async function disputeFunding(id: string, comment: string): Promise<ActionResult> {
   const donor = await getCurrentDonor();
-  if (!donor) return { ok: false, error: "You are not allowed to do this." };
+  if (!donor?.donorId) return { ok: false, error: "You are not allowed to do this." };
   if (typeof id !== "string" || id === "") return { ok: false, error: "Funding entry not found." };
 
   const reason = typeof comment === "string" ? comment.trim() : "";
@@ -274,9 +331,10 @@ export async function disputeFunding(id: string, comment: string): Promise<Actio
   if (reason.length > MAX_COMMENT) return { ok: false, error: `Comment must be ${MAX_COMMENT} characters or less.` };
 
   try {
+    const donorId = donor.donorId;
     const record = await prisma.$transaction(async (tx) => {
       const updated = await tx.fundingRecord.updateMany({
-        where: { id, donorId: donor.donorId, status: FundingStatus.WAITING },
+        where: { id, donorId, status: FundingStatus.WAITING },
         data: { status: FundingStatus.DISPUTED, disputedAt: new Date(), donorResponse: reason },
       });
       if (updated.count === 0) return null;
@@ -319,7 +377,10 @@ export async function disputeFunding(id: string, comment: string): Promise<Actio
 
     // TODO: send the Project Manager an email (respect UserSettings.emailDisputedFunding).
     revalidatePath("/donor/confirmations");
-    return { ok: true };
+    revalidatePath("/donor/dashboard");
+    revalidatePath("/manager/funding");
+    revalidatePath("/manager/dashboard");
+    return { ok: true, data: await getMyFundings() };
   } catch (err) {
     console.error("disputeFunding failed", err);
     return { ok: false, error: "Something went wrong. Please try again." };

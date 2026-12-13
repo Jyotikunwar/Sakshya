@@ -36,7 +36,7 @@ import {
   createTarget,
   approveUpdate,
   rejectUpdate,
-} from "@/app/actions/manager/target"; // change to the path where you save target.ts
+} from "@/app/actions/manager/target";
 import type {
   ShownStatus,
   TargetLevel,
@@ -44,8 +44,11 @@ import type {
   StaffUpdate,
   TargetItem,
   ProjectInfo,
+  ActivityOption,
+  ActivityComparisonRow,
   StaffMember,
 } from "@/app/actions/manager/target";
+import { FileText, ExternalLink } from "lucide-react";
 /* ------------------------------------------------------------------ */
 /* UI constants (these are not data, so they stay here)                */
 /* ------------------------------------------------------------------ */
@@ -98,13 +101,17 @@ function expectedPct(start: string, end: string) {
 
 function statusOf(t: TargetItem, pending: Map<string, StaffUpdate>): ShownStatus {
   if (t.status === "Achieved") return "Achieved";
-  return pending.has(t.id) ? "Pending Review" : "In progress";
+  if (t.status === "Delayed") return "Delayed";
+  if (pending.has(t.id) || t.pendingCount > 0) return "Pending Review";
+  return t.status;
 }
 
 const statusStyle: Record<ShownStatus, string> = {
   Achieved: "bg-emerald-50 text-emerald-700 border border-emerald-200",
   "Pending Review": "bg-amber-50 text-amber-700 border border-amber-200",
-  "In progress": "bg-blue-50 text-blue-700 border border-blue-200",
+  "In Progress": "bg-blue-50 text-blue-700 border border-blue-200",
+  "Not Started": "bg-slate-100 text-slate-600 border border-slate-200",
+  Delayed: "bg-rose-50 text-rose-700 border border-rose-200",
 };
 
 /* ------------------------------------------------------------------ */
@@ -311,6 +318,8 @@ export default function TargetVsActualPage() {
   const [targets, setTargets] = useState<TargetItem[]>([]);
   const [staffUpdates, setStaffUpdates] = useState<StaffUpdate[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [activities, setActivities] = useState<ActivityOption[]>([]);
+  const [activityComparisons, setActivityComparisons] = useState<ActivityComparisonRow[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -326,6 +335,7 @@ export default function TargetVsActualPage() {
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [reviewingUpdate, setReviewingUpdate] = useState<StaffUpdate | null>(null);
+  const [reviewFeedback, setReviewFeedback] = useState("");
   const [reviewError, setReviewError] = useState("");
   const [rejectingUpdate, setRejectingUpdate] = useState<StaffUpdate | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -340,7 +350,9 @@ export default function TargetVsActualPage() {
 
   // New target form (newStaff holds the staff user id)
   const [newTitle, setNewTitle] = useState("");
+  const [newDescription, setNewDescription] = useState("");
   const [newProject, setNewProject] = useState("");
+  const [newActivityId, setNewActivityId] = useState("");
   const [newLevel, setNewLevel] = useState<TargetLevel>("Output");
   const [newTargetVal, setNewTargetVal] = useState("");
   const [newUnit, setNewUnit] = useState("students");
@@ -359,6 +371,8 @@ export default function TargetVsActualPage() {
     }
     const d = res.data;
     setProjects(d.projects);
+    setActivities(d.activities);
+    setActivityComparisons(d.activityComparisons);
     setStaff(d.staff);
     setTargets(d.targets);
     setStaffUpdates(d.staffUpdates);
@@ -370,7 +384,30 @@ export default function TargetVsActualPage() {
   }
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    getTargetPageData().then((res) => {
+      if (!active) return;
+      if (!res.ok) {
+        setLoadError(res.error);
+        setLoading(false);
+        return;
+      }
+      const d = res.data;
+      setProjects(d.projects);
+      setActivities(d.activities);
+      setActivityComparisons(d.activityComparisons);
+      setStaff(d.staff);
+      setTargets(d.targets);
+      setStaffUpdates(d.staffUpdates);
+      setCurrentUser(d.currentUser);
+      setNewProject((p) => p || d.projects[0]?.name || "");
+      setNewStaff((s) => s || d.staff[0]?.id || "");
+      setLoadError("");
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Staff updates waiting for approval, one per target
@@ -484,6 +521,18 @@ export default function TargetVsActualPage() {
             };
           });
 
+  const selectedProjectObj = useMemo(
+    () => projects.find((p) => p.name === newProject) ?? null,
+    [projects, newProject]
+  );
+  const activitiesForNewProject = useMemo(
+    () =>
+      selectedProjectObj
+        ? activities.filter((a) => a.projectId === selectedProjectObj.id)
+        : [],
+    [activities, selectedProjectObj]
+  );
+
   // Add target
   function weightUsed(project: string) {
     return targets.filter((t) => t.projectName === project).reduce((s, t) => s + t.weight, 0);
@@ -492,6 +541,8 @@ export default function TargetVsActualPage() {
 
   function openAddModal() {
     if (selectedProject !== "All Projects") setNewProject(selectedProject);
+    setNewActivityId("");
+    setNewDescription("");
     setFormError("");
     setIsAddModalOpen(true);
   }
@@ -518,7 +569,9 @@ export default function TargetVsActualPage() {
     startSaving(async () => {
       const res = await createTarget({
         projectId: project.id,
+        activityId: newActivityId || undefined,
         title: newTitle,
+        description: newDescription,
         level: newLevel,
         weight,
         targetValue: value,
@@ -531,6 +584,8 @@ export default function TargetVsActualPage() {
       await loadData();
       setIsAddModalOpen(false);
       setNewTitle("");
+      setNewDescription("");
+      setNewActivityId("");
       setNewTargetVal("");
       setNewWeight("");
       setFormError("");
@@ -545,6 +600,7 @@ export default function TargetVsActualPage() {
   // Review, approve, reject
   function openReview(update: StaffUpdate) {
     setReviewError("");
+    setReviewFeedback("");
     setReviewingUpdate(update);
   }
 
@@ -561,16 +617,17 @@ export default function TargetVsActualPage() {
     const updated = previous + update.submittedActual;
 
     startSaving(async () => {
-      const res = await approveUpdate(update.id);
+      const res = await approveUpdate(update.id, reviewFeedback);
       if (!res.ok) return setReviewError(res.error);
 
       await loadData();
       setReviewingUpdate(null);
+      setReviewFeedback("");
       setNotice({
         type: "success",
         title: `Approved: +${update.submittedActual} ${update.unit}`,
         message: `${target.title} went from ${previous.toLocaleString()} to ${updated.toLocaleString()} ${update.unit} (${round1(
-          (updated / target.target) * 100
+          target.target > 0 ? (updated / target.target) * 100 : 0
         )}% of target). The graph, overall progress and cost per result now include it. The approval is recorded in the Audit Log.`,
       });
     });
@@ -711,8 +768,10 @@ export default function TargetVsActualPage() {
                 className="cursor-pointer rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-blue-100"
               >
                 <option value="All Status">All Status</option>
-                <option value="In progress">In progress</option>
+                <option value="Not Started">Not Started</option>
+                <option value="In Progress">In Progress</option>
                 <option value="Pending Review">Pending Review</option>
+                <option value="Delayed">Delayed</option>
                 <option value="Achieved">Achieved</option>
               </select>
             </div>
@@ -1080,8 +1139,17 @@ export default function TargetVsActualPage() {
                           <span className="text-[11px] font-semibold text-slate-500">· {update.projectName}</span>
                         </div>
                         <p className="text-xs text-slate-500">
-                          Submitted by <strong className="text-slate-800">{update.staffName}</strong> · {update.submittedDate}
+                          Submitted by <strong className="text-slate-800">{update.staffName}</strong> · Submission date:{" "}
+                          <strong className="text-slate-700">{update.submissionDate}</strong> · Logged {update.submittedDate}
+                          {update.activityTitle && (
+                            <span className="ml-1 font-semibold text-blue-700">· {update.activityTitle}</span>
+                          )}
                         </p>
+                        {update.description && (
+                          <p className="mt-1 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700">
+                            &quot;{update.description}&quot;
+                          </p>
+                        )}
                         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-600">
                           <span>
                             Submitted actual: <strong className="font-bold text-emerald-700">+{update.submittedActual} {update.unit}</strong>
@@ -1136,6 +1204,23 @@ export default function TargetVsActualPage() {
                         </div>
                       </div>
                     )}
+                    {update.evidenceDocuments.length > 0 && (
+                      <div className="flex flex-wrap gap-2 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                        {update.evidenceDocuments.map((doc) => (
+                          <a
+                            key={doc.id}
+                            href={doc.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            <span>{doc.title}</span>
+                            <ExternalLink className="h-3 w-3 text-slate-400" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -1169,6 +1254,118 @@ export default function TargetVsActualPage() {
             <p className="text-[11px] text-rose-700">
               These are not counted in the actual. The staff member can submit a corrected update.
             </p>
+          </section>
+        )}
+
+        {/* Activity-wise Target vs Actual Comparison */}
+        {activityComparisons.filter(
+          (row) =>
+            selectedProject === "All Projects" ||
+            row.projectName === selectedProject
+        ).length > 0 && (
+          <section className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Activity-wise Target vs Actual
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Compares planned targets against manager-verified achievements per activity.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                {
+                  activityComparisons.filter(
+                    (row) =>
+                      selectedProject === "All Projects" ||
+                      row.projectName === selectedProject
+                  ).length
+                }{" "}
+                activities with targets
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-2.5 pr-4">Activity</th>
+                    <th className="py-2.5 pr-4">Staff</th>
+                    <th className="py-2.5 pr-4">Target</th>
+                    <th className="py-2.5 pr-4">Verified Actual</th>
+                    <th className="py-2.5 pr-4">Remaining</th>
+                    <th className="py-2.5 pr-4">Pending Review</th>
+                    <th className="py-2.5 pr-4">Achievement</th>
+                    <th className="py-2.5 text-right">Status &amp; Deadline</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {activityComparisons
+                    .filter(
+                      (row) =>
+                        selectedProject === "All Projects" ||
+                        row.projectName === selectedProject
+                    )
+                    .map((row) => (
+                      <tr key={row.activityId} className="hover:bg-slate-50/60">
+                        <td className="py-3 pr-4">
+                          <div className="font-bold text-slate-900">
+                            {row.activityCode} · {row.activityTitle}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {row.projectName} · {row.targetCount}{" "}
+                            {row.targetCount === 1 ? "target" : "targets"}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4 font-medium text-slate-700">
+                          {row.assignedStaff}
+                        </td>
+                        <td className="py-3 pr-4 font-semibold text-slate-900 whitespace-nowrap">
+                          {row.targetValue.toLocaleString()} {row.unit}
+                        </td>
+                        <td className="py-3 pr-4 font-bold text-emerald-700 whitespace-nowrap">
+                          {row.verifiedActual.toLocaleString()} {row.unit}
+                        </td>
+                        <td className="py-3 pr-4 font-semibold text-slate-700 whitespace-nowrap">
+                          {row.remaining.toLocaleString()} {row.unit}
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          {row.pendingCount > 0 ? (
+                            <span className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 border border-amber-200">
+                              +{row.pendingValue.toLocaleString()} ({row.pendingCount})
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">None</span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-4">
+                          <div className="flex items-center gap-2">
+                            <div className="h-2 w-20 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-emerald-500"
+                                style={{
+                                  width: `${Math.min(100, row.achievementPct)}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="font-bold text-slate-800">
+                              {row.achievementPct}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 text-right whitespace-nowrap">
+                          <div className="flex flex-col items-end gap-0.5">
+                            <StatusBadge status={row.status} />
+                            <span className="text-[10px] text-slate-400">
+                              Due {row.deadline}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
 
@@ -1247,13 +1444,14 @@ export default function TargetVsActualPage() {
                   {/* Target cards */}
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                     {proj.shownTargets.map((item) => {
-                      const raw = rawPercent(item);
+                      const raw = item.achievementPct;
                       const approvedBar = Math.min(raw, 100);
                       const pending = pendingByTarget.get(item.id);
-                      const pendingBar = pending
+                      const pendingVal = item.pendingValue > 0 ? item.pendingValue : (pending?.submittedActual ?? 0);
+                      const pendingBar = item.target > 0 && pendingVal > 0
                         ? Math.max(
                             0,
-                            Math.min((pending.submittedActual / item.target) * 100, 100 - approvedBar)
+                            Math.min((pendingVal / item.target) * 100, 100 - approvedBar)
                           )
                         : 0;
                       const shown = statusOf(item, pendingByTarget);
@@ -1274,11 +1472,16 @@ export default function TargetVsActualPage() {
                                     Weight {item.weight}%
                                   </span>
                                 </div>
+                                {item.activityLabel && (
+                                  <p className="mt-1 truncate text-[11px] font-medium text-blue-700">
+                                    Activity: {item.activityLabel}
+                                  </p>
+                                )}
                               </div>
                               <StatusBadge status={shown} />
                             </div>
 
-                            <dl className="grid grid-cols-2 gap-4 border-t border-slate-100 pt-3 text-xs">
+                            <dl className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-xs">
                               <div>
                                 <dt className="text-[11px] text-slate-400">Target</dt>
                                 <dd className="font-semibold text-slate-900">
@@ -1286,25 +1489,33 @@ export default function TargetVsActualPage() {
                                 </dd>
                               </div>
                               <div>
-                                <dt className="text-[11px] text-slate-400">Approved actual</dt>
+                                <dt className="text-[11px] text-slate-400">Approved</dt>
                                 <dd className="font-bold text-emerald-700">
                                   {item.actual.toLocaleString()} {item.unit}
                                 </dd>
                               </div>
+                              <div>
+                                <dt className="text-[11px] text-slate-400">Remaining</dt>
+                                <dd className="font-semibold text-slate-800">
+                                  {item.remaining.toLocaleString()} {item.unit}
+                                </dd>
+                              </div>
                             </dl>
 
-                            {pending && (
+                            {(pending || item.pendingCount > 0) && (
                               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/90 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
                                 <span className="font-medium">
-                                  +{pending.submittedActual} {item.unit} reported by {pending.staffName}
+                                  +{pendingVal.toLocaleString()} {item.unit} awaiting verification ({item.pendingCount})
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => openReview(pending)}
-                                  className="ml-1.5 shrink-0 cursor-pointer font-bold text-blue-700 hover:underline"
-                                >
-                                  Review →
-                                </button>
+                                {pending && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReview(pending)}
+                                    className="ml-1.5 shrink-0 cursor-pointer font-bold text-blue-700 hover:underline"
+                                  >
+                                    Review →
+                                  </button>
+                                )}
                               </div>
                             )}
 
@@ -1332,18 +1543,30 @@ export default function TargetVsActualPage() {
                               </div>
                               <div className="flex items-center justify-between text-xs">
                                 <span className="font-bold text-emerald-700">
-                                  {raw}% approved{raw > 100 ? " (above target)" : ""}
+                                  {raw}% achieved{raw > 100 ? " (above target)" : ""}
                                 </span>
-                                {item.evidencePhotos && item.evidencePhotos.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPreviewPhoto(item.evidencePhotos![0])}
-                                    className="flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
-                                  >
-                                    <Eye className="h-3 w-3" />
-                                    {item.evidencePhotos.length} {item.evidencePhotos.length === 1 ? "Photo" : "Photos"}
-                                  </button>
-                                )}
+                                <div className="flex items-center gap-2">
+                                  {item.evidencePhotos && item.evidencePhotos.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewPhoto(item.evidencePhotos![0])}
+                                      className="flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                                    >
+                                      <Eye className="h-3 w-3" />
+                                      {item.evidencePhotos.length} {item.evidencePhotos.length === 1 ? "Photo" : "Photos"}
+                                    </button>
+                                  )}
+                                  {item.evidenceDocuments && item.evidenceDocuments.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewingTarget(item)}
+                                      className="flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-slate-600 hover:underline"
+                                    >
+                                      <FileText className="h-3 w-3" />
+                                      {item.evidenceDocuments.length} Doc{item.evidenceDocuments.length === 1 ? "" : "s"}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                               {pendingBar > 0 && (
                                 <p className="text-[10px] text-amber-700">
@@ -1354,7 +1577,12 @@ export default function TargetVsActualPage() {
                           </div>
 
                           <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4">
-                            <span className="text-[11px] text-slate-400">Staff: {item.assignedStaff}</span>
+                            <div className="flex flex-col text-[11px] text-slate-400">
+                              <span>Staff: {item.assignedStaff}</span>
+                              <span className={item.isOverdue ? "font-semibold text-rose-600" : ""}>
+                                Due: {item.deadline}
+                              </span>
+                            </div>
                             <button
                               type="button"
                               onClick={() => setViewingTarget(item)}
@@ -1391,12 +1619,35 @@ export default function TargetVsActualPage() {
               </span>
               <select
                 value={newProject}
-                onChange={(e) => setNewProject(e.target.value)}
+                onChange={(e) => {
+                  setNewProject(e.target.value);
+                  setNewActivityId("");
+                }}
                 className={`${inputCls} cursor-pointer`}
               >
                 {PROJECTS.map((p) => (
                   <option key={p} value={p}>
                     {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className={labelCls}>Linked Activity (optional)</span>
+              <select
+                value={newActivityId}
+                onChange={(e) => setNewActivityId(e.target.value)}
+                className={`${inputCls} cursor-pointer`}
+              >
+                <option value="">
+                  {activitiesForNewProject.length > 0
+                    ? "Link to project activity..."
+                    : "No activities in this project yet"}
+                </option>
+                {activitiesForNewProject.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.code} · {a.title}
                   </option>
                 ))}
               </select>
@@ -1412,6 +1663,17 @@ export default function TargetVsActualPage() {
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 className={inputCls}
+              />
+            </label>
+
+            <label className="block">
+              <span className={labelCls}>Description</span>
+              <textarea
+                rows={2}
+                placeholder="Describe what this target measures and how it will be verified..."
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+                className={`${inputCls} resize-none`}
               />
             </label>
 
@@ -1548,14 +1810,26 @@ export default function TargetVsActualPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Submission date:</span>
-                <span className="font-semibold text-slate-700">{reviewingUpdate.submittedDate}</span>
+                <span className="font-semibold text-slate-700">{reviewingUpdate.submissionDate}</span>
               </div>
+              {reviewingUpdate.activityTitle && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Activity:</span>
+                  <span className="font-semibold text-blue-700">{reviewingUpdate.activityTitle}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-slate-500">Submitted result:</span>
                 <span className="font-extrabold text-emerald-700">
                   +{reviewingUpdate.submittedActual} {reviewingUpdate.unit}
                 </span>
               </div>
+              {reviewingUpdate.description && (
+                <div className="border-t border-slate-200/70 pt-2 text-slate-700">
+                  <span className="block font-semibold text-slate-500 mb-0.5">Progress note:</span>
+                  {reviewingUpdate.description}
+                </div>
+              )}
             </div>
 
             {/* What approving would change */}
@@ -1599,6 +1873,38 @@ export default function TargetVsActualPage() {
                   <PhotoCard key={photo.id} photo={photo} onOpen={setPreviewPhoto} tall />
                 ))}
               </div>
+              {reviewingUpdate.evidenceDocuments.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {reviewingUpdate.evidenceDocuments.map((doc) => (
+                    <a
+                      key={doc.id}
+                      href={doc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>{doc.title}</span>
+                      <ExternalLink className="h-3 w-3 text-slate-400" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Optional manager feedback */}
+            <div>
+              <label htmlFor="review-feedback" className="block text-xs font-bold text-slate-700 mb-1">
+                Manager feedback / verification note (optional)
+              </label>
+              <input
+                id="review-feedback"
+                type="text"
+                value={reviewFeedback}
+                onChange={(e) => setReviewFeedback(e.target.value)}
+                placeholder="e.g. Verified against signed school attendance roster."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+              />
             </div>
 
             {/* Approval gate */}
@@ -1787,8 +2093,39 @@ export default function TargetVsActualPage() {
               </div>
               <div>
                 <dt className="text-slate-400">Deadline</dt>
-                <dd className="mt-0.5 font-semibold text-slate-900">{viewingTarget.deadline}</dd>
+                <dd className={`mt-0.5 font-semibold ${viewingTarget.isOverdue ? "text-rose-600" : "text-slate-900"}`}>
+                  {viewingTarget.deadline}
+                </dd>
               </div>
+              <div>
+                <dt className="text-slate-400">Remaining target</dt>
+                <dd className="mt-0.5 font-bold text-slate-900">
+                  {viewingTarget.remaining.toLocaleString()} {viewingTarget.unit}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Pending verification</dt>
+                <dd className="mt-0.5 font-semibold text-amber-700">
+                  {viewingTarget.pendingCount > 0
+                    ? `+${viewingTarget.pendingValue.toLocaleString()} ${viewingTarget.unit} (${viewingTarget.pendingCount})`
+                    : "None"}
+                </dd>
+              </div>
+              {viewingTarget.linkedActivities.length > 0 && (
+                <div className="col-span-2 border-t border-slate-100 pt-3">
+                  <dt className="text-slate-400">Connected activities</dt>
+                  <dd className="mt-1 flex flex-wrap gap-1.5">
+                    {viewingTarget.linkedActivities.map((a) => (
+                      <span
+                        key={a.id}
+                        className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800"
+                      >
+                        {a.code} · {a.title}
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              )}
               {detailProject && (
                 <div className="col-span-2 border-t border-slate-100 pt-3">
                   <dt className="text-slate-400">Project cost per result</dt>
@@ -1818,6 +2155,29 @@ export default function TargetVsActualPage() {
                 <div className="grid grid-cols-2 gap-3">
                   {viewingTarget.evidencePhotos.map((photo) => (
                     <PhotoCard key={photo.id} photo={photo} onOpen={setPreviewPhoto} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {viewingTarget.evidenceDocuments && viewingTarget.evidenceDocuments.length > 0 && (
+              <div className="border-t border-slate-100 pt-3">
+                <span className="mb-2 block text-xs font-bold text-slate-800">
+                  Approved supporting documents ({viewingTarget.evidenceDocuments.length})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {viewingTarget.evidenceDocuments.map((doc) => (
+                    <a
+                      key={doc.id}
+                      href={doc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>{doc.title}</span>
+                      <ExternalLink className="h-3 w-3 text-slate-400" />
+                    </a>
                   ))}
                 </div>
               </div>

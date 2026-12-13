@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ListTodo,
@@ -24,105 +24,174 @@ import {
   MessageSquare,
   ChevronRight,
   Info,
+  Trash2,
+  RefreshCw,
+  FolderOpen,
+  Lock,
 } from "lucide-react";
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
 import {
   getStaffActivities,
-  saveStaffActivities,
-  type StaffActivity,
-  type StaffEvidence,
-  type StaffWorkUpdate,
-  type StaffTaskStatus,
-} from "@/lib/staff-data";
-import {
-  createOrUpsertStaffNotification,
-  syncActivitiesWithNotificationBackend,
-} from "@/lib/staff-notifications-client";
-import {
-  getStoredDocuments,
-  saveStoredDocuments,
-  type UnifiedDocument,
-} from "@/lib/unified-evidence";
+  submitWorkUpdate,
+  submitTargetProgress,
+  uploadActivityEvidence,
+  deleteStaffEvidence,
+  replaceStaffEvidence,
+} from "@/app/actions/staff/activities";
+import type {
+  StaffActivity,
+  StaffTargetItem,
+  StaffEvidence,
+  StaffEvidenceType,
+  PmNote,
+} from "@/app/actions/staff/activities";
+import { Target } from "lucide-react";
+
+type StagedFile = {
+  id: string;
+  file: File;
+  title: string;
+  fileType: StaffEvidenceType;
+  caption: string;
+  location: string;
+  previewUrl: string | null; // only for images
+};
+
+const IMAGE_RE = /\.(jpe?g|png|webp|gif)$/i;
+const PDF_RE = /\.pdf$/i;
 
 function StaffActivitiesContent() {
   const searchParams = useSearchParams();
   const initialCode = searchParams?.get("code");
   const initialSubmit = searchParams?.get("submit") === "true";
 
+  // Data from the database (loaded by server actions)
   const [activities, setActivities] = useState<StaffActivity[]>([]);
+  const [targets, setTargets] = useState<StaffTargetItem[]>([]);
+  const [viewTab, setViewTab] = useState<"activities" | "targets">("activities");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [isSubmitting, startSubmitting] = useTransition();
+  const openedFromUrl = useRef(false);
+
   const [selectedStatus, setSelectedStatus] = useState<string>("All");
   const [selectedProject, setSelectedProject] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // Modals state
   const [activeActivity, setActiveActivity] = useState<StaffActivity | null>(null);
+  const [activeTarget, setActiveTarget] = useState<StaffTargetItem | null>(null);
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
+  const [isEvidenceModalOpen, setIsEvidenceModalOpen] = useState(false);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
+  const [detailsTab, setDetailsTab] = useState<"overview" | "documents" | "history">("overview");
   const [previewEvidence, setPreviewEvidence] = useState<StaffEvidence | null>(null);
+  const [replaceTarget, setReplaceTarget] = useState<StaffEvidence | null>(null);
+  const [replaceFile, setReplaceFile] = useState<File | null>(null);
+  const [replaceTitle, setReplaceTitle] = useState("");
+  const [replaceCategory, setReplaceCategory] = useState<StaffEvidenceType>("Photo");
+  const [replaceCaption, setReplaceCaption] = useState("");
+  const [replaceLocation, setReplaceLocation] = useState("");
+  const [replaceError, setReplaceError] = useState("");
+  const [deletingEvidenceId, setDeletingEvidenceId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [evidenceUpdateId, setEvidenceUpdateId] = useState<string>("");
+  const [resubmitReason, setResubmitReason] = useState<string>("");
 
   // Form state for submission
+  const [selectedTargetId, setSelectedTargetId] = useState<string>("");
   const [actualIncrement, setActualIncrement] = useState<number>(0);
+  const [submissionDate, setSubmissionDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [submissionNote, setSubmissionNote] = useState<string>("");
-  const [stagedFiles, setStagedFiles] = useState<
-    Array<{
-      id: string;
-      title: string;
-      fileName: string;
-      fileType: StaffEvidence["fileType"];
-      url: string;
-      caption: string;
-      location: string;
-    }>
-  >([]);
+  const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
+  const [newFile, setNewFile] = useState<File | null>(null);
   const [newFileTitle, setNewFileTitle] = useState("");
-  const [newFileType, setNewFileType] = useState<StaffEvidence["fileType"]>("Photo");
+  const [newFileType, setNewFileType] = useState<StaffEvidenceType>("Photo");
   const [newFileCaption, setNewFileCaption] = useState("");
-  const [newFileLocation, setNewFileLocation] = useState("Bidur, Nuwakot");
-  const [newFileUrl, setNewFileUrl] = useState("");
-  const [newFileName, setNewFileName] = useState("");
+  const [newFileLocation, setNewFileLocation] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastIsError, setToastIsError] = useState(false);
+
+  async function loadData() {
+    const res = await getStaffActivities();
+    if (!res.ok) {
+      setLoadError(res.error);
+      setLoading(false);
+      return null;
+    }
+    setActivities(res.data.activities);
+    setTargets(res.data.targets);
+    // keep an open window in step with fresh data
+    setActiveActivity((prev) => (prev ? res.data.activities.find((a) => a.id === prev.id) ?? null : null));
+    setActiveTarget((prev) => (prev ? res.data.targets.find((t) => t.id === prev.id) ?? null : null));
+    setLoadError("");
+    setLoading(false);
+    return res.data.activities;
+  }
 
   useEffect(() => {
-    function load() {
-      const data = getStaffActivities();
-      setActivities(data);
-
-      if (initialCode) {
-        const found = data.find((a) => a.code.toLowerCase() === initialCode.toLowerCase());
-        if (found) {
-          setActiveActivity(found);
-          if (initialSubmit || found.status === "Needs Correction") {
-            openSubmitModal(found);
-          } else {
-            setIsDetailsModalOpen(true);
-          }
-        }
+    let active = true;
+    getStaffActivities().then((res) => {
+      if (!active) return;
+      if (!res.ok) {
+        setLoadError(res.error);
+        setLoading(false);
+        return;
       }
-    }
-    load();
-    window.addEventListener("storage", load);
-    return () => window.removeEventListener("storage", load);
-  }, [initialCode, initialSubmit]);
+      const list = res.data.activities;
+      setActivities(list);
+      setTargets(res.data.targets);
+      setLoadError("");
+      setLoading(false);
+      // Open the activity named in the link (?code=ACT-01&submit=true) once
+      if (openedFromUrl.current || !initialCode) return;
+      openedFromUrl.current = true;
+      const found = list.find((a) => a.code.toLowerCase() === initialCode.toLowerCase());
+      if (!found) return;
+      if ((initialSubmit || found.status === "Needs Correction") && found.status !== "Completed") {
+        openSubmitModal(found);
+      } else {
+        setActiveActivity(found);
+        setIsDetailsModalOpen(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  function showToast(msg: string) {
+  // Free the image previews held in memory when the page closes
+  const stagedRef = useRef<StagedFile[]>([]);
+  stagedRef.current = stagedFiles;
+  useEffect(() => {
+    return () => {
+      stagedRef.current.forEach((s) => s.previewUrl && URL.revokeObjectURL(s.previewUrl));
+    };
+  }, []);
+
+  function showToast(msg: string, isError = false) {
+    setToastIsError(isError);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
+    setTimeout(() => setToastMessage(null), 4500);
   }
 
   // Filter activities
   const filteredActivities = useMemo(() => {
     return activities.filter((act) => {
-      const matchStatus =
-        selectedStatus === "All" || act.status === selectedStatus;
-      const matchProject =
-        selectedProject === "All" || act.projectName === selectedProject;
+      const matchStatus = selectedStatus === "All" || act.status === selectedStatus;
+      const matchProject = selectedProject === "All" || act.projectName === selectedProject;
+      const q = searchQuery.toLowerCase();
       const matchSearch =
-        !searchQuery ||
-        act.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        act.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        act.targetIndicator.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        act.location.toLowerCase().includes(searchQuery.toLowerCase());
+        !q ||
+        act.title.toLowerCase().includes(q) ||
+        act.code.toLowerCase().includes(q) ||
+        act.targetIndicator.toLowerCase().includes(q) ||
+        act.location.toLowerCase().includes(q);
       return matchStatus && matchProject && matchSearch;
     });
   }, [activities, selectedStatus, selectedProject, searchQuery]);
@@ -151,243 +220,397 @@ function StaffActivitiesContent() {
     return { label: "Confirmed", badgeCls: "bg-emerald-100 text-emerald-800 border-emerald-200" };
   }
 
-  function getLatestPmNote(act: StaffActivity): { text: string; date?: string; isCorrection: boolean } {
-    if (act.correctionNote) {
-      const corrHist = [...act.history]
-        .reverse()
-        .find((h) => h.title.toLowerCase().includes("correction"));
-      return {
-        text: act.correctionNote,
-        date: corrHist?.date,
-        isCorrection: true,
-      };
-    }
-
-    if (act.status === "Pending Review") {
-      return {
-        text: `Submitted update is awaiting review by ${act.projectManager}.`,
-        date: act.workUpdates[0]?.date,
-        isCorrection: false,
-      };
-    }
-
-    const pmEntries = act.history.filter(
-      (h) =>
-        h.title.includes("PM") ||
-        h.title.includes("Approved") ||
-        h.title.includes("Verified") ||
-        h.title.includes("Assigned") ||
-        h.description.includes("PM")
-    );
-    const latestPm = pmEntries.length > 0 ? pmEntries[pmEntries.length - 1] : null;
-    if (latestPm) {
-      return {
-        text: latestPm.description,
-        date: latestPm.date,
-        isCorrection: false,
-      };
-    }
-
-    return {
-      text: `Assigned by ${act.projectManager}.`,
-      isCorrection: false,
-    };
+  function clearStaged(files: StagedFile[]) {
+    files.forEach((s) => s.previewUrl && URL.revokeObjectURL(s.previewUrl));
   }
 
-  function openSubmitModal(act: StaffActivity) {
-    setActiveActivity(act);
-    setActualIncrement(0);
-    setSubmissionNote(
-      act.status === "Needs Correction"
-        ? "Revised submission addressing PM remarks: uploaded updated and clear verification evidence."
-        : ""
-    );
-    setStagedFiles([]);
+  function resetStagingInputs(location: string) {
+    setNewFile(null);
     setNewFileTitle("");
     setNewFileCaption("");
-    setNewFileUrl("");
-    setNewFileName("");
-    setNewFileLocation(act.location || "Bidur, Nuwakot");
+    setNewFileType("Photo");
+    setNewFileLocation(location);
+  }
+
+  function openSubmitModal(
+    act: StaffActivity,
+    prefill?: { increment?: number; note?: string; reason?: string }
+  ) {
+    setActiveTarget(null);
+    setActiveActivity(act);
+    setSelectedTargetId(act.availableTargets[0]?.id ?? act.targetId ?? "");
+    setActualIncrement(prefill?.increment ?? 0);
+    setSubmissionDate(new Date().toISOString().slice(0, 10));
+    setResubmitReason(prefill?.reason ?? (act.status === "Needs Correction" ? act.correctionNote ?? "" : ""));
+    setSubmissionNote(
+      prefill?.note ??
+        (act.status === "Needs Correction"
+          ? "Revised submission addressing PM remarks: uploaded updated and clear verification evidence."
+          : "")
+    );
+    clearStaged(stagedFiles);
+    setStagedFiles([]);
+    setSubmitError("");
+    resetStagingInputs(act.location === "Location not set" ? "" : act.location);
     setIsSubmitModalOpen(true);
+  }
+
+  function openTargetSubmitModal(
+    tgt: StaffTargetItem,
+    prefill?: { increment?: number; note?: string; reason?: string }
+  ) {
+    setActiveActivity(null);
+    setActiveTarget(tgt);
+    setSelectedTargetId(tgt.id);
+    setActualIncrement(prefill?.increment ?? 0);
+    setSubmissionDate(new Date().toISOString().slice(0, 10));
+    setResubmitReason(prefill?.reason ?? "");
+    setSubmissionNote(prefill?.note ?? "");
+    clearStaged(stagedFiles);
+    setStagedFiles([]);
+    setSubmitError("");
+    resetStagingInputs("");
+    setIsSubmitModalOpen(true);
+  }
+
+  function closeSubmitModal() {
+    clearStaged(stagedFiles);
+    setStagedFiles([]);
+    setIsSubmitModalOpen(false);
+    setActiveTarget(null);
+    setResubmitReason("");
+  }
+
+  function openUploadEvidenceModal(act: StaffActivity) {
+    setActiveTarget(null);
+    setActiveActivity(act);
+    setSelectedTargetId(act.availableTargets[0]?.id ?? act.targetId ?? "");
+    const pendingMine = act.workUpdates.filter((w) => w.status === "Pending Review");
+    setEvidenceUpdateId(pendingMine[0]?.id ?? "");
+    setSubmissionNote("");
+    clearStaged(stagedFiles);
+    setStagedFiles([]);
+    setSubmitError("");
+    resetStagingInputs(act.location === "Location not set" ? "" : act.location);
+    setIsEvidenceModalOpen(true);
+  }
+
+  function closeEvidenceModal() {
+    clearStaged(stagedFiles);
+    setStagedFiles([]);
+    setIsEvidenceModalOpen(false);
+    setEvidenceUpdateId("");
+  }
+
+  function openReplaceModal(ev: StaffEvidence) {
+    setReplaceTarget(ev);
+    setReplaceFile(null);
+    setReplaceTitle(ev.title);
+    setReplaceCategory(ev.fileType);
+    setReplaceCaption(ev.caption);
+    setReplaceLocation(ev.location ?? "");
+    setReplaceError("");
+  }
+
+  function closeReplaceModal() {
+    setReplaceTarget(null);
+    setReplaceFile(null);
+    setReplaceError("");
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = ""; // lets the same file be picked again later
     if (!file) return;
-
-    setNewFileName(file.name);
+    setSubmitError("");
+    setNewFile(file);
     if (!newFileTitle) {
       setNewFileTitle(file.name.replace(/\.[^/.]+$/, "").replace(/_/g, " "));
     }
-
-    if (file.type.startsWith("image/")) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setNewFileUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    } else {
-      // PDF or Doc mock url
-      setNewFileUrl("https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=900&q=80");
-    }
-  }
-
-  function addPresetProof(presetType: "photo" | "roster" | "voucher") {
-    if (presetType === "photo") {
-      setNewFileTitle("Student Practical Lab Session Photo");
-      setNewFileName("Lab_Classroom_Verification.jpg");
-      setNewFileType("Photo");
-      setNewFileUrl("https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=900&q=80");
-      setNewFileCaption("Grade-8 students practicing spreadsheets in digital laboratory.");
-    } else if (presetType === "roster") {
-      setNewFileTitle("Signed Participant Attendance Roster");
-      setNewFileName("Signed_Attendance_Roster.pdf");
-      setNewFileType("Attendance Sheet");
-      setNewFileUrl("https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=900&q=80");
-      setNewFileCaption("Official attendance ledger certified by local school headmaster.");
-    } else {
-      setNewFileTitle("Local School Handover & Stamp Note");
-      setNewFileName("School_Handover_Stamped.pdf");
-      setNewFileType("Voucher / Bill");
-      setNewFileUrl("https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?auto=format&fit=crop&w=900&q=80");
-      setNewFileCaption("Official acknowledgment certificate with official school rubber stamp.");
-    }
+    setNewFileType(file.type.startsWith("image/") ? "Photo" : newFileType === "Photo" ? "PDF Document" : newFileType);
   }
 
   function handleStageFile() {
-    if (!newFileTitle || !newFileUrl) {
-      alert("Please provide an evidence title and select a file or preset.");
+    if (!newFile) {
+      setSubmitError("Choose a file first.");
+      return;
+    }
+    if (!newFileTitle.trim()) {
+      setSubmitError("Give the file a short title.");
+      return;
+    }
+    if (newFileType === "Photo" && !newFile.type.startsWith("image/")) {
+      setSubmitError("A Field Photo must be an image file.");
       return;
     }
 
-    const item = {
+    const item: StagedFile = {
       id: `staged-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      title: newFileTitle,
-      fileName: newFileName || `${newFileTitle.toLowerCase().replace(/\s+/g, "_")}.jpg`,
+      file: newFile,
+      title: newFileTitle.trim(),
       fileType: newFileType,
-      url: newFileUrl,
-      caption: newFileCaption || newFileTitle,
-      location: newFileLocation,
+      caption: newFileCaption.trim(),
+      location: newFileLocation.trim(),
+      previewUrl: newFile.type.startsWith("image/") ? URL.createObjectURL(newFile) : null,
     };
 
-    setStagedFiles([...stagedFiles, item]);
-    setNewFileTitle("");
-    setNewFileName("");
-    setNewFileUrl("");
-    setNewFileCaption("");
+    setStagedFiles((prev) => [...prev, item]);
+    setSubmitError("");
+    resetStagingInputs(newFileLocation);
   }
 
   function handleRemoveStaged(id: string) {
+    const target = stagedFiles.find((f) => f.id === id);
+    if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
     setStagedFiles(stagedFiles.filter((f) => f.id !== id));
   }
 
   function handleSubmitForReview(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeActivity) return;
+    if (!activeActivity && !activeTarget) return;
 
-    if (!submissionNote && stagedFiles.length === 0 && actualIncrement === 0) {
-      alert("Please provide at least a progress note, an actual result increment, or upload evidence.");
+    if (!submissionNote.trim()) {
+      setSubmitError("Please write the field progress note.");
+      return;
+    }
+    if (!submissionDate) {
+      setSubmitError("Please select the submission date.");
+      return;
+    }
+    if ((activeTarget || activeActivity?.hasTarget) && actualIncrement <= 0) {
+      setSubmitError("Enter actual beneficiaries / achievement value greater than 0.");
+      return;
+    }
+    if (activeTarget && stagedFiles.length === 0) {
+      setSubmitError("Upload at least one supporting document or photo.");
+      return;
+    }
+    if (!activeTarget && !activeActivity?.hasTarget && stagedFiles.length === 0) {
+      setSubmitError("Stage at least one evidence file.");
+      return;
+    }
+    if (newFile) {
+      setSubmitError("You picked a file but did not stage it. Press Stage File or remove it.");
       return;
     }
 
-    const nowStr = "Today at " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const todayDate = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+    const fd = new FormData();
+    fd.set("submissionDate", submissionDate);
+    fd.set(
+      "meta",
+      JSON.stringify(
+        stagedFiles.map((s) => ({
+          title: s.title,
+          category: s.fileType,
+          caption: s.caption,
+          location: s.location,
+        }))
+      )
+    );
+    stagedFiles.forEach((s) => fd.append("files", s.file));
 
-    // New evidence items
-    const createdEvidenceList: StaffEvidence[] = stagedFiles.map((sf) => ({
-      id: `ev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      title: sf.title,
-      fileName: sf.fileName,
-      fileType: sf.fileType,
-      url: sf.url,
-      caption: sf.caption,
-      uploadedAt: nowStr,
-      location: sf.location,
-      status: "Pending Review",
-    }));
+    const fileCount = stagedFiles.length;
+    setSubmitError("");
 
-    // New work update
-    const newWorkUpdate: StaffWorkUpdate = {
-      id: `w-${Date.now()}`,
-      date: nowStr,
-      note: submissionNote || "Field progress update submitted with verification evidence.",
-      submittedBy: "Ramesh Thapa",
-      resultIncrement: actualIncrement > 0 ? actualIncrement : undefined,
-      status: "Pending Review",
-    };
+    if (activeTarget) {
+      const tgt = activeTarget;
+      fd.set("targetId", tgt.id);
+      fd.set("actualValue", String(actualIncrement));
+      fd.set("description", submissionNote);
 
-    // Calculate new actual
-    const updatedActual = activeActivity.currentActual + (actualIncrement > 0 ? actualIncrement : 0);
+      startSubmitting(async () => {
+        const res = await submitTargetProgress(fd);
+        if (!res.ok) return setSubmitError(res.error);
 
-    // Update Activity
-    const updatedActivities = activities.map((act) => {
-      if (act.id !== activeActivity.id) return act;
-      return {
-        ...act,
-        status: "Pending Review" as StaffTaskStatus,
-        currentActual: updatedActual,
-        correctionNote: undefined, // Cleared on resubmission
-        workUpdates: [newWorkUpdate, ...act.workUpdates],
-        evidenceFiles: [...createdEvidenceList, ...act.evidenceFiles],
-        history: [
-          {
-            id: `h-${Date.now()}`,
-            date: todayDate,
-            title: act.status === "Needs Correction" ? "Re-submitted after Correction" : "Submitted for PM Review",
-            description: `Ramesh Thapa submitted ${actualIncrement > 0 ? `+${actualIncrement} ${act.unit} ` : ""}with ${createdEvidenceList.length} evidence file(s).`,
-          },
-          ...act.history,
-        ],
-      };
-    });
-
-    setActivities(updatedActivities);
-    saveStaffActivities(updatedActivities);
-
-    // Also auto-sync uploaded documents to the unified evidence store so they appear in Documents Hub!
-    try {
-      const existingDocs = getStoredDocuments();
-      const newUnifiedDocs: UnifiedDocument[] = createdEvidenceList.map((ce) => ({
-        id: ce.id,
-        title: ce.title,
-        fileName: ce.fileName,
-        fileType: ce.fileType,
-        category: "Field Verification & Evidence",
-        url: ce.url,
-        projectName: activeActivity.projectName,
-        activityCode: activeActivity.code,
-        activityTitle: activeActivity.title,
-        uploadedBy: "Ramesh Thapa (Field Staff)",
-        uploadedDate: todayDate,
-        status: "Pending Review",
-        description: ce.caption,
-        autoSyncedFromActivity: true,
-      }));
-      saveStoredDocuments([...newUnifiedDocs, ...existingDocs]);
-    } catch (err) {
-      console.error("Failed to sync unified documents", err);
+        clearStaged(stagedFiles);
+        setStagedFiles([]);
+        setIsSubmitModalOpen(false);
+        setActiveTarget(null);
+        await loadData();
+        showToast(
+          `Success! ${tgt.code} (+${actualIncrement} ${tgt.unit}) and ${fileCount} supporting file(s) submitted for PM review.`
+        );
+      });
+      return;
     }
 
-    // Upsert deduplicated staff notification & sync updated activities with backend
-    const wasCorrection = activeActivity.status === "Needs Correction";
-    void syncActivitiesWithNotificationBackend(updatedActivities).then(() =>
-      createOrUpsertStaffNotification({
-        title: wasCorrection ? "Corrected Update Resubmitted" : "Update Submitted for Review",
-        message: `Your ${wasCorrection ? "revised " : ""}submission for ${activeActivity.code} (${activeActivity.title}${actualIncrement > 0 ? `, +${actualIncrement} ${activeActivity.unit}` : ""}${createdEvidenceList.length > 0 ? `, ${createdEvidenceList.length} file(s)` : ""}) was sent to PM ${activeActivity.projectManager} for review.`,
-        timestamp: "Just now",
-        type: "task",
-        read: false,
-        activityCode: activeActivity.code,
-        activityTitle: activeActivity.title,
-        projectName: activeActivity.projectName,
-        actionUrl: `/staff/activities?code=${activeActivity.code}`,
-        dedupeKey: `submission:${activeActivity.code}`,
-      })
-    );
+    if (!activeActivity) return;
+    fd.set("activityId", activeActivity.id);
+    if (selectedTargetId) fd.set("targetId", selectedTargetId);
+    fd.set("note", submissionNote);
+    if (actualIncrement > 0) fd.set("targetIncrement", String(actualIncrement));
 
-    setIsSubmitModalOpen(false);
-    showToast(`Success! ${activeActivity.code} update and ${createdEvidenceList.length} evidence file(s) submitted for PM review.`);
+    const act = activeActivity;
+    startSubmitting(async () => {
+      const res = await submitWorkUpdate(fd);
+      if (!res.ok) return setSubmitError(res.error);
+
+      clearStaged(stagedFiles);
+      setStagedFiles([]);
+      setIsSubmitModalOpen(false);
+      await loadData();
+      showToast(`Success! ${act.code} update and ${fileCount} evidence file(s) submitted for PM review.`);
+    });
   }
+
+  function openDetails(
+    act: StaffActivity,
+    tab: "overview" | "documents" | "history" = "overview"
+  ) {
+    setActiveActivity(act);
+    setDetailsTab(tab);
+    setConfirmDeleteId(null);
+    setIsDetailsModalOpen(true);
+  }
+
+  function handleUploadEvidenceOnly(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeActivity) return;
+    if (newFile) {
+      setSubmitError("You picked a file but did not stage it. Press Stage File or remove it.");
+      return;
+    }
+    if (stagedFiles.length === 0) {
+      setSubmitError("Stage at least one photo or document to upload.");
+      return;
+    }
+
+    const fd = new FormData();
+    fd.set("activityId", activeActivity.id);
+    if (selectedTargetId) fd.set("targetId", selectedTargetId);
+    if (evidenceUpdateId) fd.set("activityUpdateId", evidenceUpdateId);
+    if (submissionNote.trim()) fd.set("note", submissionNote.trim());
+    fd.set(
+      "meta",
+      JSON.stringify(
+        stagedFiles.map((s) => ({
+          title: s.title,
+          category: s.fileType,
+          caption: s.caption,
+          location: s.location,
+        }))
+      )
+    );
+    stagedFiles.forEach((s) => fd.append("files", s.file));
+
+    const actCode = activeActivity.code;
+    setSubmitError("");
+    startSubmitting(async () => {
+      const res = await uploadActivityEvidence(fd);
+      if (!res.ok) return setSubmitError(res.error);
+
+      clearStaged(stagedFiles);
+      setStagedFiles([]);
+      setIsEvidenceModalOpen(false);
+      await loadData();
+      showToast(
+        `Uploaded ${res.data.count} evidence file(s) for ${actCode} (Pending PM Review).`
+      );
+    });
+  }
+
+  function handleDeleteEvidence(ev: StaffEvidence) {
+    if (!ev.canModify) return;
+    setDeletingEvidenceId(ev.id);
+    startSubmitting(async () => {
+      const res = await deleteStaffEvidence(ev.id);
+      setDeletingEvidenceId(null);
+      setConfirmDeleteId(null);
+      if (!res.ok) {
+        showToast(res.error, true);
+        return;
+      }
+      if (previewEvidence?.id === ev.id) setPreviewEvidence(null);
+      await loadData();
+      showToast(`Deleted "${ev.fileName}" cleanly.`);
+    });
+  }
+
+  function handleReplaceSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!replaceTarget) return;
+    if (!replaceFile) {
+      setReplaceError("Choose a replacement file.");
+      return;
+    }
+    if (!replaceTitle.trim()) {
+      setReplaceError("Enter an evidence title.");
+      return;
+    }
+    if (replaceCategory === "Photo" && !replaceFile.type.startsWith("image/")) {
+      setReplaceError("A Photo category requires an image file.");
+      return;
+    }
+
+    const fd = new FormData();
+    fd.set("evidenceId", replaceTarget.id);
+    fd.set("title", replaceTitle.trim());
+    fd.set("category", replaceCategory);
+    fd.set("caption", replaceCaption.trim());
+    fd.set("location", replaceLocation.trim());
+    fd.set("file", replaceFile);
+
+    const fileName = replaceFile.name;
+    setReplaceError("");
+    startSubmitting(async () => {
+      const res = await replaceStaffEvidence(fd);
+      if (!res.ok) {
+        setReplaceError(res.error);
+        return;
+      }
+      closeReplaceModal();
+      await loadData();
+      showToast(`Replaced pending evidence with "${fileName}".`);
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+        Loading field activities...
+      </div>
+    );
+  }
+  if (loadError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-8 text-sm font-semibold text-rose-600">
+        {loadError}
+      </div>
+    );
+  }
+
+  const selectedActivityTarget = activeActivity
+    ? activeActivity.availableTargets.find((t) => t.id === selectedTargetId) ??
+      activeActivity.availableTargets[0] ??
+      null
+    : null;
+  const activeTargetBaseline = activeTarget
+    ? activeTarget.currentActual
+    : selectedActivityTarget
+    ? selectedActivityTarget.currentActual
+    : activeActivity?.currentActual ?? 0;
+  const activeTargetPending = activeTarget
+    ? activeTarget.pendingActual
+    : selectedActivityTarget
+    ? selectedActivityTarget.pendingActual
+    : activeActivity?.pendingActual ?? 0;
+  const activeTargetGoal = activeTarget
+    ? activeTarget.targetValue
+    : selectedActivityTarget
+    ? selectedActivityTarget.targetValue
+    : activeActivity?.targetValue ?? 0;
+  const activeTargetRemaining = Math.max(activeTargetGoal - activeTargetBaseline, 0);
+  const activeTargetUnit = activeTarget
+    ? activeTarget.unit
+    : selectedActivityTarget
+    ? selectedActivityTarget.unit
+    : activeActivity?.unit ?? "";
+  const activeTargetName = activeTarget
+    ? activeTarget.title
+    : selectedActivityTarget
+    ? selectedActivityTarget.title
+    : activeActivity?.targetIndicator ?? "";
+  const projectedActual = activeTargetBaseline + actualIncrement;
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-50">
@@ -400,8 +623,17 @@ function StaffActivitiesContent() {
       <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
         {/* Toast notification */}
         {toastMessage && (
-          <div className="fixed top-24 right-6 z-50 flex items-center gap-2.5 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-xl animate-bounce">
-            <Check className="h-4 w-4" />
+          <div
+            role="status"
+            className={`fixed top-24 right-6 z-50 flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold text-white shadow-xl ${
+              toastIsError ? "bg-rose-600" : "bg-emerald-600"
+            }`}
+          >
+            {toastIsError ? (
+              <AlertCircle className="h-4 w-4" />
+            ) : (
+              <Check className="h-4 w-4" />
+            )}
             <span>{toastMessage}</span>
           </div>
         )}
@@ -438,9 +670,340 @@ function StaffActivitiesContent() {
           />
         </div>
 
-        {/* Filter Tabs (Compact Segmented Control) & Project Filter */}
+        {/* View Mode Switcher: Assigned Activities vs Assigned Targets */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setViewTab("activities")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                viewTab === "activities"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ListTodo className="h-3.5 w-3.5" />
+              My Activities ({activities.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewTab("targets")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                viewTab === "targets"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Target className="h-3.5 w-3.5" />
+              My Assigned Targets ({targets.length})
+            </button>
+          </div>
+          <span className="text-xs text-slate-500">
+            Multiple progress updates and evidence documents can be submitted per target.
+          </span>
+        </div>
+
+        {viewTab === "targets" ? (
+          <div className="space-y-4">
+            {targets.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-slate-500">
+                <Target className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+                <p className="text-sm font-bold text-slate-700">No targets assigned to you yet.</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Targets created by your Project Manager for you or your activities will appear here.
+                </p>
+              </div>
+            ) : (
+              targets.map((tgt) => {
+                const barPct = Math.min(100, tgt.achievementPct);
+                const statusBadge =
+                  tgt.status === "Achieved"
+                    ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                    : tgt.status === "Delayed"
+                    ? "bg-rose-100 text-rose-800 border-rose-200"
+                    : tgt.status === "In Progress"
+                    ? "bg-blue-100 text-blue-800 border-blue-200"
+                    : "bg-slate-100 text-slate-700 border-slate-200";
+
+                return (
+                  <article
+                    key={tgt.id}
+                    className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
+                            {tgt.code}
+                          </span>
+                          <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">
+                            {tgt.projectName}
+                          </span>
+                          {tgt.activityLabel && (
+                            <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 border border-blue-200">
+                              {tgt.activityLabel}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900">{tgt.title}</h3>
+                        {tgt.description && (
+                          <p className="text-xs text-slate-600">{tgt.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusBadge}`}>
+                          {tgt.status}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-500">
+                          Due {tgt.deadline}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs">
+                      <div>
+                        <span className="text-slate-400 block">Planned Target</span>
+                        <strong className="text-sm text-slate-900">
+                          {tgt.targetValue.toLocaleString()} {tgt.unit}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Verified Actual</span>
+                        <strong className="text-sm text-emerald-700">
+                          {tgt.currentActual.toLocaleString()} {tgt.unit}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Submitted Total</span>
+                        <strong className="text-sm text-blue-700">
+                          {tgt.submittedTotal.toLocaleString()} {tgt.unit}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Pending Review</span>
+                        <strong className="text-sm text-amber-700">
+                          {tgt.pendingActual > 0
+                            ? `+${tgt.pendingActual.toLocaleString()} ${tgt.unit}`
+                            : "None"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Remaining</span>
+                        <strong className="text-sm text-slate-800">
+                          {tgt.remaining.toLocaleString()} {tgt.unit}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-bold">
+                        <span className="text-slate-600">
+                          Official Verified Progress (pending updates do not count until approved)
+                        </span>
+                        <span className="text-emerald-700">{tgt.achievementPct}%</span>
+                      </div>
+                      <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full bg-emerald-500 transition-all"
+                          style={{ width: `${barPct}%` }}
+                        />
+                        {tgt.pendingActual > 0 && tgt.targetValue > 0 && (
+                          <div
+                            className="h-full bg-amber-300 transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100 - barPct,
+                                Math.round((tgt.pendingActual / tgt.targetValue) * 100)
+                              )}%`,
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {tgt.updates.length > 0 && (
+                      <div className="space-y-2 border-t border-slate-100 pt-3">
+                        <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Submission History ({tgt.updates.length})
+                        </h4>
+                        <div className="space-y-2">
+                          {tgt.updates.map((upd) => (
+                            <div
+                              key={upd.id}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900">
+                                    +{upd.actualValue.toLocaleString()} {tgt.unit}
+                                  </span>
+                                  <span className="text-slate-400">·</span>
+                                  <span className="text-slate-600">Date: {upd.submissionDate}</span>
+                                  <span className="text-slate-400">·</span>
+                                  <span className="text-slate-500">{upd.evidenceCount} file(s)</span>
+                                </div>
+                                <p className="text-slate-700">{upd.description}</p>
+                                {upd.reviewNote && (
+                                  <p
+                                    className={`text-[11px] font-semibold ${
+                                      upd.status === "Rejected" ? "text-rose-700" : "text-emerald-700"
+                                    }`}
+                                  >
+                                    PM Feedback: {upd.reviewNote}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {upd.status === "Rejected" && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openTargetSubmitModal(tgt, {
+                                        increment: upd.actualValue,
+                                        note: `Corrected resubmission: ${upd.description}`,
+                                        reason: upd.reviewNote ?? "Rejected by PM — please revise and attach updated evidence.",
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-rose-700 transition cursor-pointer"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    <span>Correct & Resubmit</span>
+                                  </button>
+                                )}
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                    upd.status === "Verified"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : upd.status === "Rejected"
+                                      ? "bg-rose-100 text-rose-800"
+                                      : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {upd.status}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {tgt.evidenceFiles.length > 0 && (
+                      <div className="space-y-2 border-t border-slate-100 pt-3">
+                        <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Supporting Documents ({tgt.evidenceFiles.length})
+                        </h4>
+                        <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-white">
+                          {tgt.evidenceFiles.map((ev) => (
+                            <div
+                              key={ev.id}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {ev.fileType === "Photo" ? (
+                                    <ImageIcon className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <FileText className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                                  )}
+                                  <span className="font-semibold text-slate-800 truncate max-w-xs">
+                                    {ev.fileName}
+                                  </span>
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    {ev.fileType}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      ev.status === "Confirmed"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : ev.status === "Rejected"
+                                        ? "bg-rose-100 text-rose-800"
+                                        : "bg-purple-100 text-purple-800"
+                                    }`}
+                                  >
+                                    {ev.status}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-500 pl-5">Uploaded {ev.uploadedAt}</p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewEvidence(ev)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 cursor-pointer"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  <span>View</span>
+                                </button>
+                                <a
+                                  href={ev.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  download={ev.fileName}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span>Download</span>
+                                </a>
+                                {ev.canModify && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openReplaceModal(ev)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                                    >
+                                      <RefreshCw className="h-3 w-3" />
+                                      <span>Replace</span>
+                                    </button>
+                                    {confirmDeleteId === ev.id ? (
+                                      <button
+                                        type="button"
+                                        disabled={deletingEvidenceId === ev.id}
+                                        onClick={() => handleDeleteEvidence(ev)}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-60"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                        <span>Confirm</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(ev.id)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                        <span>Delete</span>
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex justify-end border-t border-slate-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => openTargetSubmitModal(tgt)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-xs cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Update Progress</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        ) : (
+        <>
+        {/* Filter Tabs & Project Filter */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-xs">
-          {/* Compact Segmented Control */}
           <div
             role="tablist"
             aria-label="Filter activities by status"
@@ -473,7 +1036,6 @@ function StaffActivitiesContent() {
             })}
           </div>
 
-          {/* Project Dropdown */}
           <div className="flex items-center gap-2 self-end lg:self-auto">
             <Filter className="h-4 w-4 text-slate-400 shrink-0" />
             <select
@@ -496,15 +1058,19 @@ function StaffActivitiesContent() {
           {filteredActivities.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-slate-500">
               <ListTodo className="h-8 w-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-sm font-bold text-slate-700">No activities match your filters.</p>
-              <p className="text-xs text-slate-400 mt-1">Try switching status tabs or clearing search query.</p>
+              <p className="text-sm font-bold text-slate-700">
+                {activities.length === 0 ? "No activities are assigned to you yet." : "No activities match your filters."}
+              </p>
+              <p className="text-xs text-slate-400 mt-1">
+                {activities.length === 0
+                  ? "Your Project Manager will assign tasks here."
+                  : "Try switching status tabs or clearing search query."}
+              </p>
             </div>
           ) : (
             filteredActivities.map((act) => {
               const rawPercent =
-                act.targetValue > 0
-                  ? Math.round((act.currentActual / act.targetValue) * 100)
-                  : 0;
+                act.targetValue > 0 ? Math.round((act.currentActual / act.targetValue) * 100) : 0;
               const barPercent = Math.min(100, rawPercent);
 
               const isRejected = act.status === "Needs Correction";
@@ -512,7 +1078,7 @@ function StaffActivitiesContent() {
               const isCompleted = act.status === "Completed";
 
               const evidenceSummary = getEvidenceSummary(act.evidenceFiles);
-              const pmNote = getLatestPmNote(act);
+              const pmNote: PmNote = act.pmNote;
 
               return (
                 <article
@@ -527,7 +1093,7 @@ function StaffActivitiesContent() {
                       : "border-slate-200/80"
                   }`}
                 >
-                  {/* 1. Top Header: Activity ID · Project Name + Status Badge */}
+                  {/* 1. Top Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
                       <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white tracking-wide">
@@ -554,14 +1120,10 @@ function StaffActivitiesContent() {
 
                   {/* 2. Activity Name + Location & Deadline + Target Progress */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                    {/* Left: Title & Location · Deadline */}
                     <div className="lg:col-span-7 space-y-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveActivity(act);
-                          setIsDetailsModalOpen(true);
-                        }}
+                        onClick={() => openDetails(act)}
                         className="text-left text-base font-bold text-slate-900 hover:text-emerald-700 transition leading-snug cursor-pointer"
                       >
                         {act.title}
@@ -603,9 +1165,7 @@ function StaffActivitiesContent() {
                             </span>
                           </span>
                           {pmNote.date && (
-                            <span className="text-[11px] text-slate-400 font-medium">
-                              {pmNote.date}
-                            </span>
+                            <span className="text-[11px] text-slate-400 font-medium">{pmNote.date}</span>
                           )}
                         </div>
                         <p className="leading-relaxed font-medium">{pmNote.text}</p>
@@ -614,68 +1174,110 @@ function StaffActivitiesContent() {
 
                     {/* Right: Target Progress Box */}
                     <div className="lg:col-span-5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2.5">
-                      <div className="flex items-center justify-between text-xs font-semibold">
-                        <span className="text-slate-500 uppercase tracking-wide text-[11px]">
-                          Target Progress
-                        </span>
-                        <span
-                          className={`font-extrabold text-sm ${
-                            isCompleted
-                              ? "text-emerald-700"
-                              : rawPercent >= 75
-                              ? "text-blue-700"
-                              : "text-slate-800"
-                          }`}
-                        >
-                          {rawPercent}%
-                        </span>
-                      </div>
+                      {act.hasTarget ? (
+                        <>
+                          <div className="flex items-center justify-between text-xs font-semibold">
+                            <span className="text-slate-500 uppercase tracking-wide text-[11px]">
+                              Target Progress
+                            </span>
+                            <span
+                              className={`font-extrabold text-sm ${
+                                isCompleted
+                                  ? "text-emerald-700"
+                                  : rawPercent >= 75
+                                  ? "text-blue-700"
+                                  : "text-slate-800"
+                              }`}
+                            >
+                              {rawPercent}% verified
+                            </span>
+                          </div>
 
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-base font-extrabold text-slate-900">
-                          {act.currentActual} / {act.targetValue} {act.unit}
-                        </span>
-                      </div>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-base font-extrabold text-slate-900">
+                              {act.currentActual} / {act.targetValue} {act.unit}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              Remaining: {act.remaining} {act.unit}
+                            </span>
+                          </div>
 
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            isCompleted
-                              ? "bg-emerald-500"
-                              : rawPercent > 60
-                              ? "bg-blue-600"
-                              : rawPercent > 0
-                              ? "bg-amber-500"
-                              : "bg-slate-300"
-                          }`}
-                          style={{ width: `${barPercent}%` }}
-                        />
-                      </div>
+                          <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className={`h-full transition-all duration-300 ${
+                                isCompleted
+                                  ? "bg-emerald-500"
+                                  : rawPercent > 60
+                                  ? "bg-blue-600"
+                                  : rawPercent > 0
+                                  ? "bg-amber-500"
+                                  : "bg-slate-300"
+                              }`}
+                              style={{ width: `${barPercent}%` }}
+                            />
+                            {act.pendingActual > 0 && act.targetValue > 0 && (
+                              <div
+                                className="h-full bg-purple-400 transition-all duration-300"
+                                style={{
+                                  width: `${Math.min(
+                                    100 - barPercent,
+                                    Math.round((act.pendingActual / act.targetValue) * 100)
+                                  )}%`,
+                                }}
+                              />
+                            )}
+                          </div>
 
-                      <p className="text-[11px] text-slate-500 font-medium truncate">
-                        {act.targetIndicator}
-                      </p>
+                          <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                            <div className="rounded-lg bg-white border border-slate-200/80 px-2.5 py-1.5">
+                              <span className="text-slate-400 block">Submitted Total</span>
+                              <span className="font-bold text-slate-800">
+                                {act.submittedTotal} {act.unit}
+                              </span>
+                            </div>
+                            <div className="rounded-lg bg-white border border-slate-200/80 px-2.5 py-1.5">
+                              <span className="text-slate-400 block">Pending PM Review</span>
+                              <span className="font-bold text-purple-700">
+                                {act.pendingActual > 0 ? `+${act.pendingActual} ${act.unit}` : "0"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] text-slate-500 font-medium truncate">{act.targetIndicator}</p>
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-500">
+                          <p className="font-bold uppercase tracking-wide text-[11px]">Target Progress</p>
+                          <p className="mt-1 font-medium">This activity has no linked target, so there is no number to report.</p>
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* 3. Evidence Section (File name, Upload date, Verification status, PM review note, View/Download) */}
+                  {/* 3. Evidence Section */}
                   <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-700">
-                          Evidence:
-                        </span>
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${evidenceSummary.badgeCls}`}
-                        >
+                        <span className="text-xs font-bold text-slate-700">Evidence & Documents:</span>
+                        <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${evidenceSummary.badgeCls}`}>
                           {evidenceSummary.label}
                         </span>
                       </div>
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {act.evidenceFiles.length === 0
-                          ? "Upload from Activity Details — auto-syncs to Documents Hub"
-                          : `${act.evidenceFiles.length} file(s) attached · Auto-synced to Documents Hub`}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] text-slate-500 font-medium">
+                          {act.evidenceFiles.length === 0
+                            ? "No documents attached yet"
+                            : `${act.evidenceFiles.length} file(s) attached`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openUploadEvidenceModal(act)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition cursor-pointer"
+                        >
+                          <Upload className="h-3 w-3" />
+                          <span>Upload Evidence</span>
+                        </button>
+                      </div>
                     </div>
 
                     {act.evidenceFiles.length > 0 && (
@@ -692,11 +1294,12 @@ function StaffActivitiesContent() {
                                 ) : (
                                   <FileText className="h-3.5 w-3.5 text-blue-600 shrink-0" />
                                 )}
-                                <span className="font-semibold text-slate-800 truncate max-w-xs">
-                                  {ev.fileName}
+                                <span className="font-semibold text-slate-800 truncate max-w-xs">{ev.fileName}</span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                  {ev.fileType}
                                 </span>
                                 <span
-                                  className={`rounded-full px-2 py-0.2 text-[10px] font-bold ${
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                     ev.status === "Confirmed"
                                       ? "bg-emerald-100 text-emerald-800"
                                       : ev.status === "Rejected"
@@ -706,6 +1309,15 @@ function StaffActivitiesContent() {
                                 >
                                   {ev.status}
                                 </span>
+                                {ev.status === "Confirmed" && (
+                                  <span
+                                    title="Verified evidence is locked"
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700"
+                                  >
+                                    <Lock className="h-2.5 w-2.5" />
+                                    Locked
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 pl-5">
@@ -713,15 +1325,13 @@ function StaffActivitiesContent() {
                                 {ev.rejectionReason && (
                                   <>
                                     <span className="text-slate-300">·</span>
-                                    <span className="font-medium text-rose-700">
-                                      PM note: {ev.rejectionReason}
-                                    </span>
+                                    <span className="font-medium text-rose-700">PM note: {ev.rejectionReason}</span>
                                   </>
                                 )}
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
                               <button
                                 type="button"
                                 onClick={() => setPreviewEvidence(ev)}
@@ -740,6 +1350,38 @@ function StaffActivitiesContent() {
                                 <Download className="h-3 w-3" />
                                 <span>Download</span>
                               </a>
+                              {ev.canModify && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openReplaceModal(ev)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition cursor-pointer"
+                                  >
+                                    <RefreshCw className="h-3 w-3" />
+                                    <span>Replace</span>
+                                  </button>
+                                  {confirmDeleteId === ev.id ? (
+                                    <button
+                                      type="button"
+                                      disabled={deletingEvidenceId === ev.id}
+                                      onClick={() => handleDeleteEvidence(ev)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700 transition cursor-pointer disabled:opacity-60"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Confirm</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(ev.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Delete</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -747,197 +1389,273 @@ function StaffActivitiesContent() {
                     )}
                   </div>
 
-                  {/* 4. Footer: Subtle Details Link & One Clear Status-Based Action Button */}
+                  {/* 4. Footer */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveActivity(act);
-                        setIsDetailsModalOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-emerald-700 transition cursor-pointer"
-                    >
-                      <span>View Activity Details</span>
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openDetails(act, "overview")}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-emerald-700 transition cursor-pointer"
+                      >
+                        <span>View Activity Details</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDetails(act, "documents")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-emerald-700 transition cursor-pointer"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                        <span>View Documents ({act.evidenceFiles.length})</span>
+                      </button>
+                    </div>
 
-                    {/* One clear action based on status */}
-                    {isCompleted ? (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveActivity(act);
-                          setIsDetailsModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
+                        onClick={() => openUploadEvidenceModal(act)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                        <span>View Verified Activity</span>
+                        <Plus className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Upload Evidence</span>
                       </button>
-                    ) : isRejected ? (
-                      <button
-                        type="button"
-                        onClick={() => openSubmitModal(act)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 transition shadow-xs cursor-pointer"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>Fix & Resubmit</span>
-                      </button>
-                    ) : isPending ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveActivity(act);
-                          setIsDetailsModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 px-4 py-2 text-xs font-bold text-purple-800 hover:bg-purple-100 transition cursor-pointer"
-                      >
-                        <Clock className="h-3.5 w-3.5 text-purple-600" />
-                        <span>Awaiting PM</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openSubmitModal(act)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-xs cursor-pointer"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>Update Progress</span>
-                      </button>
-                    )}
+
+                      {isCompleted ? (
+                        <button
+                          type="button"
+                          onClick={() => openDetails(act, "overview")}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          <span>View Verified Activity</span>
+                        </button>
+                      ) : isRejected ? (
+                        <button
+                          type="button"
+                          onClick={() => openSubmitModal(act)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 transition shadow-xs cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Fix & Resubmit</span>
+                        </button>
+                      ) : isPending ? (
+                        <button
+                          type="button"
+                          onClick={() => openSubmitModal(act)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-xs cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>Submit Another Update</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openSubmitModal(act)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-xs cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>Update Progress</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
             })
           )}
         </div>
+        </>
+        )}
       </main>
 
       {/* ========================================================================= */}
-      {/* MODAL 1: Submit Result & Evidence Modal                                   */}
+      {/* MODAL 1: Submit Result & Evidence                                          */}
       {/* ========================================================================= */}
-      {isSubmitModalOpen && activeActivity && (
+      {isSubmitModalOpen && (activeActivity || activeTarget) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-8">
-            {/* Header */}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Submit update"
+            className="relative w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-8"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-6 py-4">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="rounded bg-slate-900 px-2 py-0.5 text-xs font-bold text-white">
-                    {activeActivity.code}
+                    {activeTarget ? activeTarget.code : activeActivity?.code}
                   </span>
                   <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    {activeActivity.status === "Needs Correction" ? "Correction Submission" : "Activity Submission"}
+                    {activeTarget
+                      ? "Target Progress Submission"
+                      : activeActivity?.status === "Needs Correction"
+                      ? "Correction Submission"
+                      : "Activity Submission"}
                   </span>
                 </div>
                 <h3 className="text-base font-bold text-slate-900 mt-1">
-                  {activeActivity.title}
+                  {activeTarget ? activeTarget.title : activeActivity?.title}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setIsSubmitModalOpen(false)}
+                onClick={closeSubmitModal}
+                aria-label="Close dialog"
                 className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* Body */}
-            <form onSubmit={handleSubmitForReview} className="p-6 space-y-5">
-              {/* PM Rejection Callout in Modal if Needs Correction */}
-              {activeActivity.status === "Needs Correction" && activeActivity.correctionNote && (
+            <form onSubmit={handleSubmitForReview} className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
+              {/* PM correction callout */}
+              {resubmitReason && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-rose-900 space-y-1">
                   <p className="text-xs font-bold flex items-center gap-1.5 text-rose-700">
                     <AlertCircle className="h-4 w-4" />
-                    Instructions from PM Sita Sharma:
+                    Correction feedback from PM{activeActivity ? ` ${activeActivity.projectManager}` : ""}:
                   </p>
-                  <p className="text-xs font-medium leading-relaxed">
-                    {activeActivity.correctionNote}
+                  <p className="text-xs font-medium leading-relaxed">{resubmitReason}</p>
+                  <p className="text-[11px] text-rose-700">
+                    Resubmitting creates a new review entry while preserving prior history without double-counting.
                   </p>
                 </div>
               )}
 
-              {/* 1. Actual Result Increment Input */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-800">
-                    Enter Actual Beneficiary / Milestone Output Achieved
+              {/* Target selector if activity has multiple targets */}
+              {activeActivity && activeActivity.availableTargets.length > 1 && (
+                <div className="space-y-1.5">
+                  <label htmlFor="target-select" className="text-xs font-bold text-slate-800">
+                    Target Indicator <span className="text-rose-500">*</span>
                   </label>
-                  <span className="text-xs text-slate-500 font-medium">
-                    Indicator: <strong>{activeActivity.targetIndicator}</strong>
-                  </span>
+                  <select
+                    id="target-select"
+                    value={selectedTargetId}
+                    onChange={(e) => setSelectedTargetId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {activeActivity.availableTargets.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.code} · {t.title} ({t.currentActual}/{t.targetValue} {t.unit})
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                      New Units Achieved In This Session ({activeActivity.unit})
+              {/* 1. Actual result increment */}
+              {(activeTarget || activeActivity?.hasTarget) && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="increment" className="text-xs font-bold text-slate-800">
+                      Actual Beneficiaries / Target Output Achieved{" "}
+                      {(activeTarget || activeActivity?.hasTarget) && (
+                        <span className="text-rose-500">*</span>
+                      )}
                     </label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min="0"
-                        value={actualIncrement || ""}
-                        onChange={(e) => setActualIncrement(Math.max(0, parseInt(e.target.value) || 0))}
-                        placeholder="e.g. 25"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                        {activeActivity.unit}
-                      </span>
-                    </div>
+                    <span className="text-xs text-slate-500 font-medium">
+                      Indicator: <strong>{activeTargetName}</strong>
+                    </span>
                   </div>
 
-                  <div className="rounded-lg bg-white border border-slate-200 p-2.5 text-xs space-y-1">
-                    <div className="flex justify-between text-slate-500 font-medium">
-                      <span>Current Verified:</span>
-                      <span className="font-bold text-slate-800">{activeActivity.currentActual} {activeActivity.unit}</span>
-                    </div>
-                    <div className="flex justify-between text-emerald-700 font-bold">
-                      <span>After Submission:</span>
-                      <span>
-                        {activeActivity.currentActual + actualIncrement} / {activeActivity.targetValue} {activeActivity.unit} (
-                        {Math.min(100, Math.round(((activeActivity.currentActual + actualIncrement) / activeActivity.targetValue) * 100))}
-                        %)
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-500 block mb-1">
+                        New Units Achieved In This Session ({activeTargetUnit})
                       </span>
+                      <div className="relative">
+                        <input
+                          id="increment"
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={actualIncrement || ""}
+                          onChange={(e) => setActualIncrement(Math.max(0, Number(e.target.value) || 0))}
+                          placeholder="e.g. 25"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                          {activeTargetUnit}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-white border border-slate-200 p-2.5 text-xs space-y-1">
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Verified / Goal:</span>
+                        <span className="font-bold text-slate-800">
+                          {activeTargetBaseline} / {activeTargetGoal} {activeTargetUnit}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Pending / Remaining:</span>
+                        <span className="font-bold text-slate-700">
+                          +{activeTargetPending} / {activeTargetRemaining} {activeTargetUnit}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-emerald-700 font-bold border-t border-slate-100 pt-1">
+                        <span>If approved:</span>
+                        <span>
+                          {projectedActual} / {activeTargetGoal} {activeTargetUnit} (
+                          {activeTargetGoal > 0
+                            ? Math.min(100, Math.round((projectedActual / activeTargetGoal) * 100))
+                            : 0}
+                          %)
+                        </span>
+                      </div>
                     </div>
                   </div>
+                  <p className="text-[11px] text-slate-500">
+                    The number is added to the target only after your PM approves it.
+                  </p>
                 </div>
+              )}
+
+              {/* Submission Date */}
+              <div className="space-y-1.5">
+                <label htmlFor="submission-date" className="text-xs font-bold text-slate-800">
+                  Submission / Activity Date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  id="submission-date"
+                  type="date"
+                  value={submissionDate}
+                  onChange={(e) => setSubmissionDate(e.target.value)}
+                  className="w-full sm:w-56 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
               </div>
 
-              {/* 2. Qualitative Note / Field Narrative */}
+              {/* 2. Narrative */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-800">
+                <label htmlFor="note" className="text-xs font-bold text-slate-800">
                   Field Progress & Narrative Report <span className="text-rose-500">*</span>
                 </label>
                 <textarea
+                  id="note"
                   rows={3}
                   value={submissionNote}
                   onChange={(e) => setSubmissionNote(e.target.value)}
                   placeholder="Describe the activity conducted, number of participants, challenges encountered, and training topics covered..."
                   className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                  required
                 />
               </div>
 
-              {/* 3. Evidence Uploader Section */}
+              {/* 3. Evidence uploader */}
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <div>
                     <h4 className="text-xs font-bold text-slate-900">
                       Upload Verification Evidence (Photos / Roster / Stamp Note)
                     </h4>
                     <p className="text-[11px] text-slate-500 font-medium">
-                      Evidence will be submitted to PM and auto-synced into Documents Hub.
+                      Evidence is sent to your PM. Once the PM confirms it, it appears in Documents Hub.
                     </p>
                   </div>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                     {stagedFiles.length} file(s) staged
                   </span>
                 </div>
 
-                {/* Staged files list */}
                 {stagedFiles.length > 0 && (
                   <div className="space-y-2 border-b border-slate-200 pb-3">
                     {stagedFiles.map((sf) => (
@@ -946,10 +1664,10 @@ function StaffActivitiesContent() {
                         className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          {sf.fileType === "Photo" ? (
+                          {sf.previewUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                              src={sf.url}
+                              src={sf.previewUrl}
                               alt={sf.title}
                               className="h-10 w-10 rounded-lg object-cover border border-emerald-300"
                             />
@@ -959,17 +1677,17 @@ function StaffActivitiesContent() {
                             </span>
                           )}
                           <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-800 truncate">
-                              {sf.title}
-                            </p>
+                            <p className="text-xs font-bold text-slate-800 truncate">{sf.title}</p>
                             <p className="text-[10px] text-slate-500 font-medium truncate">
-                              {sf.fileName} • {sf.fileType} • {sf.location}
+                              {sf.file.name} • {sf.fileType}
+                              {sf.location ? ` • ${sf.location}` : ""}
                             </p>
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => handleRemoveStaged(sf.id)}
+                          aria-label={`Remove ${sf.title}`}
                           className="rounded-lg p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
                         >
                           <X className="h-4 w-4" />
@@ -982,10 +1700,11 @@ function StaffActivitiesContent() {
                 {/* Staging input form */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    <label htmlFor="file-title" className="text-[11px] font-semibold text-slate-600 block mb-1">
                       Evidence Title / Label
                     </label>
                     <input
+                      id="file-title"
                       type="text"
                       value={newFileTitle}
                       onChange={(e) => setNewFileTitle(e.target.value)}
@@ -995,12 +1714,13 @@ function StaffActivitiesContent() {
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    <label htmlFor="file-type" className="text-[11px] font-semibold text-slate-600 block mb-1">
                       Evidence Category
                     </label>
                     <select
+                      id="file-type"
                       value={newFileType}
-                      onChange={(e) => setNewFileType(e.target.value as StaffEvidence["fileType"])}
+                      onChange={(e) => setNewFileType(e.target.value as StaffEvidenceType)}
                       className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
                     >
                       <option value="Photo">Field Photo (.jpg, .png)</option>
@@ -1010,77 +1730,83 @@ function StaffActivitiesContent() {
                       <option value="Spreadsheet">Spreadsheet Data</option>
                     </select>
                   </div>
-                </div>
 
-                {/* Real File Input & Quick Presets */}
-                <div className="space-y-2 pt-1">
-                  <div className="flex flex-col sm:flex-row items-center gap-2">
-                    <label className="flex-1 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white py-2.5 px-3 text-xs font-medium text-slate-600 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer transition">
-                      <Upload className="h-4 w-4 text-emerald-600" />
-                      <span>{newFileName ? newFileName : "Choose image or document file..."}</span>
-                      <input
-                        type="file"
-                        onChange={handleFileSelect}
-                        className="hidden"
-                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
-                      />
+                  <div>
+                    <label htmlFor="file-caption" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Short caption (optional)
                     </label>
-
-                    <button
-                      type="button"
-                      onClick={handleStageFile}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer shadow-xs"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Stage File
-                    </button>
+                    <input
+                      id="file-caption"
+                      type="text"
+                      value={newFileCaption}
+                      onChange={(e) => setNewFileCaption(e.target.value)}
+                      placeholder="What does this show?"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    />
                   </div>
 
-                  {/* Fast realistic presets */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
-                      Quick Demo Presets:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => addPresetProof("photo")}
-                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-700 cursor-pointer"
-                    >
-                      + Field Photo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addPresetProof("roster")}
-                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-700 cursor-pointer"
-                    >
-                      + Signed Roster
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addPresetProof("voucher")}
-                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-700 cursor-pointer"
-                    >
-                      + Stamped Note
-                    </button>
+                  <div>
+                    <label htmlFor="file-location" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Location (optional)
+                    </label>
+                    <input
+                      id="file-location"
+                      type="text"
+                      value={newFileLocation}
+                      onChange={(e) => setNewFileLocation(e.target.value)}
+                      placeholder="e.g. Bidur, Nuwakot"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    />
                   </div>
                 </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
+                  <label className="flex-1 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white py-2.5 px-3 text-xs font-medium text-slate-600 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer transition">
+                    <Upload className="h-4 w-4 text-emerald-600" />
+                    <span className="truncate">{newFile ? newFile.name : "Choose image or document file..."}</span>
+                    <input
+                      type="file"
+                      onChange={handleFileSelect}
+                      className="hidden"
+                      accept="image/jpeg,image/png,image/webp,.pdf,.doc,.docx,.xls,.xlsx"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleStageFile}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer shadow-xs"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Stage File
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">JPG, PNG, WebP, PDF, Word or Excel. Up to 10 MB each, 8 files.</p>
               </div>
 
-              {/* Action Buttons */}
+              {submitError && (
+                <p role="alert" className="flex items-start gap-1.5 text-xs font-semibold text-rose-600">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {submitError}
+                </p>
+              )}
+
+              {/* Action buttons */}
               <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
                 <button
                   type="button"
-                  onClick={() => setIsSubmitModalOpen(false)}
+                  onClick={closeSubmitModal}
                   className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shadow-md transition"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shadow-md transition disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <ShieldCheck className="h-4 w-4" />
-                  <span>Submit for PM Review</span>
+                  <span>{isSubmitting ? "Uploading…" : "Submit for PM Review"}</span>
                 </button>
               </div>
             </form>
@@ -1089,189 +1815,341 @@ function StaffActivitiesContent() {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 2: Activity Details & History Modal                                  */}
+      {/* MODAL 2: Activity Details & History                                        */}
       {/* ========================================================================= */}
       {isDetailsModalOpen && activeActivity && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-8">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Activity details"
+            className="relative w-full max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-8"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-6 py-4">
               <div className="flex items-center gap-2.5">
                 <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-white">
                   {activeActivity.code}
                 </span>
-                <span className="text-sm font-bold text-slate-900">
-                  {activeActivity.title}
-                </span>
+                <span className="text-sm font-bold text-slate-900">{activeActivity.title}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setIsDetailsModalOpen(false)}
+                aria-label="Close dialog"
                 className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-6 max-h-[75vh] overflow-y-auto">
-              {/* Target & Status Banner */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs">
-                <div>
-                  <span className="text-slate-400 font-semibold block">Status</span>
-                  <span className="font-bold text-slate-800">{activeActivity.status}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 font-semibold block">Due Date</span>
-                  <span className="font-bold text-slate-800">{activeActivity.dueDate}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 font-semibold block">Target Indicator</span>
-                  <span className="font-bold text-slate-800">{activeActivity.targetIndicator}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 font-semibold block">Actual / Target</span>
-                  <span className="font-bold text-emerald-700">
-                    {activeActivity.currentActual} / {activeActivity.targetValue} {activeActivity.unit}
-                  </span>
-                </div>
-              </div>
+            <div className="flex items-center gap-1 border-b border-slate-100 bg-white px-6 py-2">
+              {[
+                { id: "overview" as const, label: `Progress & Updates (${activeActivity.workUpdates.length})` },
+                { id: "documents" as const, label: `Documents (${activeActivity.evidenceFiles.length})` },
+                { id: "history" as const, label: `Audit History (${activeActivity.history.length})` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDetailsTab(t.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    detailsTab === t.id
+                      ? "bg-emerald-600 text-white"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
 
-              {/* Description */}
-              <div className="space-y-1">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Activity Scope & Deliverables
-                </h4>
-                <p className="text-xs text-slate-700 leading-relaxed font-medium">
-                  {activeActivity.description}
-                </p>
-              </div>
+            <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
+              {detailsTab === "overview" && (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs">
+                    <div>
+                      <span className="text-slate-400 font-semibold block">Status</span>
+                      <span className="font-bold text-slate-800">{activeActivity.status}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-semibold block">Due Date</span>
+                      <span className="font-bold text-slate-800">{activeActivity.dueDate}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-semibold block">Verified Actual</span>
+                      <span className="font-bold text-emerald-700">
+                        {activeActivity.hasTarget
+                          ? `${activeActivity.currentActual} / ${activeActivity.targetValue} ${activeActivity.unit}`
+                          : "No target"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-semibold block">Submitted Total</span>
+                      <span className="font-bold text-blue-700">
+                        {activeActivity.hasTarget
+                          ? `${activeActivity.submittedTotal} ${activeActivity.unit}`
+                          : "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-semibold block">Remaining</span>
+                      <span className="font-bold text-slate-800">
+                        {activeActivity.hasTarget
+                          ? `${activeActivity.remaining} ${activeActivity.unit}`
+                          : "—"}
+                      </span>
+                    </div>
+                  </div>
 
-              {/* Submitted Evidence Gallery */}
-              <div className="space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Uploaded Evidence Files ({activeActivity.evidenceFiles.length})
-                  </h4>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium">
-                    <Info className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>Upload here — files auto-sync to Documents Hub (no duplicate upload needed).</span>
-                  </span>
-                </div>
-                {activeActivity.evidenceFiles.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">No evidence uploaded yet.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {activeActivity.evidenceFiles.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2 min-w-0">
-                            {ev.fileType === "Photo" ? (
-                              <ImageIcon className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                            ) : (
-                              <FileText className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Activity Scope & Deliverables
+                    </h4>
+                    <p className="text-xs text-slate-700 leading-relaxed font-medium">
+                      {activeActivity.description || "No description."}
+                    </p>
+                  </div>
+
+                  {/* Your updates */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Submission History ({activeActivity.workUpdates.length})
+                    </h4>
+                    {activeActivity.workUpdates.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic">No progress submissions yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {activeActivity.workUpdates.map((w) => (
+                          <div key={w.id} className="rounded-xl border border-slate-200 bg-white p-3 text-xs space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] text-slate-500 font-medium">
+                                {w.submittedBy} · Activity date: {w.submissionDate} · Logged {w.date}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {w.status === "Needs Correction" && activeActivity.status !== "Completed" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsDetailsModalOpen(false);
+                                      openSubmitModal(activeActivity, {
+                                        increment: w.resultIncrement ?? 0,
+                                        note: `Revised submission: ${w.note}`,
+                                        reason: w.reviewNote ?? "Rejected by PM — revise values or attach clearer evidence.",
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    <span>Correct & Resubmit</span>
+                                  </button>
+                                )}
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    w.status === "Confirmed"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : w.status === "Needs Correction"
+                                      ? "bg-rose-100 text-rose-800"
+                                      : "bg-purple-100 text-purple-800"
+                                  }`}
+                                >
+                                  {w.status}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="font-medium text-slate-800">{w.note}</p>
+                            {w.resultIncrement !== undefined && (
+                              <p className="font-bold text-blue-700">
+                                +{w.resultIncrement} {activeActivity.unit}
+                              </p>
                             )}
-                            <div className="min-w-0">
-                              <h5 className="text-xs font-bold text-slate-800 truncate">
-                                {ev.fileName}
-                              </h5>
-                              <p className="text-[10px] text-slate-500 truncate">{ev.title}</p>
+                            {w.reviewNote && (
+                              <p
+                                className={`text-[11px] font-semibold ${
+                                  w.status === "Needs Correction" ? "text-rose-700" : "text-emerald-700"
+                                }`}
+                              >
+                                PM Feedback: {w.reviewNote}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {detailsTab === "documents" && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Uploaded Evidence Files ({activeActivity.evidenceFiles.length})
+                      </h4>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium mt-0.5">
+                        <Info className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        <span>Pending files can be replaced or deleted. Verified files are locked for audit integrity.</span>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDetailsModalOpen(false);
+                        openUploadEvidenceModal(activeActivity);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload Evidence</span>
+                    </button>
+                  </div>
+
+                  {activeActivity.evidenceFiles.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic py-6 text-center">No evidence uploaded yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {activeActivity.evidenceFiles.map((ev) => (
+                        <div key={ev.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              {ev.fileType === "Photo" ? (
+                                <ImageIcon className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                              ) : (
+                                <FileText className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+                              )}
+                              <div className="min-w-0">
+                                <h5 className="text-xs font-bold text-slate-800 truncate">{ev.fileName}</h5>
+                                <p className="text-[10px] text-slate-500 truncate">
+                                  {ev.title} · {ev.fileType}
+                                </p>
+                              </div>
                             </div>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                                ev.status === "Confirmed"
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : ev.status === "Rejected"
+                                  ? "bg-rose-100 text-rose-700"
+                                  : "bg-purple-100 text-purple-700"
+                              }`}
+                            >
+                              {ev.status}
+                            </span>
                           </div>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
-                              ev.status === "Confirmed"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : ev.status === "Rejected"
-                                ? "bg-rose-100 text-rose-700"
-                                : "bg-purple-100 text-purple-700"
-                            }`}
-                          >
-                            {ev.status}
-                          </span>
-                        </div>
 
-                        {ev.fileType === "Photo" && (
-                          <div
-                            onClick={() => setPreviewEvidence(ev)}
-                            className="relative h-28 w-full overflow-hidden rounded-lg bg-slate-200 cursor-pointer group"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={ev.url}
-                              alt={ev.title}
-                              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                            />
-                            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
-                              Click to Preview
-                            </div>
-                          </div>
-                        )}
-
-                        <p className="text-[11px] text-slate-600 font-medium">
-                          {ev.caption}
-                        </p>
-
-                        {ev.rejectionReason && (
-                          <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 font-medium">
-                            <span className="font-bold">PM Note: </span>
-                            {ev.rejectionReason}
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-200 pt-2">
-                          <span>Uploaded {ev.uploadedAt}</span>
-                          <div className="flex items-center gap-2.5">
-                            <button
-                              type="button"
+                          {ev.fileType === "Photo" && (
+                            <div
                               onClick={() => setPreviewEvidence(ev)}
-                              className="inline-flex items-center gap-1 text-emerald-700 font-bold hover:underline cursor-pointer"
+                              className="relative h-28 w-full overflow-hidden rounded-lg bg-slate-200 cursor-pointer group"
                             >
-                              <Eye className="h-3 w-3" />
-                              <span>View</span>
-                            </button>
-                            <a
-                              href={ev.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              download={ev.fileName}
-                              className="inline-flex items-center gap-1 text-slate-700 font-bold hover:text-emerald-700 hover:underline"
-                            >
-                              <Download className="h-3 w-3" />
-                              <span>Download</span>
-                            </a>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={ev.url}
+                                alt={ev.title}
+                                loading="lazy"
+                                className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                              />
+                              <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
+                                Click to Preview
+                              </div>
+                            </div>
+                          )}
+
+                          {ev.caption && <p className="text-[11px] text-slate-600 font-medium">{ev.caption}</p>}
+
+                          {ev.rejectionReason && (
+                            <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 font-medium">
+                              <span className="font-bold">PM Note: </span>
+                              {ev.rejectionReason}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 border-t border-slate-200 pt-2">
+                            <span>{ev.uploadedAt}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewEvidence(ev)}
+                                className="inline-flex items-center gap-1 text-emerald-700 font-bold hover:underline cursor-pointer"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>View</span>
+                              </button>
+                              <a
+                                href={ev.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                download={ev.fileName}
+                                className="inline-flex items-center gap-1 text-slate-700 font-bold hover:text-emerald-700 hover:underline"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>Download</span>
+                              </a>
+                              {ev.canModify && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openReplaceModal(ev)}
+                                    className="inline-flex items-center gap-1 text-blue-700 font-bold hover:underline cursor-pointer"
+                                  >
+                                    <RefreshCw className="h-3 w-3" />
+                                    <span>Replace</span>
+                                  </button>
+                                  {confirmDeleteId === ev.id ? (
+                                    <button
+                                      type="button"
+                                      disabled={deletingEvidenceId === ev.id}
+                                      onClick={() => handleDeleteEvidence(ev)}
+                                      className="inline-flex items-center gap-1 text-rose-700 font-extrabold hover:underline cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Confirm</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(ev.id)}
+                                      className="inline-flex items-center gap-1 text-rose-600 font-bold hover:underline cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Delete</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailsTab === "history" && (
+                <div className="space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Activity Audit & History Trail
+                  </h4>
+                  <div className="relative pl-6 border-l border-slate-200 space-y-4">
+                    {activeActivity.history.map((hist) => (
+                      <div key={hist.id} className="relative">
+                        <span className="absolute -left-[31px] top-1 h-3 w-3 rounded-full border-2 border-white bg-slate-400" />
+                        <div className="text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-800">{hist.title}</span>
+                            <span className="text-[10px] text-slate-400">{hist.date}</span>
+                          </div>
+                          {hist.description && <p className="text-slate-600 mt-0.5">{hist.description}</p>}
                         </div>
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
-
-              {/* History Timeline */}
-              <div className="space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Activity Audit & History Trail
-                </h4>
-                <div className="relative pl-6 border-l border-slate-200 space-y-4">
-                  {activeActivity.history.map((hist) => (
-                    <div key={hist.id} className="relative">
-                      <span className="absolute -left-[31px] top-1 h-3 w-3 rounded-full border-2 border-white bg-slate-400" />
-                      <div className="text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-800">{hist.title}</span>
-                          <span className="text-[10px] text-slate-400">{hist.date}</span>
-                        </div>
-                        <p className="text-slate-600 mt-0.5">{hist.description}</p>
-                      </div>
-                    </div>
-                  ))}
                 </div>
-              </div>
+              )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 border-t border-slate-100 bg-slate-50 px-6 py-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-3">
               <button
                 type="button"
                 onClick={() => setIsDetailsModalOpen(false)}
@@ -1279,35 +2157,34 @@ function StaffActivitiesContent() {
               >
                 Close
               </button>
-              {activeActivity.status === "Needs Correction" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDetailsModalOpen(false);
+                  openUploadEvidenceModal(activeActivity);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Upload Evidence</span>
+              </button>
+              {activeActivity.status !== "Completed" && (
                 <button
                   type="button"
                   onClick={() => {
                     setIsDetailsModalOpen(false);
                     openSubmitModal(activeActivity);
                   }}
-                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer shadow-xs"
+                  className={`rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer shadow-xs ${
+                    activeActivity.status === "Needs Correction"
+                      ? "bg-rose-600 hover:bg-rose-700"
+                      : "bg-emerald-600 hover:bg-emerald-700"
+                  }`}
                 >
-                  Fix & Resubmit Evidence
+                  {activeActivity.status === "Needs Correction"
+                    ? "Fix & Resubmit"
+                    : "Update Progress"}
                 </button>
-              )}
-              {activeActivity.status === "In Progress" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsDetailsModalOpen(false);
-                    openSubmitModal(activeActivity);
-                  }}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shadow-xs"
-                >
-                  Update Progress & Upload Evidence
-                </button>
-              )}
-              {activeActivity.status === "Pending Review" && (
-                <span className="inline-flex items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-2 text-xs font-bold text-purple-800">
-                  <Clock className="h-3.5 w-3.5 text-purple-600" />
-                  <span>Awaiting PM Review</span>
-                </span>
               )}
             </div>
           </div>
@@ -1315,21 +2192,27 @@ function StaffActivitiesContent() {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 3: In-Place Evidence Preview Modal                                   */}
+      {/* MODAL 3: Evidence preview                                                  */}
       {/* ========================================================================= */}
       {previewEvidence && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-xs">
-          <div className="relative w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl overflow-hidden p-6 space-y-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Evidence preview"
+            className="relative w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl overflow-hidden p-6 space-y-4"
+          >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h4 className="text-base font-bold">{previewEvidence.title}</h4>
-                <p className="text-xs text-slate-400 font-medium">
+              <div className="min-w-0">
+                <h4 className="text-base font-bold truncate">{previewEvidence.title}</h4>
+                <p className="text-xs text-slate-400 font-medium truncate">
                   {previewEvidence.fileName} • {previewEvidence.fileType} • {previewEvidence.uploadedAt}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewEvidence(null)}
+                aria-label="Close preview"
                 className="rounded-xl p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -1337,29 +2220,422 @@ function StaffActivitiesContent() {
             </div>
 
             <div className="max-h-[60vh] overflow-hidden rounded-xl bg-slate-950 flex items-center justify-center p-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={previewEvidence.url}
-                alt={previewEvidence.title}
-                className="max-h-[55vh] w-auto max-w-full rounded-lg object-contain shadow-lg"
-              />
+              {IMAGE_RE.test(previewEvidence.fileName) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewEvidence.url}
+                  alt={previewEvidence.title}
+                  className="max-h-[55vh] w-auto max-w-full rounded-lg object-contain shadow-lg"
+                />
+              ) : PDF_RE.test(previewEvidence.fileName) ? (
+                <iframe
+                  src={previewEvidence.url}
+                  title={previewEvidence.title}
+                  className="h-[55vh] w-full rounded-lg bg-white"
+                />
+              ) : (
+                <div className="p-10 text-center text-xs text-slate-300">
+                  <FileText className="mx-auto mb-2 h-8 w-8 text-slate-500" />
+                  This file type cannot be previewed here. Use Download to open it.
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-slate-800 pt-3">
-              <p className="text-xs text-slate-300 font-medium max-w-md">
-                {previewEvidence.caption}
-              </p>
+            <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-3">
+              <p className="text-xs text-slate-300 font-medium max-w-md">{previewEvidence.caption}</p>
               <a
                 href={previewEvidence.url}
                 target="_blank"
                 rel="noreferrer"
                 download={previewEvidence.fileName}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer shadow-xs"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer shadow-xs"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Download File</span>
               </a>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 4: Upload Supporting Evidence (Standalone or Pending Update)         */}
+      {/* ========================================================================= */}
+      {isEvidenceModalOpen && activeActivity && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs overflow-y-auto">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Upload supporting evidence"
+            className="relative w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-8"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-6 py-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-slate-900 px-2 py-0.5 text-xs font-bold text-white">
+                    {activeActivity.code}
+                  </span>
+                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
+                    Upload Supporting Evidence
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-slate-900 mt-1">{activeActivity.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={closeEvidenceModal}
+                aria-label="Close dialog"
+                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUploadEvidenceOnly} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+              {activeActivity.workUpdates.some((w) => w.status === "Pending Review") && (
+                <div className="space-y-1.5">
+                  <label htmlFor="ev-update-select" className="text-xs font-bold text-slate-800">
+                    Attach to Submission (optional)
+                  </label>
+                  <select
+                    id="ev-update-select"
+                    value={evidenceUpdateId}
+                    onChange={(e) => setEvidenceUpdateId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                  >
+                    <option value="">Create new evidence review entry</option>
+                    {activeActivity.workUpdates
+                      .filter((w) => w.status === "Pending Review")
+                      .map((w) => (
+                        <option key={w.id} value={w.id}>
+                          Pending: {w.submissionDate}
+                          {w.resultIncrement !== undefined ? ` (+${w.resultIncrement} ${activeActivity.unit})` : ""} —{" "}
+                          {w.note.slice(0, 60)}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              {!evidenceUpdateId && (
+                <div className="space-y-1.5">
+                  <label htmlFor="ev-note" className="text-xs font-bold text-slate-800">
+                    Document Description / Note (optional)
+                  </label>
+                  <input
+                    id="ev-note"
+                    type="text"
+                    value={submissionNote}
+                    onChange={(e) => setSubmissionNote(e.target.value)}
+                    placeholder="e.g. Attendance register and field photos from Ward 4 training"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900">
+                      Photos, Attendance Sheets, Reports & PDFs
+                    </h4>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Files remain Pending until PM review. You can delete or replace pending files anytime.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    {stagedFiles.length} staged
+                  </span>
+                </div>
+
+                {stagedFiles.length > 0 && (
+                  <div className="space-y-2 border-b border-slate-200 pb-3">
+                    {stagedFiles.map((sf) => (
+                      <div
+                        key={sf.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {sf.previewUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={sf.previewUrl}
+                              alt={sf.title}
+                              className="h-10 w-10 rounded-lg object-cover border border-emerald-300"
+                            />
+                          ) : (
+                            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100 text-blue-700 font-bold text-xs">
+                              DOC
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-800 truncate">{sf.title}</p>
+                            <p className="text-[10px] text-slate-500 font-medium truncate">
+                              {sf.file.name} • {sf.fileType}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveStaged(sf.id)}
+                          aria-label={`Remove ${sf.title}`}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label htmlFor="ev-title" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Document Title
+                    </label>
+                    <input
+                      id="ev-title"
+                      type="text"
+                      value={newFileTitle}
+                      onChange={(e) => setNewFileTitle(e.target.value)}
+                      placeholder="e.g. Signed Attendance Sheet"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ev-type" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Category
+                    </label>
+                    <select
+                      id="ev-type"
+                      value={newFileType}
+                      onChange={(e) => setNewFileType(e.target.value as StaffEvidenceType)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    >
+                      <option value="Photo">Field Photo (.jpg, .png)</option>
+                      <option value="Attendance Sheet">Participant Attendance Sheet</option>
+                      <option value="PDF Document">PDF Report / MOU</option>
+                      <option value="Voucher / Bill">Stamped Voucher / Bill</option>
+                      <option value="Spreadsheet">Spreadsheet Data</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="ev-caption" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Caption (optional)
+                    </label>
+                    <input
+                      id="ev-caption"
+                      type="text"
+                      value={newFileCaption}
+                      onChange={(e) => setNewFileCaption(e.target.value)}
+                      placeholder="Short description"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ev-loc" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Location (optional)
+                    </label>
+                    <input
+                      id="ev-loc"
+                      type="text"
+                      value={newFileLocation}
+                      onChange={(e) => setNewFileLocation(e.target.value)}
+                      placeholder="e.g. Ward 4, Bidur"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
+                  <label className="flex-1 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white py-2.5 px-3 text-xs font-medium text-slate-600 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer transition">
+                    <Upload className="h-4 w-4 text-emerald-600" />
+                    <span className="truncate">{newFile ? newFile.name : "Choose image or document file..."}</span>
+                    <input
+                      type="file"
+                      onChange={handleFileSelect}
+                      className="hidden"
+                      accept="image/jpeg,image/png,image/webp,.pdf,.doc,.docx,.xls,.xlsx"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleStageFile}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer shadow-xs"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Stage File
+                  </button>
+                </div>
+              </div>
+
+              {submitError && (
+                <p role="alert" className="flex items-start gap-1.5 text-xs font-semibold text-rose-600">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {submitError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={closeEvidenceModal}
+                  className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shadow-md transition disabled:opacity-60"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>{isSubmitting ? "Uploading…" : "Submit for Review"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 5: Replace Pending Evidence File                                     */}
+      {/* ========================================================================= */}
+      {replaceTarget && (
+        <div className="fixed inset-0 z-[55] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Replace pending evidence"
+            className="relative w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-6 py-4">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                  Replace Pending Evidence
+                </span>
+                <h3 className="text-sm font-bold text-slate-900 mt-0.5 truncate max-w-sm">
+                  {replaceTarget.fileName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={closeReplaceModal}
+                aria-label="Close dialog"
+                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleReplaceSubmit} className="p-6 space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-800 block">
+                  New File <span className="text-rose-500">*</span>
+                </label>
+                <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 py-3 px-4 text-xs font-medium text-slate-600 hover:border-blue-500 hover:bg-blue-50/40 cursor-pointer transition">
+                  <RefreshCw className="h-4 w-4 text-blue-600" />
+                  <span className="truncate">
+                    {replaceFile ? replaceFile.name : "Choose replacement image or document..."}
+                  </span>
+                  <input
+                    type="file"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!f) return;
+                      setReplaceError("");
+                      setReplaceFile(f);
+                    }}
+                    className="hidden"
+                    accept="image/jpeg,image/png,image/webp,.pdf,.doc,.docx,.xls,.xlsx"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="rep-title" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Title
+                  </label>
+                  <input
+                    id="rep-title"
+                    type="text"
+                    value={replaceTitle}
+                    onChange={(e) => setReplaceTitle(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rep-cat" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Category
+                  </label>
+                  <select
+                    id="rep-cat"
+                    value={replaceCategory}
+                    onChange={(e) => setReplaceCategory(e.target.value as StaffEvidenceType)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                  >
+                    <option value="Photo">Photo</option>
+                    <option value="Attendance Sheet">Attendance Sheet</option>
+                    <option value="PDF Document">PDF Document</option>
+                    <option value="Voucher / Bill">Voucher / Bill</option>
+                    <option value="Spreadsheet">Spreadsheet</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="rep-caption" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  Caption (optional)
+                </label>
+                <input
+                  id="rep-caption"
+                  type="text"
+                  value={replaceCaption}
+                  onChange={(e) => setReplaceCaption(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="rep-loc" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  Location (optional)
+                </label>
+                <input
+                  id="rep-loc"
+                  type="text"
+                  value={replaceLocation}
+                  onChange={(e) => setReplaceLocation(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              {replaceError && (
+                <p role="alert" className="flex items-start gap-1.5 text-xs font-semibold text-rose-600">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {replaceError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={closeReplaceModal}
+                  className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{isSubmitting ? "Replacing…" : "Save Replacement"}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
