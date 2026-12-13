@@ -40,56 +40,27 @@ import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
 import {
   DOCUMENT_CATEGORIES,
-  type DocumentCategory,
-  type DocStatus,
-  type DocType,
   type UnifiedDocument,
-  getStoredDocuments,
-  saveStoredDocuments,
-  isAct3Confirmed,
-  setAct3Confirmed,
 } from "@/lib/unified-evidence";
-
-export const PROJECTS = [
-  "Rural Student Digital Literacy",
-  "Community Health & Nutrition Camp",
-  "Karnali Safe Drinking Water Initiative",
-  "Community Climate Resilient Farming",
-];
-
-export const PROJECT_ACTIVITIES: Record<string, string[]> = {
-  "Rural Student Digital Literacy": [
-    "ACT-01: School Lab Computer Hardware Setup",
-    "ACT-02: Trainer Training for Rural School Teachers",
-    "ACT-03: Hands-on Student Coding & Literacy Classes",
-  ],
-  "Community Health & Nutrition Camp": [
-    "ACT-04: Community Maternal Health Screening Camp - Phase 1",
-  ],
-  "Karnali Safe Drinking Water Initiative": [
-    "ACT-05: Gravity Drinking Water Pipe Line Trenching & Fitting",
-  ],
-  "Community Climate Resilient Farming": [
-    "ACT-06: Bio-composting Workshop & Cooperative Farmer Training",
-    "ACT-07: Riverbank Bamboo & Fodder Seedling Plantation",
-  ],
-};
-
-export const STAFF_LIST = [
-  "Sita Sharma",
-  "Ramesh Thapa",
-  "Dr. Bishal Adhikari",
-  "Dipendra Shahi",
-  "Sunita Chaudhary",
-  "Pooja Gurung",
-];
+import {
+  confirmDocument,
+  getManagerDocuments,
+  rejectDocument,
+} from "@/app/actions/manager/documents";
 
 export default function ManagerDocumentsPage() {
   const searchInputId = useId();
 
-  // Load documents from unified evidence store
+  // Documents and filter options come from the server (Prisma)
   const [documents, setDocuments] = useState<UnifiedDocument[]>([]);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [activitiesByProject, setActivitiesByProject] = useState<
+    Record<string, string[]>
+  >({});
+  const [staffList, setStaffList] = useState<string[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Filters
   const [activeCategoryTab, setActiveCategoryTab] = useState<string>("All Categories");
@@ -105,26 +76,27 @@ export default function ManagerDocumentsPage() {
   const [rejectionReasonInput, setRejectionReasonInput] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Initialize and check synced state from Activities
-  useEffect(() => {
-    let docs = getStoredDocuments();
-    // Check if ACT-03 was confirmed from Activities page
-    if (isAct3Confirmed()) {
-      docs = docs.map((d) =>
-        d.id === "doc-field-6" || d.id === "doc-field-7"
-          ? { ...d, status: "Confirmed" as DocStatus, confirmedAt: "Today by PM" }
-          : d
-      );
+  // Load documents from the server action
+  async function loadDocuments() {
+    const result = await getManagerDocuments();
+    if (!result.ok) {
+      setLoadError(result.error);
+      setIsLoaded(true);
+      return;
     }
-    setDocuments(docs);
+    setDocuments(result.data.documents);
+    setProjects(result.data.projects);
+    setActivitiesByProject(result.data.activitiesByProject);
+    setStaffList(result.data.staff);
+    setLoadError(null);
     setIsLoaded(true);
-  }, []);
-
-  // Sync back to storage on updates
-  function updateDocuments(newDocs: UnifiedDocument[]) {
-    setDocuments(newDocs);
-    saveStoredDocuments(newDocs);
   }
+
+  useEffect(() => {
+    // The page is a client component, so the server action is called after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadDocuments();
+  }, []);
 
   // Handle Download File with genuine export & feedback
   function handleDownloadDocument(doc: UnifiedDocument) {
@@ -221,74 +193,60 @@ export default function ManagerDocumentsPage() {
   }
 
   // Handle PM Confirmation
-  function handleConfirmDocument(docId: string) {
+  async function handleConfirmDocument(docId: string) {
+    if (isSaving) return;
     const target = documents.find((d) => d.id === docId);
-    if (!target) return;
+    setIsSaving(true);
+    const result = await confirmDocument(docId);
+    setIsSaving(false);
 
-    if (target.activityCode === "ACT-03") {
-      setAct3Confirmed(true);
+    if (!result.ok) {
+      setToastMessage(result.error);
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
     }
 
-    const updated = documents.map((doc) =>
-      doc.id === docId
-        ? {
-            ...doc,
-            status: "Confirmed" as DocStatus,
-            rejectionReason: undefined,
-            confirmedAt: "Today by PM",
-          }
-        : doc
-    );
-
-    updateDocuments(updated);
-
+    await loadDocuments();
     if (previewingDoc && previewingDoc.id === docId) {
-      setPreviewingDoc({
-        ...previewingDoc,
-        status: "Confirmed",
-        rejectionReason: undefined,
-        confirmedAt: "Today by PM",
-      });
+      setPreviewingDoc(null);
     }
 
-    setToastMessage(`"${target.title}" confirmed! Published to Donor Project Details.`);
+    setToastMessage(
+      `"${target?.title ?? "Document"}" confirmed and published to the donor portal.`
+    );
     setTimeout(() => setToastMessage(null), 3500);
   }
 
   // Handle PM Rejection
-  function handleRejectDocument(docId: string) {
+  async function handleRejectDocument(docId: string) {
     if (!rejectionReasonInput.trim()) {
       alert("Please provide a reason for rejection so the field staff can submit corrected evidence.");
       return;
     }
+    if (isSaving) return;
 
     const target = documents.find((d) => d.id === docId);
-    const reason = rejectionReasonInput.trim();
+    setIsSaving(true);
+    const result = await rejectDocument(docId, rejectionReasonInput);
+    setIsSaving(false);
 
-    const updated = documents.map((doc) =>
-      doc.id === docId
-        ? {
-            ...doc,
-            status: "Rejected" as DocStatus,
-            rejectionReason: reason,
-          }
-        : doc
-    );
+    if (!result.ok) {
+      setToastMessage(result.error);
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
+    }
 
-    updateDocuments(updated);
-
+    await loadDocuments();
     if (previewingDoc && previewingDoc.id === docId) {
-      setPreviewingDoc({
-        ...previewingDoc,
-        status: "Rejected",
-        rejectionReason: reason,
-      });
+      setPreviewingDoc(null);
     }
 
     setRejectingDocId(null);
     setRejectionReasonInput("");
 
-    setToastMessage(`"${target?.title}" rejected with note to staff. Hidden from donor view.`);
+    setToastMessage(
+      `"${target?.title ?? "Document"}" rejected. The staff member gets a correction request.`
+    );
     setTimeout(() => setToastMessage(null), 3500);
   }
 
@@ -305,10 +263,10 @@ export default function ManagerDocumentsPage() {
   // Available activities based on project
   const availableActivities = useMemo(() => {
     if (filterProject === "All Projects") {
-      return Object.values(PROJECT_ACTIVITIES).flat();
+      return Object.values(activitiesByProject).flat();
     }
-    return PROJECT_ACTIVITIES[filterProject] || [];
-  }, [filterProject]);
+    return activitiesByProject[filterProject] || [];
+  }, [filterProject, activitiesByProject]);
 
   // Counts strictly separated by status
   const confirmedCount = useMemo(() => documents.filter((d) => d.status === "Confirmed").length, [documents]);
@@ -616,7 +574,7 @@ export default function ManagerDocumentsPage() {
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer shadow-2xs"
               >
                 <option value="All Projects">All Projects ⌄</option>
-                {PROJECTS.map((p) => (
+                {projects.map((p) => (
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
@@ -650,7 +608,7 @@ export default function ManagerDocumentsPage() {
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer shadow-2xs"
               >
                 <option value="All Staff">All Staff ⌄</option>
-                {STAFF_LIST.map((s) => (
+                {staffList.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
@@ -679,7 +637,11 @@ export default function ManagerDocumentsPage() {
         <div className="flex flex-col gap-3">
           {filteredDocs.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-500">
-              No documents match your active filters or category selection.
+              {loadError
+                ? loadError
+                : isLoaded && documents.length === 0
+                ? "No documents yet. Field evidence appears here when staff upload photos under Activities, and project documents appear when the team adds files to a project."
+                : "No documents match your active filters or category selection."}
             </div>
           ) : (
             filteredDocs.map((doc) => (
