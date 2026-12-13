@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   FileBarChart,
   FileText,
@@ -25,167 +25,13 @@ import {
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
 
-export type ReportCategory =
-  | "Donor Compliance"
-  | "Financial & Expense"
-  | "Monitoring & Evaluation (M&E)"
-  | "Activity Milestone";
-
-export type ReportFormat = "PDF" | "XLSX" | "CSV";
-
-export type GeneratedReport = {
-  id: string;
-  code: string;
-  title: string;
-  category: ReportCategory;
-  projectName: string;
-  projectCode: string;
-  period: string;
-  generatedDate: string;
-  generatedBy: string;
-  format: ReportFormat;
-  fileSize: string;
-  summary: string;
-  // Dynamic report details
-  metrics?: { label: string; value: string; note?: string }[];
-  breakdownItems?: { item: string; budget?: string; actual?: string; status: string }[];
-  complianceItems?: { label: string; verified: boolean }[];
-};
-
-const initialReports: GeneratedReport[] = [
-  {
-    id: "rep-1",
-    code: "REP-FIN-2026-Q1",
-    title: "Q1 Comprehensive Financial Utilization & Audit Trail",
-    category: "Financial & Expense",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    period: "Jan 2026 – Mar 2026",
-    generatedDate: "31 Mar 2026",
-    generatedBy: "Sita Sharma",
-    format: "PDF",
-    fileSize: "4.2 MB",
-    summary:
-      "Detailed line-item reconciliation of computer lab hardware purchases, trainer allowances, and fuel logistics against approved UNESCO grant budget.",
-    metrics: [
-      { label: "Total Approved Budget", value: "NPR 2,500,000", note: "Approved tranche" },
-      { label: "Reconciled Expenses", value: "NPR 1,940,000", note: "Verified bills attached" },
-      { label: "Remaining Balance", value: "NPR 560,000", note: "Available for Q2" },
-      { label: "Audit Verification", value: "100% Passed", note: "PM signed & approved" },
-    ],
-    breakdownItems: [
-      { item: "Computer Lab Hardware (12 units)", budget: "NPR 1,200,000", actual: "NPR 1,185,000", status: "Verified & Invoiced" },
-      { item: "Digital Literacy Trainer Stipends", budget: "NPR 450,000", actual: "NPR 450,000", status: "Receipts Audited" },
-      { item: "Field Transportation & Fuel Logistics", budget: "NPR 250,000", actual: "NPR 240,000", status: "Approved" },
-      { item: "M&E Site Inspection & Certification", budget: "NPR 100,000", actual: "NPR 65,000", status: "Approved" },
-    ],
-  },
-  {
-    id: "rep-2",
-    code: "REP-DON-UNESCO-M3",
-    title: "UNESCO Milestone 2 Tranche Progress & Beneficiary Report",
-    category: "Donor Compliance",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    period: "Jan 2026 – Mar 2026",
-    generatedDate: "05 Apr 2026",
-    generatedBy: "Sita Sharma",
-    format: "PDF",
-    fileSize: "6.8 MB",
-    summary:
-      "Includes verified participant lists, student assessment pass rates, teacher training logs, and photo verification for second tranche disbursement.",
-    metrics: [
-      { label: "Milestone Deliverable", value: "Tranche 2 Clearance", note: "UNESCO requirement" },
-      { label: "Target Coverage", value: "442 / 500 Students", note: "88% achieved" },
-      { label: "Compliance Status", value: "Fully Compliant", note: "Zero audit non-conformities" },
-      { label: "Tranche Amount", value: "USD $45,000", note: "Eligible for disbursement" },
-    ],
-    complianceItems: [
-      { label: "Biometric and signed attendance sheets for 442 students verified", verified: true },
-      { label: "GPS geo-tagged photos of all 12 operational computer labs submitted", verified: true },
-      { label: "Line-item expense receipts audited against procurement guidelines", verified: true },
-      { label: "Equal gender participation benchmark achieved (58.4% female)", verified: true },
-    ],
-  },
-  {
-    id: "rep-3",
-    code: "REP-IMP-WTR-FINAL",
-    title: "Karnali Safe Drinking Water Final Evaluation & Handover Audit",
-    category: "Monitoring & Evaluation (M&E)",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    period: "Aug 2025 – Feb 2026",
-    generatedDate: "28 Feb 2026",
-    generatedBy: "Dipendra Shahi",
-    format: "PDF",
-    fileSize: "8.1 MB",
-    summary:
-      "Complete impact measurement report with 24 laboratory water quality testing certificates, water users committee handover deeds, and household surveys.",
-    metrics: [
-      { label: "Households Connected", value: "362 / 350", note: "103% achieved" },
-      { label: "Direct Beneficiaries", value: "2,170 People", note: "Deduplicated unique" },
-      { label: "Water Quality Standard", value: "NDWQS Level 1", note: "Lab test verified" },
-      { label: "Handover Status", value: "Transferred", note: "Local committee deed" },
-    ],
-    breakdownItems: [
-      { item: "Intake Construction & Sand Filtration", budget: "NPR 3,400,000", actual: "NPR 3,380,000", status: "Completed & Verified" },
-      { item: "Main Transmission Pipeline (8.4 km)", budget: "NPR 2,100,000", actual: "NPR 2,095,000", status: "Pressure Tested" },
-      { item: "Distribution Tap Stands (28 stations)", budget: "NPR 950,000", actual: "NPR 940,000", status: "Functional" },
-    ],
-  },
-  {
-    id: "rep-4",
-    code: "REP-ACT-HLT-02",
-    title: "Maternal Health Clinic Patient Log & Consumables Ledger",
-    category: "Activity Milestone",
-    projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    period: "Feb 2026 – Mar 2026",
-    generatedDate: "18 Mar 2026",
-    generatedBy: "Dr. Bishal Adhikari",
-    format: "XLSX",
-    fileSize: "1.9 MB",
-    summary:
-      "Spreadsheet roster containing anonymized screening data for 1,040 mothers, nutritional supplements distributed, and clinic referral records.",
-    metrics: [
-      { label: "Mothers Screened", value: "1,040 / 1,200", note: "87% milestone progress" },
-      { label: "Supplements Distributed", value: "3,120 Packs", note: "Folic acid & iron" },
-      { label: "High-Risk Referrals", value: "38 Patients", note: "District hospital link" },
-      { label: "Staff Field Logs", value: "14 Verified", note: "Confirmed by PM" },
-    ],
-    breakdownItems: [
-      { item: "Antenatal Screening Diagnostics", budget: "NPR 450,000", actual: "NPR 445,000", status: "Completed" },
-      { item: "Nutrition Supplement Bundles", budget: "NPR 600,000", actual: "NPR 590,000", status: "Delivered & Confirmed" },
-      { item: "Mobile Camp Logistics & Cold Chain", budget: "NPR 280,000", actual: "NPR 275,000", status: "Approved" },
-    ],
-  },
-  {
-    id: "rep-5",
-    code: "REP-CLM-SDC-MID",
-    title: "Agroforestry Seedling Distribution & Survival Audit",
-    category: "Monitoring & Evaluation (M&E)",
-    projectName: "Community Climate Resilient Farming",
-    projectCode: "PRJ-003",
-    period: "Jan 2026 – Mar 2026",
-    generatedDate: "08 Apr 2026",
-    generatedBy: "Sunita Chaudhary",
-    format: "PDF",
-    fileSize: "3.5 MB",
-    summary:
-      "Nursery batch certification, cooperative receipt manifests, and early seedling survival counts across target riverbank areas.",
-    metrics: [
-      { label: "Saplings Planted", value: "9,000 / 15,000", note: "60% achieved" },
-      { label: "Survival Rate Benchmark", value: "86.4%", note: "Field audit sample" },
-      { label: "Farmer Cooperatives", value: "4 Groups", note: "Active partners" },
-      { label: "Pending Verification", value: "160 Farmers", note: "In Activities queue" },
-    ],
-    breakdownItems: [
-      { item: "Nursery Seedling Procurement (Batch 1)", budget: "NPR 900,000", actual: "NPR 890,000", status: "Delivered" },
-      { item: "Riverbank Soil Conservation Planting", budget: "NPR 650,000", actual: "NPR 640,000", status: "Verified on Ground" },
-      { item: "Farmer Community Training Modules", budget: "NPR 350,000", actual: "NPR 0", status: "160 Pending Review" },
-    ],
-  },
-];
+import {
+  createManagerReport,
+  getManagerReports,
+  type GeneratedReport,
+  type ReportCategory,
+  type ReportFormat,
+} from "@/app/actions/manager/reports";
 
 const categoryBadgeStyles: Record<ReportCategory, string> = {
   "Donor Compliance": "bg-purple-50 text-purple-700 border-purple-200",
@@ -193,13 +39,6 @@ const categoryBadgeStyles: Record<ReportCategory, string> = {
   "Monitoring & Evaluation (M&E)": "bg-blue-50 text-blue-700 border-blue-200",
   "Activity Milestone": "bg-amber-50 text-amber-700 border-amber-200",
 };
-
-const defaultProjects = [
-  "Rural Student Digital Literacy",
-  "Karnali Safe Drinking Water Initiative",
-  "Community Health & Nutrition Camp",
-  "Community Climate Resilient Farming",
-];
 
 const categoryList: ReportCategory[] = [
   "Donor Compliance",
@@ -391,7 +230,10 @@ export default function ReportsPage() {
   const projectFilterId = useId();
   const sortFilterId = useId();
 
-  const [reports, setReports] = useState<GeneratedReport[]>(initialReports);
+  const [reports, setReports] = useState<GeneratedReport[]>([]);
+  const [projects, setProjects] = useState<
+    { id: string; name: string; code: string }[]
+  >([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<"All" | ReportCategory>("All");
   const [selectedProject, setSelectedProject] = useState("All");
@@ -405,11 +247,28 @@ export default function ReportsPage() {
   // Form State: Generate Report
   const [newTitle, setNewTitle] = useState("");
   const [newCategory, setNewCategory] = useState<ReportCategory>("Donor Compliance");
-  const [newProject, setNewProject] = useState(defaultProjects[0]);
-  const [newPeriodFrom, setNewPeriodFrom] = useState("Jan 2026");
-  const [newPeriodTo, setNewPeriodTo] = useState("Mar 2026");
+  const [newProjectId, setNewProjectId] = useState("");
   const [newFormat, setNewFormat] = useState<ReportFormat>("PDF");
   const [newSummary, setNewSummary] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+
+  async function loadReports() {
+    const result = await getManagerReports();
+    if (!result.ok) {
+      setToastMessage(result.error);
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
+    }
+    setReports(result.data.reports);
+    setProjects(result.data.projects);
+    setNewProjectId((current) => current || result.data.projects[0]?.id || "");
+  }
+
+  useEffect(() => {
+    // The page is a client component, so the server action is called after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadReports();
+  }, []);
 
   // Counts for 4 Summary StatCards
   const totalReportsCount = reports.length;
@@ -435,10 +294,10 @@ export default function ReportsPage() {
     })
     .sort((a, b) => {
       if (selectedSort === "newest") {
-        return b.id.localeCompare(a.id);
+        return b.generatedAtIso.localeCompare(a.generatedAtIso);
       }
       if (selectedSort === "oldest") {
-        return a.id.localeCompare(b.id);
+        return a.generatedAtIso.localeCompare(b.generatedAtIso);
       }
       if (selectedSort === "title") {
         return a.title.localeCompare(b.title);
@@ -456,101 +315,33 @@ export default function ReportsPage() {
   }
 
   // Handle Generate Report
-  function handleGenerateReport(e: React.FormEvent) {
+  async function handleGenerateReport(e: React.FormEvent) {
     e.preventDefault();
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim() || isSaving) return;
 
-    const categoryPrefixMap: Record<ReportCategory, string> = {
-      "Donor Compliance": "DON",
-      "Financial & Expense": "FIN",
-      "Monitoring & Evaluation (M&E)": "MNE",
-      "Activity Milestone": "ACT",
-    };
+    setIsSaving(true);
+    const result = await createManagerReport({
+      title: newTitle,
+      category: newCategory,
+      projectId: newProjectId,
+      format: newFormat,
+      summary: newSummary,
+    });
+    setIsSaving(false);
 
-    const newCode = `REP-${categoryPrefixMap[newCategory]}-2026-0${reports.length + 1}`;
-    const periodRange = `${newPeriodFrom.trim()} – ${newPeriodTo.trim()}`;
-
-    // Sample dynamic category data based on form selection
-    let sampleMetrics: { label: string; value: string; note?: string }[] = [];
-    let sampleBreakdown: { item: string; budget?: string; actual?: string; status: string }[] = [];
-    let sampleCompliance: { label: string; verified: boolean }[] = [];
-
-    if (newCategory === "Financial & Expense") {
-      sampleMetrics = [
-        { label: "Approved Budget", value: "NPR 1,800,000", note: "Reconciled ledger" },
-        { label: "Verified Expenses", value: "NPR 1,620,000", note: "Audited receipts" },
-        { label: "Variance / Balance", value: "NPR 180,000", note: "Under budget" },
-        { label: "Voucher Audit", value: "100% Passed", note: "PM verified" },
-      ];
-      sampleBreakdown = [
-        { item: "Operational Deliverables & Procurement", budget: "NPR 1,200,000", actual: "NPR 1,180,000", status: "Verified" },
-        { item: "Field Staff Allowances & Logistics", budget: "NPR 400,000", actual: "NPR 395,000", status: "Receipts Audited" },
-        { item: "Monitoring & Supervision Travel", budget: "NPR 200,000", actual: "NPR 45,000", status: "Approved" },
-      ];
-    } else if (newCategory === "Monitoring & Evaluation (M&E)") {
-      sampleMetrics = [
-        { label: "Target Achievement", value: "88%", note: "Verified indicators" },
-        { label: "Unique Beneficiaries", value: "15,420 Reached", note: "Deduplicated count" },
-        { label: "Targets Met", value: "2 Indicators Met", note: "Exceeded targets" },
-        { label: "Cost per Beneficiary", value: "NPR 2,000", note: "Approved expenses ÷ reach" },
-      ];
-      sampleBreakdown = [
-        { item: "Target Indicators Verified", budget: "5 Indicators", actual: "5 Verified", status: "Confirmed" },
-        { item: "Field Submission Reviews", budget: "100%", actual: "100% Verified", status: "Signed Off" },
-      ];
-    } else if (newCategory === "Donor Compliance") {
-      sampleMetrics = [
-        { label: "Compliance Benchmark", value: "100% Met", note: "All deliverables audited" },
-        { label: "Tranche Eligibility", value: "Approved", note: "Ready for disbursement" },
-        { label: "Documentation Seal", value: "Verified", note: "Geo-tagged photo evidence" },
-        { label: "Risk Assessment", value: "Low Risk", note: "No non-conformances" },
-      ];
-      sampleCompliance = [
-        { label: "Verified attendance sheets and participant rosters confirmed by PM", verified: true },
-        { label: "Expense vouchers matched against approved donor budget lines", verified: true },
-        { label: "Milestone completion report prepared per donor reporting guidelines", verified: true },
-      ];
-    } else {
-      sampleMetrics = [
-        { label: "Activities Completed", value: "16 / 18", note: "Operational deliverables" },
-        { label: "Staff Submissions", value: "34 Updates", note: "Confirmed in Activities" },
-        { label: "Timeline Status", value: "On Schedule", note: "Zero overdue tasks" },
-      ];
-      sampleBreakdown = [
-        { item: "Field Operational Milestone Execution", budget: "100%", actual: "92%", status: "On Track" },
-        { item: "Community Engagement & Workshop Sessions", budget: "12 Sessions", actual: "12 Completed", status: "Verified" },
-      ];
+    if (!result.ok) {
+      setToastMessage(result.error);
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
     }
 
-    const generated: GeneratedReport = {
-      id: `rep-${Date.now()}`,
-      code: newCode,
-      title: newTitle.trim(),
-      category: newCategory,
-      projectName: newProject,
-      projectCode: "PRJ-00" + (defaultProjects.indexOf(newProject) + 1 || "1"),
-      period: periodRange,
-      generatedDate: new Date().toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }),
-      generatedBy: "Sita Sharma",
-      format: newFormat,
-      fileSize: newFormat === "PDF" ? "3.8 MB" : newFormat === "XLSX" ? "1.4 MB" : "420 KB",
-      summary:
-        newSummary.trim() ||
-        `Automated comprehensive ${newCategory} report generated from verified operational records and PM confirmations in Sakshya.`,
-      metrics: sampleMetrics,
-      breakdownItems: sampleBreakdown,
-      complianceItems: sampleCompliance,
-    };
-
-    setReports([generated, ...reports]);
+    await loadReports();
     setIsGenerateModalOpen(false);
     setNewTitle("");
     setNewSummary("");
-    setToastMessage(`Report ${newCode} generated and added to archive.`);
+    setToastMessage(
+      `Report ${result.data.code} generated and added to the archive.`
+    );
     setTimeout(() => setToastMessage(null), 3500);
   }
 
@@ -663,9 +454,9 @@ export default function ReportsPage() {
                 className="max-w-[200px] truncate rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
               >
                 <option value="All">All Projects</option>
-                {defaultProjects.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.name}>
+                    {p.name}
                   </option>
                 ))}
               </select>
@@ -918,58 +709,36 @@ export default function ReportsPage() {
                     Project <span className="text-rose-500">*</span>
                   </label>
                   <select
-                    value={newProject}
-                    onChange={(e) => setNewProject(e.target.value)}
+                    value={newProjectId}
+                    onChange={(e) => setNewProjectId(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
                   >
-                    {defaultProjects.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              {/* Reporting Period & Format */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Reporting Period (From – To)
-                  </label>
-                  <div className="mt-1 flex items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder="e.g. Jan 2026"
-                      value={newPeriodFrom}
-                      onChange={(e) => setNewPeriodFrom(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                    />
-                    <span className="text-xs font-medium text-slate-400">–</span>
-                    <input
-                      type="text"
-                      placeholder="e.g. Jun 2026"
-                      value={newPeriodTo}
-                      onChange={(e) => setNewPeriodTo(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    Report Format <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={newFormat}
-                    onChange={(e) => setNewFormat(e.target.value as ReportFormat)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-                  >
-                    <option value="PDF">PDF (Formatted Official Report)</option>
-                    <option value="XLSX">Excel Workbook (XLSX Spreadsheet)</option>
-                    <option value="CSV">Raw Data CSV (Auditable)</option>
-                  </select>
-                </div>
+              {/* Report Format */}
+              <div>
+                <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                  Report Format <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  value={newFormat}
+                  onChange={(e) => setNewFormat(e.target.value as ReportFormat)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+                >
+                  <option value="PDF">PDF (Formatted Official Report)</option>
+                  <option value="XLSX">Excel Workbook (XLSX Spreadsheet)</option>
+                  <option value="CSV">Raw Data CSV (Auditable)</option>
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  The reporting period uses the project start and end dates.
+                </p>
               </div>
 
               {/* Description */}
