@@ -23,45 +23,17 @@ import {
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 
-const SETTINGS_STORAGE_KEY = "sakshya_user_settings_v1";
-
-export type UserSettings = {
-  name: string;
-  email: string;
-  phone: string;
-  designation: string;
-  avatarUrl: string | null;
-  organizationName: string;
-  fiscalYear: string;
-  defaultLang: string;
-  emailApprovals: boolean;
-  budgetAlerts: boolean;
-  activityOverdue: boolean;
-  weeklyDigest: boolean;
-  donorFundingAlerts: boolean;
-  disputeAlerts: boolean;
-  twoFactorEnabled: boolean;
-  savedPasswordHash?: string;
-};
-
-const defaultSettings: UserSettings = {
-  name: "Sita Sharma",
-  email: "sita.sharma@sakshya.org.np",
-  phone: "+977 9851023456",
-  designation: "Senior Project Manager & M&E Lead",
-  avatarUrl: null,
-  organizationName: "Sakshya NGO Foundation Nepal",
-  fiscalYear: "2082/2083 B.S. (2025/2026 A.D.)",
-  defaultLang: "English (with Nepali report templates)",
-  emailApprovals: true,
-  budgetAlerts: true,
-  activityOverdue: true,
-  weeklyDigest: false,
-  donorFundingAlerts: true,
-  disputeAlerts: true,
-  twoFactorEnabled: true,
-  savedPasswordHash: "password123",
-};
+import {
+  changeManagerPassword,
+  confirmTwoFactorEnrollment,
+  disableTwoFactor,
+  getManagerSettings,
+  getManagerTwoFactorStatus,
+  startTwoFactorEnrollment,
+  updateManagerAvatar,
+  updateManagerNotifications,
+  updateManagerProfile,
+} from "@/app/actions/manager/settings";
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<
@@ -69,28 +41,35 @@ export default function SettingsPage() {
   >("profile");
 
   // Profile Form State
-  const [name, setName] = useState(defaultSettings.name);
-  const [email, setEmail] = useState(defaultSettings.email);
-  const [phone, setPhone] = useState(defaultSettings.phone);
-  const [designation, setDesignation] = useState(defaultSettings.designation);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(defaultSettings.avatarUrl);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   // Organization & Fiscal State
-  const [organizationName, setOrganizationName] = useState(defaultSettings.organizationName);
-  const [fiscalYear, setFiscalYear] = useState(defaultSettings.fiscalYear);
-  const [defaultLang, setDefaultLang] = useState(defaultSettings.defaultLang);
+  const [organizationName, setOrganizationName] = useState("");
+  const [fiscalYear, setFiscalYear] = useState("2082/2083 B.S. (2025/2026 A.D.)");
+  const [defaultLang, setDefaultLang] = useState("");
 
   // Notification Preferences State
-  const [emailApprovals, setEmailApprovals] = useState(defaultSettings.emailApprovals);
-  const [budgetAlerts, setBudgetAlerts] = useState(defaultSettings.budgetAlerts);
-  const [activityOverdue, setActivityOverdue] = useState(defaultSettings.activityOverdue);
-  const [weeklyDigest, setWeeklyDigest] = useState(defaultSettings.weeklyDigest);
-  const [donorFundingAlerts, setDonorFundingAlerts] = useState(defaultSettings.donorFundingAlerts);
-  const [disputeAlerts, setDisputeAlerts] = useState(defaultSettings.disputeAlerts);
+  const [emailApprovals, setEmailApprovals] = useState(true);
+  const [budgetAlerts, setBudgetAlerts] = useState(false);
+  const [activityOverdue, setActivityOverdue] = useState(false);
+  const [weeklyDigest, setWeeklyDigest] = useState(true);
+  const [donorFundingAlerts, setDonorFundingAlerts] = useState(true);
+  const [disputeAlerts, setDisputeAlerts] = useState(true);
 
   // Security & 2FA State
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(defaultSettings.twoFactorEnabled);
-  const [savedPasswordHash, setSavedPasswordHash] = useState(defaultSettings.savedPasswordHash || "password123");
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [twoFactorBusy, setTwoFactorBusy] = useState(false);
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState("");
+  const [enrollment, setEnrollment] = useState<{
+    factorId: string;
+    qrCode: string;
+    secret: string;
+  } | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -101,144 +80,210 @@ export default function SettingsPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Load saved settings from localStorage on initial render
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (raw) {
-        const parsed: UserSettings = JSON.parse(raw);
-        if (parsed.name) setName(parsed.name);
-        if (parsed.email) setEmail(parsed.email);
-        if (parsed.phone) setPhone(parsed.phone);
-        if (parsed.designation) setDesignation(parsed.designation);
-        if (parsed.avatarUrl !== undefined) setAvatarUrl(parsed.avatarUrl);
-        if (parsed.organizationName) setOrganizationName(parsed.organizationName);
-        if (parsed.fiscalYear) setFiscalYear(parsed.fiscalYear);
-        if (parsed.defaultLang) setDefaultLang(parsed.defaultLang);
-        if (parsed.emailApprovals !== undefined) setEmailApprovals(parsed.emailApprovals);
-        if (parsed.budgetAlerts !== undefined) setBudgetAlerts(parsed.budgetAlerts);
-        if (parsed.activityOverdue !== undefined) setActivityOverdue(parsed.activityOverdue);
-        if (parsed.weeklyDigest !== undefined) setWeeklyDigest(parsed.weeklyDigest);
-        if (parsed.donorFundingAlerts !== undefined) setDonorFundingAlerts(parsed.donorFundingAlerts);
-        if (parsed.disputeAlerts !== undefined) setDisputeAlerts(parsed.disputeAlerts);
-        if (parsed.twoFactorEnabled !== undefined) setTwoFactorEnabled(parsed.twoFactorEnabled);
-        if (parsed.savedPasswordHash) setSavedPasswordHash(parsed.savedPasswordHash);
-      }
-    } catch (e) {
-      console.error("Error reading saved settings", e);
+  function showToast(message: string) {
+    setToastMessage(message);
+    setTimeout(() => setToastMessage(null), 3500);
+  }
+
+  async function loadSettings() {
+    const result = await getManagerSettings();
+    if (!result.ok) {
+      setErrorMessage(result.error);
+      return;
     }
+    const { profile, notifications } = result.data;
+    setName(profile.name);
+    setEmail(profile.email);
+    setPhone(profile.phone);
+    setDesignation(profile.designation);
+    setAvatarUrl(profile.avatarUrl);
+    setOrganizationName(profile.organizationName);
+    setDefaultLang(profile.defaultLanguage);
+    setEmailApprovals(notifications.emailApprovals);
+    setBudgetAlerts(notifications.budgetAlerts);
+    setActivityOverdue(notifications.activityOverdue);
+    setWeeklyDigest(notifications.weeklyDigest);
+    setDonorFundingAlerts(notifications.donorFundingAlerts);
+    setDisputeAlerts(notifications.disputeAlerts);
+    const twoFactor = await getManagerTwoFactorStatus();
+    if (twoFactor.ok) setTwoFactorEnabled(twoFactor.data.enabled);
+  }
+
+  useEffect(() => {
+    // The page is a client component, so the server action is called after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadSettings();
   }, []);
 
-  // Save changes to localStorage with validation
-  function handleSave(e: React.FormEvent) {
+  // Save changes to the database
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setErrorMessage(null);
+    if (isSaving) return;
+
+    if (activeTab === "notifications") {
+      setIsSaving(true);
+      const result = await updateManagerNotifications({
+        emailApprovals,
+        weeklyDigest,
+        donorFundingAlerts,
+        disputeAlerts,
+      });
+      setIsSaving(false);
+      if (!result.ok) {
+        setErrorMessage(result.error);
+        return;
+      }
+      setIsSaved(true);
+      setTimeout(() => setIsSaved(false), 3500);
+      return;
+    }
 
     if (!name.trim()) {
       setErrorMessage("Full Name cannot be empty.");
       return;
     }
-    if (!email.trim() || !email.includes("@")) {
-      setErrorMessage("Please enter a valid email address.");
+    if (!organizationName.trim()) {
+      setErrorMessage("Organization legal name cannot be empty.");
       return;
     }
 
-    const payload: UserSettings = {
-      name: name.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      designation: designation.trim(),
-      avatarUrl,
-      organizationName: organizationName.trim(),
-      fiscalYear,
-      defaultLang: defaultLang.trim(),
-      emailApprovals,
-      budgetAlerts,
-      activityOverdue,
-      weeklyDigest,
-      donorFundingAlerts,
-      disputeAlerts,
-      twoFactorEnabled,
-      savedPasswordHash,
-    };
+    setIsSaving(true);
+    const result = await updateManagerProfile({
+      name,
+      phone,
+      designation,
+      organizationName,
+      defaultLanguage: defaultLang,
+    });
+    setIsSaving(false);
 
-    try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
-      setIsSaved(true);
-      setTimeout(() => setIsSaved(false), 3500);
-    } catch (err) {
-      setErrorMessage("Failed to save settings. Please try again.");
+    if (!result.ok) {
+      setErrorMessage(result.error);
+      return;
     }
+
+    setIsSaved(true);
+    setTimeout(() => setIsSaved(false), 3500);
   }
 
   // Handle avatar image selection
-  function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (!file.type.startsWith("image/")) {
+      setErrorMessage("Choose a PNG, JPG or WebP picture.");
+      return;
+    }
     if (file.size > 2 * 1024 * 1024) {
       setErrorMessage("Profile picture must be under 2MB in size.");
       return;
     }
+    setErrorMessage(null);
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      setAvatarUrl(result);
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+    if (!dataUrl) {
+      setErrorMessage("Could not read the picture.");
+      return;
+    }
 
-      // Persist avatar immediately
-      try {
-        const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-        const existing = raw ? JSON.parse(raw) : defaultSettings;
-        existing.avatarUrl = result;
-        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(existing));
-      } catch {}
+    setIsSaving(true);
+    const result = await updateManagerAvatar(dataUrl);
+    setIsSaving(false);
+    if (!result.ok) {
+      setErrorMessage(result.error);
+      return;
+    }
 
-      setToastMessage("Profile picture updated successfully.");
-      setTimeout(() => setToastMessage(null), 3000);
-    };
-    reader.readAsDataURL(file);
+    setAvatarUrl(result.data.avatarUrl);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    showToast("Profile picture updated successfully.");
   }
 
   // Remove profile picture
-  function handleRemoveAvatar() {
+  async function handleRemoveAvatar() {
+    if (isSaving) return;
+    setIsSaving(true);
+    const result = await updateManagerAvatar(null);
+    setIsSaving(false);
+    if (!result.ok) {
+      setErrorMessage(result.error);
+      return;
+    }
     setAvatarUrl(null);
-    try {
-      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      const existing = raw ? JSON.parse(raw) : defaultSettings;
-      existing.avatarUrl = null;
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(existing));
-    } catch {}
-
-    setToastMessage("Profile picture removed. Reverted to initials.");
-    setTimeout(() => setToastMessage(null), 3000);
+    showToast("Profile picture removed. Reverted to initials.");
   }
 
   // Toggle 2FA
-  function handleToggle2FA() {
-    const nextVal = !twoFactorEnabled;
-    setTwoFactorEnabled(nextVal);
+  async function handleToggle2FA() {
+    if (twoFactorBusy) return;
+    setTwoFactorError(null);
 
-    try {
-      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      const existing = raw ? JSON.parse(raw) : defaultSettings;
-      existing.twoFactorEnabled = nextVal;
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(existing));
-    } catch {}
+    if (twoFactorEnabled) {
+      setTwoFactorBusy(true);
+      const result = await disableTwoFactor();
+      setTwoFactorBusy(false);
+      if (!result.ok) {
+        setTwoFactorError(result.error);
+        return;
+      }
+      setTwoFactorEnabled(false);
+      setEnrollment(null);
+      setTwoFactorCode("");
+      showToast("Two-Factor Authentication (2FA) disabled.");
+      return;
+    }
 
-    setToastMessage(
-      nextVal
-        ? "Two-Factor Authentication (2FA) enabled successfully."
-        : "Two-Factor Authentication (2FA) disabled."
-    );
-    setTimeout(() => setToastMessage(null), 3000);
+    setTwoFactorBusy(true);
+    const result = await startTwoFactorEnrollment();
+    setTwoFactorBusy(false);
+    if (!result.ok) {
+      setTwoFactorError(result.error);
+      return;
+    }
+    setEnrollment(result.data);
+    setTwoFactorCode("");
+  }
+
+  async function handleConfirmTwoFactor(e: React.FormEvent) {
+    e.preventDefault();
+    if (!enrollment || twoFactorBusy) return;
+    setTwoFactorError(null);
+
+    if (!/^\d{6}$/.test(twoFactorCode.trim())) {
+      setTwoFactorError("Enter the 6-digit code from your authenticator app.");
+      return;
+    }
+
+    setTwoFactorBusy(true);
+    const result = await confirmTwoFactorEnrollment({
+      factorId: enrollment.factorId,
+      code: twoFactorCode.trim(),
+    });
+    setTwoFactorBusy(false);
+    if (!result.ok) {
+      setTwoFactorError(result.error);
+      return;
+    }
+
+    setTwoFactorEnabled(true);
+    setEnrollment(null);
+    setTwoFactorCode("");
+    showToast("Two-Factor Authentication (2FA) enabled successfully.");
   }
 
   // Handle Password Update with Verification
-  function handlePasswordUpdate(e: React.FormEvent) {
+  async function handlePasswordUpdate(e: React.FormEvent) {
     e.preventDefault();
     setPasswordError(null);
     setPasswordSuccess(null);
@@ -247,30 +292,27 @@ export default function SettingsPage() {
       setPasswordError("Please enter your current password.");
       return;
     }
-
-    if (savedPasswordHash && currentPassword !== savedPasswordHash) {
-      setPasswordError("Current password does not match our records.");
-      return;
-    }
-
     if (newPassword.length < 8) {
       setPasswordError("New password must be at least 8 characters long.");
       return;
     }
-
     if (newPassword !== confirmPassword) {
       setPasswordError("New password and confirm password do not match.");
       return;
     }
 
-    // Update password
-    setSavedPasswordHash(newPassword);
-    try {
-      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      const existing = raw ? JSON.parse(raw) : defaultSettings;
-      existing.savedPasswordHash = newPassword;
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(existing));
-    } catch {}
+    setIsSaving(true);
+    const result = await changeManagerPassword({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    });
+    setIsSaving(false);
+
+    if (!result.ok) {
+      setPasswordError(result.error);
+      return;
+    }
 
     setCurrentPassword("");
     setNewPassword("");
@@ -486,11 +528,13 @@ export default function SettingsPage() {
                     </label>
                     <input
                       type="email"
-                      required
+                      readOnly
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600 focus:outline-none"
                     />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Your login email belongs to the sign-in account and cannot be changed here.
+                    </p>
                   </div>
 
                   <div>
@@ -613,11 +657,15 @@ export default function SettingsPage() {
                       type="checkbox"
                       checked={budgetAlerts}
                       onChange={(e) => setBudgetAlerts(e.target.checked)}
+                      disabled
                       className="mt-1 h-4 w-4 accent-blue-600 rounded"
                     />
                     <div>
                       <span className="font-semibold text-slate-900 text-sm">
                         Budget Threshold Warnings (85%+)
+                        <span className="ml-2 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                          NOT SAVED YET
+                        </span>
                       </span>
                       <p className="text-xs text-slate-500 mt-0.5">
                         Receive automated alerts when a project line item or grant tranche exceeds 85% expenditure.
@@ -630,11 +678,15 @@ export default function SettingsPage() {
                       type="checkbox"
                       checked={activityOverdue}
                       onChange={(e) => setActivityOverdue(e.target.checked)}
+                      disabled
                       className="mt-1 h-4 w-4 accent-blue-600 rounded"
                     />
                     <div>
                       <span className="font-semibold text-slate-900 text-sm">
                         Field Milestone Overdue Alerts
+                        <span className="ml-2 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                          NOT SAVED YET
+                        </span>
                       </span>
                       <p className="text-xs text-slate-500 mt-0.5">
                         Alert when an activity target passes its schedule deadline without complete verification.
@@ -726,7 +778,8 @@ export default function SettingsPage() {
                     <select
                       value={fiscalYear}
                       onChange={(e) => setFiscalYear(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+                      disabled
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-600 focus:outline-none cursor-not-allowed"
                     >
                       <option value="2082/2083 B.S. (2025/2026 A.D.)">
                         2082/2083 B.S. (2025/2026 A.D.) — Current
@@ -742,7 +795,7 @@ export default function SettingsPage() {
                       </option>
                     </select>
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Aligns milestone budgets and financial year-end reporting.
+                      Aligns milestone budgets and financial year-end reporting. This value is not saved yet.
                     </span>
                   </div>
                 </div>
@@ -831,7 +884,8 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     onClick={handleToggle2FA}
-                    className={`rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer shadow-2xs shrink-0 ${
+                    disabled={twoFactorBusy}
+                    className={`rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer shadow-2xs shrink-0 disabled:opacity-60 ${
                       twoFactorEnabled
                         ? "border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"
                         : "bg-emerald-600 text-white hover:bg-emerald-700"
@@ -840,6 +894,97 @@ export default function SettingsPage() {
                     {twoFactorEnabled ? "Disable 2FA" : "Enable 2FA"}
                   </button>
                 </div>
+
+                {twoFactorError && (
+                  <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800">
+                    <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+                    {twoFactorError}
+                  </div>
+                )}
+
+                {enrollment && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+                    <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900">
+                            Set up two-factor authentication
+                          </h3>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Scan this code with Google Authenticator, Authy or another TOTP app. Then enter the 6-digit code it shows.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEnrollment(null);
+                            setTwoFactorError(null);
+                          }}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="h-5 w-5" />
+                        </button>
+                      </div>
+
+                      <div className="mt-4 flex justify-center">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={enrollment.qrCode}
+                          alt="Two-factor setup QR code"
+                          className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2"
+                        />
+                      </div>
+
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                          Manual key
+                        </p>
+                        <p className="mt-1 break-all font-mono text-xs text-slate-800">
+                          {enrollment.secret}
+                        </p>
+                      </div>
+
+                      <form onSubmit={handleConfirmTwoFactor} className="mt-4 flex flex-col gap-3">
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                            6-digit code <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            value={twoFactorCode}
+                            onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ""))}
+                            placeholder="123456"
+                            className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.3em] text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEnrollment(null);
+                              setTwoFactorError(null);
+                            }}
+                            className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={twoFactorBusy}
+                            className="flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                          >
+                            <Check className="h-4 w-4" />
+                            {twoFactorBusy ? "Checking..." : "Verify & enable"}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  </div>
+                )}
 
                 {/* Item 8 & Compulsory Fix 2: Password Update with Current + New + Confirm Password */}
                 <form onSubmit={handlePasswordUpdate} className="flex flex-col gap-4 border-t border-slate-100 pt-4">
