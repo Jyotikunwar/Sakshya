@@ -15,13 +15,16 @@ import {
 } from "lucide-react";
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import {
-  getStaffProfile,
-  saveStaffProfile,
-  type StaffProfile,
-} from "@/lib/staff-data";
+  changeStaffPassword,
+  getStaffSettings,
+  updateStaffAvatar,
+  updateStaffNotifications,
+  updateStaffProfile,
+  type StaffProfileData,
+} from "@/app/actions/staff/settings";
 
 export default function StaffSettingsPage() {
-  const [profile, setProfile] = useState<StaffProfile | null>(null);
+  const [profile, setProfile] = useState<StaffProfileData | null>(null);
   const [activeTab, setActiveTab] = useState<"profile" | "security" | "notifications">("profile");
 
   // Profile Form State
@@ -29,10 +32,9 @@ export default function StaffSettingsPage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [designation, setDesignation] = useState("");
-  const [department, setDepartment] = useState("");
   const [district, setDistrict] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
-  const [bio, setBio] = useState("");
+  const [avatarChanged, setAvatarChanged] = useState(false);
 
   // Password Form State
   const [currentPassword, setCurrentPassword] = useState("");
@@ -55,44 +57,34 @@ export default function StaffSettingsPage() {
   const [notifError, setNotifError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  function applyProfileState(data: StaffProfile) {
+  function applyProfileState(data: StaffProfileData) {
     setProfile(data);
     setName(data.name);
     setEmail(data.email);
     setPhone(data.phone);
     setDesignation(data.designation);
-    setDepartment(data.department);
-    setDistrict(data.district);
-    setAvatarUrl(data.avatarUrl);
-    setBio(data.bio);
-    setNotifTaskAssigned(data.notifications.taskAssigned);
-    setNotifPmApproved(data.notifications.pmApproved);
-    setNotifCorrection(data.notifications.correctionRequested);
-    setNotifDeadline(data.notifications.deadlineAlerts);
+    setDistrict(data.location);
+    setAvatarUrl(data.avatarUrl ?? "");
+    setAvatarChanged(false);
   }
 
   useEffect(() => {
     let active = true;
 
-    async function loadProfile() {
-      const localProfile = getStaffProfile();
-      try {
-        const params = new URLSearchParams({ staffEmail: localProfile.email });
-        const res = await fetch(`/api/staff/settings?${params.toString()}`, {
-          cache: "no-store",
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as { profile: StaffProfile };
-        if (!active) return;
-        applyProfileState(json.profile);
-        saveStaffProfile(json.profile);
-      } catch {
-        if (!active) return;
-        applyProfileState(localProfile);
+    void (async () => {
+      const result = await getStaffSettings();
+      if (!active) return;
+      if (!result.ok) {
+        setProfileError(result.error);
+        return;
       }
-    }
+      applyProfileState(result.data.profile);
+      setNotifTaskAssigned(result.data.notifications.taskAssigned);
+      setNotifPmApproved(result.data.notifications.pmApproved);
+      setNotifCorrection(result.data.notifications.correctionRequested);
+      setNotifDeadline(result.data.notifications.deadlineAlerts);
+    })();
 
-    void loadProfile();
     return () => {
       active = false;
     };
@@ -109,12 +101,14 @@ export default function StaffSettingsPage() {
     const reader = new FileReader();
     reader.onload = () => {
       setAvatarUrl(reader.result as string);
+      setAvatarChanged(true);
     };
     reader.readAsDataURL(file);
   }
 
   function handleRemoveAvatar() {
     setAvatarUrl("");
+    setAvatarChanged(true);
   }
 
   async function handleSaveProfile(e: React.FormEvent) {
@@ -125,36 +119,24 @@ export default function StaffSettingsPage() {
     setSavingProfile(true);
 
     try {
-      const res = await fetch("/api/staff/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "updateProfile",
-          staffEmail: profile.email,
-          name,
-          email,
-          phone,
-          department,
-          avatarUrl,
-          bio,
-        }),
-      });
-      const json = (await res.json()) as {
-        profile?: StaffProfile;
-        message?: string;
-        error?: string;
-      };
+      let nextAvatar = profile.avatarUrl;
+      if (avatarChanged) {
+        const avatarResult = await updateStaffAvatar(avatarUrl || null);
+        if (!avatarResult.ok) {
+          setProfileError(avatarResult.error);
+          return;
+        }
+        nextAvatar = avatarResult.data.avatarUrl;
+      }
 
-      if (!res.ok || !json.profile) {
-        setProfileError(json.error || "Failed to save profile changes.");
+      const result = await updateStaffProfile({ name, phone });
+      if (!result.ok) {
+        setProfileError(result.error);
         return;
       }
 
-      applyProfileState(json.profile);
-      saveStaffProfile(json.profile);
-      showToast(json.message || "Profile information saved successfully!");
-    } catch {
-      setProfileError("Unable to reach server. Please try again.");
+      applyProfileState({ ...result.data, avatarUrl: nextAvatar });
+      showToast("Profile information saved successfully!");
     } finally {
       setSavingProfile(false);
     }
@@ -181,31 +163,20 @@ export default function StaffSettingsPage() {
 
     setSavingPassword(true);
     try {
-      const staffEmail = profile?.email || getStaffProfile().email;
-      const res = await fetch("/api/staff/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "updatePassword",
-          staffEmail,
-          currentPassword,
-          newPassword,
-          confirmPassword,
-        }),
+      const result = await changeStaffPassword({
+        currentPassword,
+        newPassword,
+        confirmPassword,
       });
-      const json = (await res.json()) as { message?: string; error?: string };
-
-      if (!res.ok) {
-        setPasswordError(json.error || "Failed to update password.");
+      if (!result.ok) {
+        setPasswordError(result.error);
         return;
       }
 
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      showToast(json.message || "Password updated successfully!");
-    } catch {
-      setPasswordError("Unable to reach server. Please try again.");
+      showToast("Password updated successfully!");
     } finally {
       setSavingPassword(false);
     }
@@ -217,36 +188,17 @@ export default function StaffSettingsPage() {
     setSavingNotifications(true);
 
     try {
-      const res = await fetch("/api/staff/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "updateNotifications",
-          staffEmail: profile.email,
-          notifications: {
-            taskAssigned: notifTaskAssigned,
-            pmApproved: notifPmApproved,
-            correctionRequested: notifCorrection,
-            deadlineAlerts: notifDeadline,
-          },
-        }),
+      const result = await updateStaffNotifications({
+        taskAssigned: notifTaskAssigned,
+        pmApproved: notifPmApproved,
+        correctionRequested: notifCorrection,
+        deadlineAlerts: notifDeadline,
       });
-      const json = (await res.json()) as {
-        profile?: StaffProfile;
-        message?: string;
-        error?: string;
-      };
-
-      if (!res.ok || !json.profile) {
-        setNotifError(json.error || "Failed to save notification settings.");
+      if (!result.ok) {
+        setNotifError(result.error);
         return;
       }
-
-      applyProfileState(json.profile);
-      saveStaffProfile(json.profile);
-      showToast(json.message || "Notification preferences saved successfully!");
-    } catch {
-      setNotifError("Unable to reach server. Please try again.");
+      showToast("Notification preferences saved successfully!");
     } finally {
       setSavingNotifications(false);
     }
@@ -259,7 +211,7 @@ export default function StaffSettingsPage() {
         subtitle="Manage your personal details, field assignment credentials, and alert preferences."
       />
 
-      <main className="flex-1 p-6 max-w-5xl w-full mx-auto space-y-6">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Toast */}
         {toastMessage && (
           <div className="fixed top-24 right-6 z-50 flex items-center gap-2.5 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-xl animate-bounce">
@@ -396,9 +348,11 @@ export default function StaffSettingsPage() {
                   <input
                     type="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                    readOnly
+                    disabled
+                    aria-readonly="true"
+                    title="Your login email is managed by your Project Manager / Admin."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-500 cursor-not-allowed select-none"
                   />
                 </div>
 
@@ -438,14 +392,22 @@ export default function StaffSettingsPage() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                    Department / Division
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-bold text-slate-700 block">
+                      Department / Division
+                    </label>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                      Not saved yet
+                    </span>
+                  </div>
                   <input
                     type="text"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                    value=""
+                    readOnly
+                    disabled
+                    aria-readonly="true"
+                    title="The database has no field for department yet."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-500 cursor-not-allowed select-none"
                   />
                 </div>
 
@@ -481,14 +443,23 @@ export default function StaffSettingsPage() {
 
               {/* Bio */}
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                  Professional Bio / Field Experience
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    Professional Bio / Field Experience
+                  </label>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                    Not saved yet
+                  </span>
+                </div>
                 <textarea
                   rows={3}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  value=""
+                  readOnly
+                  disabled
+                  aria-readonly="true"
+                  placeholder="Not saved yet."
+                  title="The database has no field for a bio yet."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-100 p-3 text-xs font-medium text-slate-500 cursor-not-allowed select-none"
                 />
               </div>
 

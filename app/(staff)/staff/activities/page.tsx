@@ -343,6 +343,10 @@ function StaffActivitiesContent() {
       setSubmitError("A Field Photo must be an image file.");
       return;
     }
+    if (newFileType === "Photo" && !newFileLocation.trim()) {
+      setSubmitError("Location is required for field photos.");
+      return;
+    }
 
     const item: StagedFile = {
       id: `staged-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -541,6 +545,10 @@ function StaffActivitiesContent() {
       setReplaceError("A Photo category requires an image file.");
       return;
     }
+    if (replaceCategory === "Photo" && !replaceLocation.trim()) {
+      setReplaceError("Location is required for field photos.");
+      return;
+    }
 
     const fd = new FormData();
     fd.set("evidenceId", replaceTarget.id);
@@ -620,7 +628,7 @@ function StaffActivitiesContent() {
         onSearch={(q) => setSearchQuery(q)}
       />
 
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Toast notification */}
         {toastMessage && (
           <div
@@ -639,7 +647,7 @@ function StaffActivitiesContent() {
         )}
 
         {/* 4 Summary StatCards */}
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Total Assigned"
             value={counts.total}
@@ -1747,7 +1755,7 @@ function StaffActivitiesContent() {
 
                   <div>
                     <label htmlFor="file-location" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Location (optional)
+                      {newFileType === "Photo" ? "Location * (required for photo)" : "Location (optional)"}
                     </label>
                     <input
                       id="file-location"
@@ -2434,7 +2442,7 @@ function StaffActivitiesContent() {
                   </div>
                   <div>
                     <label htmlFor="ev-loc" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Location (optional)
+                      {newFileType === "Photo" ? "Location * (required for photo)" : "Location (optional)"}
                     </label>
                     <input
                       id="ev-loc"
@@ -2600,7 +2608,7 @@ function StaffActivitiesContent() {
 
               <div>
                 <label htmlFor="rep-loc" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Location (optional)
+                  {replaceCategory === "Photo" ? "Location * (required for photo)" : "Location (optional)"}
                 </label>
                 <input
                   id="rep-loc"

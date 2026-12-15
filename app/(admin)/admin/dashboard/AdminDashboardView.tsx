@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import type { ElementType } from "react";
 import {
   Building2,
   CheckCircle2,
@@ -18,6 +17,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import AdminTopBar from "@/components/Admin/AdminTopBar";
+import StatCard from "@/components/StatCard";
 import {
   approveOrganizationAction,
   markAdminNotificationsReadAction,
@@ -30,18 +30,6 @@ import type {
   AdminOrgStatus,
   AdminPendingRequest,
 } from "@/lib/types/admin-dashboard";
-
-type Tone = "blue" | "green" | "amber" | "red" | "slate" | "violet" | "teal";
-
-const toneStyle: Record<Tone, string> = {
-  blue: "bg-blue-50 text-blue-600 border border-blue-100",
-  green: "bg-emerald-50 text-emerald-600 border border-emerald-100",
-  amber: "bg-amber-50 text-amber-600 border border-amber-100",
-  red: "bg-rose-50 text-rose-600 border border-rose-100",
-  slate: "bg-slate-100 text-slate-700 border border-slate-200",
-  violet: "bg-indigo-50 text-indigo-600 border border-indigo-100",
-  teal: "bg-teal-50 text-teal-600 border border-teal-100",
-};
 
 const statusStyle: Record<AdminOrgStatus, string> = {
   approved: "bg-emerald-50 text-emerald-700 border border-emerald-200/60",
@@ -57,43 +45,6 @@ function Avatar({ name }: { name: string }) {
     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-slate-900 text-xs font-bold text-white shadow-xs">
       {name.charAt(0).toUpperCase()}
     </span>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  note,
-  icon: Icon,
-  tone,
-  highlight = false,
-}: {
-  label: string;
-  value: number;
-  note: string;
-  icon: ElementType;
-  tone: Tone;
-  highlight?: boolean;
-}) {
-  return (
-    <div
-      className={`flex items-start justify-between gap-3 rounded-2xl border p-5 shadow-xs transition hover:shadow-sm ${
-        highlight
-          ? "border-amber-300 bg-amber-50/40 ring-1 ring-amber-200/70"
-          : "border-slate-200/80 bg-white hover:border-slate-300"
-      }`}
-    >
-      <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-slate-500 uppercase tracking-wide">{label}</span>
-        <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-          {value}
-        </span>
-        <span className="text-xs text-slate-400">{note}</span>
-      </div>
-      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${toneStyle[tone]}`}>
-        <Icon className="h-5 w-5" />
-      </span>
-    </div>
   );
 }
 
@@ -194,7 +145,7 @@ export default function AdminDashboardView({
         onLogout={handleLogout}
       />
 
-      <main className="flex flex-col gap-6 p-6 sm:p-8">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {actionError && (
           <div
             role="alert"
@@ -229,14 +180,14 @@ export default function AdminDashboardView({
 
         {/* 8 Metric Stat Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Registered NGOs" value={stats.registered} note="On Sakshya" icon={Building2} tone="blue" />
-          <StatCard label="Approved" value={stats.approved} note="Allowed to use" icon={CheckCircle2} tone="green" />
-          <StatCard label="Pending approval" value={stats.pending} note="Needs your action" icon={Clock} tone="amber" highlight={stats.pending > 0} />
-          <StatCard label="Suspended" value={stats.suspended} note="Currently blocked" icon={Ban} tone="red" />
-          <StatCard label="Active in 30 days" value={stats.activeLast30Days} note="Active user accounts" icon={Activity} tone="teal" />
-          <StatCard label="Total users" value={stats.totalUsers} note="Across all NGOs" icon={Users} tone="violet" />
-          <StatCard label="Total projects" value={stats.totalProjects} note="Across all NGOs" icon={Folder} tone="slate" />
-          <StatCard label="Paid plans" value={stats.paidPlans} note="Paying NGOs" icon={CreditCard} tone="blue" />
+          <StatCard label="Registered NGOs" value={stats.registered} note="On Sakshya" icon={<Building2 className="h-5 w-5" />} tone="blue" />
+          <StatCard label="Approved" value={stats.approved} note="Allowed to use" icon={<CheckCircle2 className="h-5 w-5" />} tone="green" />
+          <StatCard label="Pending approval" value={stats.pending} note="Needs your action" icon={<Clock className="h-5 w-5" />} tone="amber" highlight={stats.pending > 0} />
+          <StatCard label="Suspended" value={stats.suspended} note="Currently blocked" icon={<Ban className="h-5 w-5" />} tone="red" />
+          <StatCard label="Active in 30 days" value={stats.activeLast30Days} note="Active user accounts" icon={<Activity className="h-5 w-5" />} tone="teal" />
+          <StatCard label="Total users" value={stats.totalUsers} note="Across all NGOs" icon={<Users className="h-5 w-5" />} tone="violet" />
+          <StatCard label="Total projects" value={stats.totalProjects} note="Across all NGOs" icon={<Folder className="h-5 w-5" />} tone="slate" />
+          <StatCard label="Paid plans" value={stats.paidPlans} note="Paying NGOs" icon={<CreditCard className="h-5 w-5" />} tone="blue" />
         </div>
 
         {/* Main Content 2-Column Grid */}

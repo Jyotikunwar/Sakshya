@@ -24,3 +24,138 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+html {
+  scroll-behavior: smooth;
+}
+
+.font-display {
+  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
+}
+
+.font-body {
+  font-family: var(--font-inter), Arial, Helvetica, sans-serif;
+}
+
+@keyframes sakshya-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes sakshya-pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes sakshya-flow-dash {
+  to {
+    background-position: 24px 0;
+  }
+}
+
+.animate-sakshya-float {
+  animation: sakshya-float 6s ease-in-out infinite;
+}
+
+.animate-sakshya-pulse {
+  animation: sakshya-pulse-ring 2.4s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+.sakshya-flow-line {
+  background-image: linear-gradient(
+    90deg,
+    rgba(35, 150, 107, 0.65) 50%,
+    rgba(185, 243, 106, 0.25) 50%
+  );
+  background-size: 12px 2px;
+  animation: sakshya-flow-dash 1.2s linear infinite;
+}
+
+.sakshya-btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.sakshya-btn-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  transform: translateX(-140%) skewX(-20deg);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.45),
+    transparent
+  );
+  transition: transform 0.65s ease;
+  pointer-events: none;
+}
+
+.sakshya-btn-shine:hover::after {
+  transform: translateX(300%) skewX(-20deg);
+}
+
+.sakshya-perspective {
+  perspective: 1400px;
+}
+
+.sakshya-flip-inner {
+  transform-style: preserve-3d;
+  transition: transform 1.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.sakshya-flip-group:hover .sakshya-flip-inner,
+.sakshya-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.sakshya-flip-face,
+.sakshya-flip-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.sakshya-flip-face {
+  transform: rotateY(0deg);
+}
+
+.sakshya-flip-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-sakshya-float,
+  .animate-sakshya-pulse,
+  .sakshya-flow-line {
+    animation: none !important;
+  }
+  .sakshya-btn-shine::after {
+    display: none;
+  }
+  .sakshya-flip-inner {
+    transition: none;
+  }
+  .sakshya-flip-group:hover .sakshya-flip-inner,
+  .sakshya-flip-inner.is-flipped {
+    transform: none;
+  }
+}

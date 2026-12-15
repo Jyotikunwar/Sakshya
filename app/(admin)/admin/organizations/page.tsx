@@ -96,7 +96,7 @@ export default function OrganizationsPage() {
         organizations={orgs}
       />
 
-      <main className="flex flex-col gap-6 p-6 sm:p-8">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Controls: Filter chips, Search input, & View switcher */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">

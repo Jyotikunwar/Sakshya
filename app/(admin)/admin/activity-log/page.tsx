@@ -19,6 +19,7 @@ import {
   Check,
 } from "lucide-react";
 import AdminTopBar from "@/components/Admin/AdminTopBar";
+import StatCard from "@/components/StatCard";
 
 export type ActivityType =
   | "Organization"
@@ -404,72 +405,38 @@ export default function ActivityLogPage() {
         onSearch={setSearchQuery}
       />
 
-      <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Top 4 Metrics Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Card 1: Total Activities */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Total Activities
-              </span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-                1,248
-              </span>
-              <span className="text-xs text-slate-400">Recorded across Sakshya</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Activity className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 2: Today's Activities */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Today&apos;s Activities
-              </span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-                86
-              </span>
-              <span className="text-xs text-slate-400">+12% vs yesterday</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <Calendar className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 3: Login Activities */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Login Activities
-              </span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-                54
-              </span>
-              <span className="text-xs text-slate-400">Admin & Manager sessions</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100">
-              <LogIn className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 4: Security Alerts */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50/40 ring-1 ring-rose-200/70 p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-rose-600 uppercase tracking-wide">
-                Security Alerts
-              </span>
-              <span className="text-2xl sm:text-3xl font-bold text-rose-900 tracking-tight">
-                3
-              </span>
-              <span className="text-xs text-rose-500">Requires attention</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700 border border-rose-200">
-              <ShieldAlert className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Total Activities"
+            value="1,248"
+            note="Recorded across Sakshya"
+            icon={<Activity className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Today's Activities"
+            value={86}
+            note="+12% vs yesterday"
+            icon={<Calendar className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Login Activities"
+            value={54}
+            note="Admin & Manager sessions"
+            icon={<LogIn className="h-5 w-5" />}
+            tone="indigo"
+          />
+          <StatCard
+            label="Security Alerts"
+            value={3}
+            note="Requires attention"
+            icon={<ShieldAlert className="h-5 w-5" />}
+            tone="rose"
+            danger
+          />
         </div>
 
         {/* Filter Controls & Export Actions Bar */}

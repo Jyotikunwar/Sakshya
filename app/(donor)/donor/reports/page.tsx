@@ -22,6 +22,8 @@ import {
   ViewOnlyBanner,
 } from "@/components/Donor/ui";
 
+import { npr } from "@/lib/format";
+
 type ReportKind = "summary" | "funding" | "results";
 type Cell = string | number;
 
@@ -36,9 +38,6 @@ type ReportTable = {
   rows: Cell[][];
   note?: string;
 };
-
-const npr = (amount: number) =>
-  `NPR ${new Intl.NumberFormat("en-IN").format(amount)}`;
 
 const pct1 = (amount: number, total: number) =>
   total <= 0 ? 0 : Math.round((amount / total) * 1000) / 10;

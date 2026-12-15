@@ -20,6 +20,7 @@ import {
   type DonorVerifiedTarget,
   type DonorVisibleEvidence,
 } from "@/app/actions/donor/results";
+import { npr } from "@/lib/format";
 
 import {
   FilterSelect,
@@ -316,6 +317,15 @@ export default function DonorResultsPage() {
                         Achieved{" "}
                         <strong className="text-emerald-700">
                           {project.targets.filter((target) => target.status === "Achieved").length}
+                        </strong>
+                      </span>
+
+                      <span>
+                        Verified Cost per Result{" "}
+                        <strong className="text-slate-900">
+                          {project.verifiedCostPerResult
+                            ? `${npr(project.verifiedCostPerResult.amount)} per ${project.verifiedCostPerResult.unit}`
+                            : "N/A"}
                         </strong>
                       </span>
 

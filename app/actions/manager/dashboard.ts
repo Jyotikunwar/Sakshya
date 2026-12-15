@@ -3,6 +3,10 @@
 import { prisma } from "@/lib/prisma";
 import { requireManager } from "@/lib/auth";
 import { npr, pct, timeAgo } from "@/lib/format";
+import {
+  computeBudgetedCostPerUnit,
+  computeCostPerResult,
+} from "@/lib/budget-metrics";
 import type {
   DonorType,
   FundingStatus,
@@ -75,6 +79,8 @@ export async function getDashboardData(): Promise<DashboardData> {
   const [
     projects,
     expenseByProject,
+    sharedCostByProject,
+    verifiedBeneficiariesAgg,
     fundingByStatus,
     recentFundingRows,
     logs,
@@ -95,9 +101,11 @@ export async function getDashboardData(): Promise<DashboardData> {
         sector: true,
         status: true,
         budget: true,
+        mainTargetId: true,
         targets: {
           orderBy: { createdAt: "asc" },
           select: {
+            id: true,
             unit: true,
             targetValue: true,
             updates: {
@@ -112,6 +120,15 @@ export async function getDashboardData(): Promise<DashboardData> {
       by: ["projectId"],
       where: { status: "APPROVED", ...inOrg },
       _sum: { amount: true },
+    }),
+    prisma.sharedCost.groupBy({
+      by: ["projectId"],
+      where: { status: "APPROVED", ...inOrg },
+      _sum: { amount: true },
+    }),
+    prisma.activityUpdate.aggregate({
+      where: { status: "VERIFIED", activity: inOrg },
+      _sum: { participants: true },
     }),
     prisma.fundingRecord.groupBy({
       by: ["status"],
@@ -198,11 +215,22 @@ export async function getDashboardData(): Promise<DashboardData> {
     prisma.targetUpdate.count({ where: { status: "PENDING", target: inOrg } }),
   ]);
 
-  // ---------- Expenses ----------
-  const spentByProject = new Map(
-    expenseByProject.map((e) => [e.projectId, Number(e._sum.amount ?? 0)])
-  );
+  // ---------- Expenses (approved direct + approved shared costs) ----------
+  const spentByProject = new Map<string, number>();
+  for (const e of expenseByProject) {
+    spentByProject.set(
+      e.projectId,
+      (spentByProject.get(e.projectId) ?? 0) + Number(e._sum.amount ?? 0)
+    );
+  }
+  for (const s of sharedCostByProject) {
+    spentByProject.set(
+      s.projectId,
+      (spentByProject.get(s.projectId) ?? 0) + Number(s._sum.amount ?? 0)
+    );
+  }
   const totalExpenses = [...spentByProject.values()].reduce((a, b) => a + b, 0);
+  const verifiedBeneficiaries = verifiedBeneficiariesAgg._sum.participants ?? 0;
 
   // ---------- Projects + target achievement ----------
   let targetSum = 0;
@@ -210,6 +238,7 @@ export async function getDashboardData(): Promise<DashboardData> {
 
   const projectRows = projects.map((p) => {
     const goals = p.targets.map((t) => ({
+      id: t.id,
       unit: t.unit,
       target: Number(t.targetValue),
       achieved: t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0),
@@ -226,7 +255,9 @@ export async function getDashboardData(): Promise<DashboardData> {
     );
     const progress = goals.length ? Math.round((ratioSum / goals.length) * 100) : 0;
 
-    const primary = goals[0];
+    const primary =
+      (p.mainTargetId ? goals.find((g) => g.id === p.mainTargetId) : undefined) ??
+      goals[0];
     const spent = spentByProject.get(p.id) ?? 0;
 
     return {
@@ -236,8 +267,12 @@ export async function getDashboardData(): Promise<DashboardData> {
       progress,
       budgetUsed: pct(spent, Number(p.budget)),
       unit: primary?.unit ?? "result",
-      costPerResult:
-        primary && primary.achieved > 0 ? Math.round(spent / primary.achieved) : null,
+      costPerResult: primary
+        ? computeCostPerResult(spent, primary.achieved)
+        : null,
+      budgetedCostPerUnit: primary
+        ? computeBudgetedCostPerUnit(Number(p.budget), primary.target)
+        : null,
     };
   });
 
@@ -309,6 +344,8 @@ export async function getDashboardData(): Promise<DashboardData> {
       totalExpenses,
       targetAchievement: pct(achievedSum, targetSum),
       pendingApprovals: expenseCount + reportCount + goalCount,
+      verifiedBeneficiaries,
+      costPerBeneficiary: computeCostPerResult(totalExpenses, verifiedBeneficiaries),
     },
     funding: {
       recorded: confirmed + pending + disputed,

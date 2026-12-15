@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import AdminTopBar from "@/components/Admin/AdminTopBar";
+import StatCard from "@/components/StatCard";
 
 export type UserRole =
   | "Project Manager"
@@ -204,39 +205,6 @@ function RolePill({ role }: { role: UserRole }) {
     >
       {role}
     </span>
-  );
-}
-
-function SummaryCard({
-  label,
-  value,
-  note,
-  icon,
-  tone,
-}: {
-  label: string;
-  value: number;
-  note: string;
-  icon: React.ReactNode;
-  tone: string;
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-md">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          {label}
-        </p>
-        <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
-          {value}
-        </p>
-        <p className="mt-0.5 text-xs text-slate-500">{note}</p>
-      </div>
-      <span
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}
-      >
-        {icon}
-      </span>
-    </div>
   );
 }
 
@@ -671,33 +639,33 @@ export default function UserManagementPage() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
+          <StatCard
             label="Total users"
             value={total}
             note="Across all organizations"
             icon={<Users className="h-5 w-5" />}
-            tone="bg-indigo-100 text-indigo-700"
+            tone="indigo"
           />
-          <SummaryCard
+          <StatCard
             label="Active"
             value={active}
             note="Can log in"
             icon={<UserCheck className="h-5 w-5" />}
-            tone="bg-emerald-100 text-emerald-700"
+            tone="emerald"
           />
-          <SummaryCard
+          <StatCard
             label="Invited"
             value={invited}
             note="Invite sent, not signed in yet"
             icon={<Clock className="h-5 w-5" />}
-            tone="bg-amber-100 text-amber-700"
+            tone="amber"
           />
-          <SummaryCard
+          <StatCard
             label="Inactive"
             value={inactive}
             note="Blocked from logging in"
             icon={<UserX className="h-5 w-5" />}
-            tone="bg-rose-100 text-rose-700"
+            tone="rose"
           />
         </div>
 

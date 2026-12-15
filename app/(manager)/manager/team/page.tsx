@@ -40,6 +40,7 @@ import {
   Loader2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
 import {
   createTeamMember,
   getTeamData,
@@ -1272,71 +1273,34 @@ export default function TeamManagementPage() {
 
         {/* KPI cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Total Members
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {totalMembers}
-              </span>
-              <span className="text-xs text-slate-400">Staff across all projects</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Users className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">
-                Active Members
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {activeMembers}
-              </span>
-              <span className="text-xs text-emerald-600 font-medium">
-                Field and office staff on duty
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <UserCheck className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-purple-700 uppercase tracking-wide">
-                Project Leads
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {projectLeads}
-              </span>
-              <span className="text-xs text-purple-600 font-medium">
-                Managing project portfolios
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-purple-600 border border-purple-100">
-              <Briefcase className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-blue-700 uppercase tracking-wide">
-                Active Tasks
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {activeTasks}
-              </span>
-              <span className="text-xs text-blue-600 font-medium">
-                Currently assigned tasks
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 border border-blue-100">
-              <ListTodo className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Total Members"
+            value={totalMembers}
+            note="Staff across all projects"
+            icon={<Users className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Active Members"
+            value={activeMembers}
+            note="Field and office staff on duty"
+            icon={<UserCheck className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Project Leads"
+            value={projectLeads}
+            note="Managing project portfolios"
+            icon={<Briefcase className="h-5 w-5" />}
+            tone="purple"
+          />
+          <StatCard
+            label="Active Tasks"
+            value={activeTasks}
+            note="Currently assigned tasks"
+            icon={<ListTodo className="h-5 w-5" />}
+            tone="blue"
+          />
         </div>
 
         {/* Filters & actions */}

@@ -8,6 +8,8 @@ import { requireFinanceUser } from "@/lib/auth";
 import { revalidateFinanceFlowPaths } from "@/lib/revalidation";
 import {
   computeBudgetMetrics,
+  computeBudgetedCostPerUnit,
+  computeCostPerResult,
   computeFundingOverview,
   round2,
   type FundingOverview,
@@ -33,18 +35,23 @@ export type FinanceActivityOption = {
   approvedExpenses: number;
   pendingExpenses: number;
   remainingBudget: number;
+  unitLabel?: string | null;
+  budgetedCostPerUnit?: number | null;
+  actualCostPerUnit?: number | null;
 };
 
 export type FinanceProjectOption = {
   id: string;
   code: string;
   name: string;
+  status: string;
   plannedBudget: number;
   allocatedBudget: number;
   confirmedFunding: number;
   approvedExpenses: number;
   pendingExpenses: number;
   remainingBudget: number;
+  remainingConfirmedFunding: number;
   startDate: string; // yyyy-mm-dd
   endDate: string; // yyyy-mm-dd
   activities: FinanceActivityOption[];
@@ -107,6 +114,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_BILL_MIME: Record<string, string> = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
+  "image/jpg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
 };
@@ -132,21 +140,13 @@ function billFileName(url: string | null): string {
   }
 }
 
-async function getAuthorizedProjectIds(userId: string, role: string, organizationId: string) {
-  if (role === "FINANCE_OFFICER") {
-    const memberships = await prisma.projectMember.findMany({
-      where: {
-        userId,
-        project: { organizationId, status: { not: "CANCELLED" } },
-      },
-      select: { projectId: true },
-    });
-    if (memberships.length > 0) {
-      return memberships.map((m) => m.projectId);
-    }
-  }
+async function getAuthorizedProjectIds(_userId: string, _role: string, organizationId: string) {
   const orgProjects = await prisma.project.findMany({
-    where: { organizationId, status: { not: "CANCELLED" } },
+    where: {
+      organizationId,
+      organization: { status: "APPROVED" },
+      status: { not: "CANCELLED" },
+    },
     select: { id: true },
   });
   return orgProjects.map((p) => p.id);
@@ -172,9 +172,26 @@ function storagePathFromUrl(url: string): string | null {
   }
 }
 
+function resolveBillMime(file: File): string | null {
+  const rawType = file.type.toLowerCase().trim();
+  if (rawType && ALLOWED_BILL_MIME[rawType]) {
+    return rawType === "image/jpg" ? "image/jpeg" : rawType;
+  }
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "pdf") return "application/pdf";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
+  return null;
+}
+
 async function uploadBillFile(file: File, folder: string): Promise<{ url: string; path: string }> {
-  if (!ALLOWED_BILL_MIME[file.type]) {
-    throw new ActionError("Use a PDF, JPG, PNG, or WebP bill file.");
+  const contentType = resolveBillMime(file);
+  if (!contentType) {
+    throw new ActionError("Use a PDF, JPG, JPEG, PNG, or WebP bill file.");
+  }
+  if (file.size <= 0) {
+    throw new ActionError("The selected bill file is empty.");
   }
   if (file.size > MAX_FILE_BYTES) {
     throw new ActionError("The bill file is larger than 5 MB.");
@@ -187,13 +204,13 @@ async function uploadBillFile(file: File, folder: string): Promise<{ url: string
 
   let { error } = await storage.storage
     .from(BUCKET)
-    .upload(path, body, { contentType: file.type });
+    .upload(path, body, { contentType });
 
   if (error && admin && /bucket|not found/i.test(error.message ?? "")) {
     await admin.storage.createBucket(BUCKET, { public: true }).catch(() => null);
     const retry = await storage.storage
       .from(BUCKET)
-      .upload(path, body, { contentType: file.type });
+      .upload(path, body, { contentType });
     error = retry.error;
   }
 
@@ -252,6 +269,7 @@ export async function getFinanceExpensesData(): Promise<
       projectFundingRows,
       expenseRows,
       staffRows,
+      sharedCostRows,
     ] = await Promise.all([
       prisma.project.findMany({
         where: { id: { in: allowedProjectIds }, organizationId: me.organizationId },
@@ -259,6 +277,7 @@ export async function getFinanceExpensesData(): Promise<
           id: true,
           code: true,
           name: true,
+          status: true,
           budget: true,
           allocatedBudget: true,
           startDate: true,
@@ -277,6 +296,28 @@ export async function getFinanceExpensesData(): Promise<
           title: true,
           projectId: true,
           allocatedBudget: true,
+          linkedTarget: {
+            select: {
+              targetValue: true,
+              unit: true,
+              updates: {
+                where: { status: "VERIFIED" },
+                select: { actualValue: true },
+              },
+            },
+          },
+          primaryTargets: {
+            where: { status: { not: "CANCELLED" } },
+            take: 1,
+            select: {
+              targetValue: true,
+              unit: true,
+              updates: {
+                where: { status: "VERIFIED" },
+                select: { actualValue: true },
+              },
+            },
+          },
         },
         orderBy: { code: "asc" },
       }),
@@ -317,6 +358,20 @@ export async function getFinanceExpensesData(): Promise<
         },
         select: { id: true, name: true, email: true },
         orderBy: { name: "asc" },
+      }),
+      prisma.sharedCost.findMany({
+        where: {
+          projectId: { in: allowedProjectIds },
+          project: { organizationId: me.organizationId },
+        },
+        select: {
+          projectId: true,
+          amount: true,
+          status: true,
+          allocations: {
+            select: { activityId: true, amount: true },
+          },
+        },
       }),
     ]);
 
@@ -432,6 +487,33 @@ export async function getFinanceExpensesData(): Promise<
       }
     }
 
+    for (const sc of sharedCostRows) {
+      const scAmount = Number(sc.amount);
+      if (sc.status === "APPROVED") {
+        projectApproved.set(
+          sc.projectId,
+          (projectApproved.get(sc.projectId) ?? 0) + scAmount
+        );
+        for (const a of sc.allocations) {
+          activityApproved.set(
+            a.activityId,
+            (activityApproved.get(a.activityId) ?? 0) + Number(a.amount)
+          );
+        }
+      } else if (sc.status === "PENDING" && scAmount > 0) {
+        projectPending.set(
+          sc.projectId,
+          (projectPending.get(sc.projectId) ?? 0) + scAmount
+        );
+        for (const a of sc.allocations) {
+          activityPending.set(
+            a.activityId,
+            (activityPending.get(a.activityId) ?? 0) + Number(a.amount)
+          );
+        }
+      }
+    }
+
     const fundingByProject = new Map(
       projectFundingRows.map((f) => [f.projectId, Number(f._sum.amount ?? 0)])
     );
@@ -443,6 +525,11 @@ export async function getFinanceExpensesData(): Promise<
         approvedExpenses: activityApproved.get(a.id) ?? 0,
         pendingExpenses: activityPending.get(a.id) ?? 0,
       });
+      const tgt = a.linkedTarget ?? a.primaryTargets[0] ?? null;
+      const targetUnits = tgt ? Number(tgt.targetValue) : 0;
+      const verifiedActual = tgt
+        ? tgt.updates.reduce((s, u) => s + Number(u.actualValue), 0)
+        : 0;
       const list = activitiesByProject.get(a.projectId) ?? [];
       list.push({
         id: a.id,
@@ -452,6 +539,15 @@ export async function getFinanceExpensesData(): Promise<
         approvedExpenses: m.approvedExpenses,
         pendingExpenses: m.pendingExpenses,
         remainingBudget: m.remainingBudget,
+        unitLabel: tgt?.unit ?? null,
+        budgetedCostPerUnit: computeBudgetedCostPerUnit(
+          m.allocatedBudget,
+          targetUnits
+        ),
+        actualCostPerUnit: computeCostPerResult(
+          m.approvedExpenses,
+          verifiedActual
+        ),
       });
       activitiesByProject.set(a.projectId, list);
     }
@@ -462,16 +558,19 @@ export async function getFinanceExpensesData(): Promise<
         approvedExpenses: projectApproved.get(p.id) ?? 0,
         pendingExpenses: projectPending.get(p.id) ?? 0,
       });
+      const confirmedFunding = fundingByProject.get(p.id) ?? 0;
       return {
         id: p.id,
         code: p.code,
         name: p.name,
+        status: p.status,
         plannedBudget: Number(p.budget),
         allocatedBudget: m.allocatedBudget,
-        confirmedFunding: fundingByProject.get(p.id) ?? 0,
+        confirmedFunding,
         approvedExpenses: m.approvedExpenses,
         pendingExpenses: m.pendingExpenses,
         remainingBudget: m.remainingBudget,
+        remainingConfirmedFunding: round2(confirmedFunding - m.approvedExpenses),
         startDate: isoDay(p.startDate),
         endDate: isoDay(p.endDate),
         activities: activitiesByProject.get(p.id) ?? [],
@@ -479,7 +578,11 @@ export async function getFinanceExpensesData(): Promise<
     });
 
     const orgProjectsAll = await prisma.project.findMany({
-      where: { organizationId: me.organizationId, status: { not: "CANCELLED" } },
+      where: {
+        organizationId: me.organizationId,
+        organization: { status: "APPROVED" },
+        status: { not: "CANCELLED" },
+      },
       select: { budget: true, allocatedBudget: true },
     });
 
@@ -490,6 +593,17 @@ export async function getFinanceExpensesData(): Promise<
         allocatedBudget: Number(p.allocatedBudget),
       })),
       expenses: expenses.map((e) => ({ status: e.status, amount: e.amount })),
+      sharedCosts: sharedCostRows.map((s) => ({
+        status:
+          s.status === "APPROVED"
+            ? "Approved"
+            : s.status === "REJECTED"
+            ? "Rejected"
+            : s.status === "WITHDRAWN"
+            ? "Withdrawn"
+            : "Pending",
+        amount: Number(s.amount),
+      })),
     });
 
     return {
@@ -539,6 +653,7 @@ export async function createFinanceExpense(
     const dateRaw = String(formData.get("date") ?? "").trim();
     const payee = String(formData.get("payee") ?? "").trim();
     const invoiceRef = String(formData.get("invoiceRef") ?? "").trim();
+    const paymentType = String(formData.get("paymentType") ?? "").trim();
     const claimedByIdParam = String(formData.get("claimedById") ?? "").trim();
     const notes = String(formData.get("notes") ?? "").trim();
     const resubmittedFromCode = String(
@@ -572,7 +687,9 @@ export async function createFinanceExpense(
 
     if (!payee) return { ok: false, error: "Vendor or paid-to name is required." };
     if (!invoiceRef) return { ok: false, error: "Invoice or bill reference is required." };
-    if (!notes) return { ok: false, error: "Expense notes are required." };
+    if (paymentType === "reimbursement" && !claimedByIdParam) {
+      return { ok: false, error: "Select the staff member claiming reimbursement." };
+    }
 
     const billFile =
       billFileRaw instanceof File && billFileRaw.size > 0 ? billFileRaw : null;
@@ -583,12 +700,16 @@ export async function createFinanceExpense(
       };
     }
 
-    const allowedProjectIds = await getAuthorizedProjectIds(
-      me.id,
-      me.role,
-      me.organizationId
-    );
-    if (!allowedProjectIds.includes(projectId)) {
+    const activeProject = await prisma.project.findFirst({
+      where: {
+        id: projectId,
+        organizationId: me.organizationId,
+        organization: { status: "APPROVED" },
+        status: { in: ["PLANNED", "ONGOING"] },
+      },
+      select: { id: true },
+    });
+    if (!activeProject) {
       return { ok: false, error: "You are not authorized to record expenses for this project." };
     }
 
@@ -612,7 +733,7 @@ export async function createFinanceExpense(
     }
 
     let resolvedClaimedById: string | null = null;
-    if (claimedByIdParam) {
+    if (paymentType !== "direct" && claimedByIdParam) {
       const claimUser = await prisma.user.findFirst({
         where: {
           id: claimedByIdParam,
@@ -768,9 +889,11 @@ export async function updateFinanceExpense(
     const dateRaw = String(formData.get("date") ?? "").trim();
     const payee = String(formData.get("payee") ?? "").trim();
     const invoiceRef = String(formData.get("invoiceRef") ?? "").trim();
+    const paymentType = String(formData.get("paymentType") ?? "").trim();
     const claimedByIdParam = String(formData.get("claimedById") ?? "").trim();
     const notes = String(formData.get("notes") ?? "").trim();
     const billFileRaw = formData.get("billFile");
+    const existingBillUrl = String(formData.get("existingBillUrl") ?? "").trim();
 
     if (!expenseId) return { ok: false, error: "Expense ID is required." };
     if (!projectId) return { ok: false, error: "Choose an authorized project." };
@@ -780,8 +903,11 @@ export async function updateFinanceExpense(
     if (linkKind === "shared" && !sharedCategory) {
       return { ok: false, error: "Choose a shared cost category." };
     }
-    if (!category || !title || !description || !payee || !invoiceRef || !notes) {
+    if (!category || !title || !description || !payee || !invoiceRef) {
       return { ok: false, error: "Please complete all required expense fields." };
+    }
+    if (paymentType === "reimbursement" && !claimedByIdParam) {
+      return { ok: false, error: "Select the staff member claiming reimbursement." };
     }
 
     const amount = round2(Number(amountRaw));
@@ -800,6 +926,7 @@ export async function updateFinanceExpense(
       },
       select: {
         id: true,
+        projectId: true,
         referenceNo: true,
         createdById: true,
         status: true,
@@ -814,12 +941,27 @@ export async function updateFinanceExpense(
       return { ok: false, error: "Only pending expenses can be edited." };
     }
 
-    const allowedProjectIds = await getAuthorizedProjectIds(
-      me.id,
-      me.role,
-      me.organizationId
-    );
-    if (!allowedProjectIds.includes(projectId)) {
+    const billFile =
+      billFileRaw instanceof File && billFileRaw.size > 0 ? billFileRaw : null;
+    if (!billFile && (!existing.billUrl || !existingBillUrl)) {
+      return {
+        ok: false,
+        error: "Upload a supporting bill, receipt, or invoice file (PDF, JPG, PNG, WebP).",
+      };
+    }
+
+    const validProject = await prisma.project.findFirst({
+      where: {
+        id: projectId,
+        organizationId: me.organizationId,
+        organization: { status: "APPROVED" },
+        ...(projectId === existing.projectId
+          ? { status: { not: "CANCELLED" } }
+          : { status: { in: ["PLANNED", "ONGOING"] } }),
+      },
+      select: { id: true },
+    });
+    if (!validProject) {
       return { ok: false, error: "You are not authorized for this project." };
     }
 
@@ -840,7 +982,7 @@ export async function updateFinanceExpense(
     }
 
     let resolvedClaimedById: string | null = null;
-    if (claimedByIdParam) {
+    if (paymentType !== "direct" && claimedByIdParam) {
       const claimUser = await prisma.user.findFirst({
         where: { id: claimedByIdParam, organizationId: me.organizationId, isActive: true },
         select: { id: true },
@@ -851,8 +993,6 @@ export async function updateFinanceExpense(
       resolvedClaimedById = claimUser.id;
     }
 
-    const billFile =
-      billFileRaw instanceof File && billFileRaw.size > 0 ? billFileRaw : null;
     if (billFile) {
       const uploaded = await uploadBillFile(billFile, projectId);
       newUploadedUrl = uploaded.url;

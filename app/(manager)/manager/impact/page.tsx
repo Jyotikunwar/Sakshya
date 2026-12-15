@@ -18,6 +18,8 @@ import {
   Loader2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
+import { npr as formatNpr } from "@/lib/format";
 import { getImpactData } from "@/app/actions/manager/impact";
 import type {
   ImpactData,
@@ -87,8 +89,8 @@ const statusStyles: Record<
   },
 };
 
-const num = (n: number) => n.toLocaleString("en-US");
-const npr = (n: number | null) => (n === null ? "—" : `NPR ${num(n)}`);
+const num = (n: number) => n.toLocaleString("en-IN");
+const npr = (n: number | null) => (n === null ? "—" : formatNpr(n));
 const pct = (part: number, total: number) =>
   total > 0 ? Math.round((part / total) * 1000) / 10 : 0;
 
@@ -209,9 +211,15 @@ function ReadOnlyIndicatorModal({
               <span className="text-slate-400 block">Cost Per Result</span>
               <span className="font-bold text-slate-800 mt-0.5 block">
                 {indicator.costPerResult === null
-                  ? "Not available"
+                  ? "N/A"
                   : `${npr(indicator.costPerResult)} / ${indicator.unit}`}
               </span>
+              {indicator.budgetedCostPerUnit !== null &&
+                indicator.budgetedCostPerUnit !== undefined && (
+                  <span className="text-[11px] text-slate-500 mt-0.5 block">
+                    Budgeted: {npr(indicator.budgetedCostPerUnit)} / {indicator.unit}
+                  </span>
+                )}
             </div>
             <div className="rounded-xl border border-slate-100 p-3 bg-white">
               <span className="text-slate-400 block">Verified By</span>
@@ -306,8 +314,21 @@ export default function ImpactMonitoringPage() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    getImpactData().then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setData(res.data);
+        setLoadError("");
+      } else {
+        setLoadError(res.error);
+      }
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [selectedProject, setSelectedProject] = useState("All Projects");
   const [selectedSector, setSelectedSector] = useState("All Sectors");
@@ -422,81 +443,38 @@ export default function ImpactMonitoringPage() {
 
         {/* KPI cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Tracked Indicators
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {dashIfLoading(String(summary?.trackedIndicators ?? 0))}
-              </span>
-              <span className="text-xs text-slate-400 truncate">Active project indicators</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Target className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">
-                Targets Achieved
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {dashIfLoading(String(summary?.targetsAchieved ?? 0))}
-              </span>
-              <span className="text-xs text-emerald-600 font-medium truncate">
-                Met or exceeded
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <Award className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-purple-700 uppercase tracking-wide">
-                Verified Achievement
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {dashIfLoading(
-                  summary?.verifiedAchievementPercent == null
-                    ? "—"
-                    : `${summary.verifiedAchievementPercent}%`
-                )}
-              </span>
-              <span
-                className="text-xs text-purple-600 font-medium truncate"
-                title="Average of indicators that have verified results (pending ones excluded)"
-              >
-                Average of verified indicators (excl. pending)
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-purple-600 border border-purple-100">
-              <TrendingUp className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
-                Cost per Beneficiary
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {dashIfLoading(npr(summary?.costPerBeneficiary ?? null))}
-              </span>
-              <span
-                className="text-xs text-amber-600 font-medium truncate"
-                title="Approved expenses ÷ verified beneficiaries"
-              >
-                Approved Expenses ÷ Verified Beneficiaries
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-              <Coins className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Tracked Indicators"
+            value={dashIfLoading(String(summary?.trackedIndicators ?? 0))}
+            note="Active project indicators"
+            icon={<Target className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Targets Achieved"
+            value={dashIfLoading(String(summary?.targetsAchieved ?? 0))}
+            note="Met or exceeded"
+            icon={<Award className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Verified Achievement"
+            value={dashIfLoading(
+              summary?.verifiedAchievementPercent == null
+                ? "—"
+                : `${summary.verifiedAchievementPercent}%`
+            )}
+            note="Average of verified indicators (excl. pending)"
+            icon={<TrendingUp className="h-5 w-5" />}
+            tone="purple"
+          />
+          <StatCard
+            label="Cost per Beneficiary"
+            value={dashIfLoading(npr(summary?.costPerBeneficiary ?? null))}
+            note="Approved Expenses ÷ Verified Beneficiaries"
+            icon={<Coins className="h-5 w-5" />}
+            tone="amber"
+          />
         </div>
 
         {/* Beneficiary overview */}

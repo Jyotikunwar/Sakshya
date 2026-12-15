@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   UserRound,
   ShieldCheck,
@@ -14,10 +13,69 @@ import {
   Phone,
   Briefcase,
   CheckCircle2,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
+import {
+  getFinanceSettings,
+  updateFinanceProfile,
+  updateFinanceNotifications,
+  changeFinancePassword,
+  type FinanceNotificationPrefs,
+  type FinanceOrganizationInfo,
+} from "@/app/actions/finance/settings";
+
+const notificationItems: {
+  key: keyof FinanceNotificationPrefs;
+  title: string;
+  description: string;
+}[] = [
+  {
+    key: "expenseUpdates",
+    title: "Expense Approval Updates",
+    description: "Get notified when expenses are approved or rejected.",
+  },
+  {
+    key: "sharedCostUpdates",
+    title: "Shared Cost Updates",
+    description: "Receive updates about shared cost allocations and approvals.",
+  },
+  {
+    key: "fundingUpdates",
+    title: "Funding Confirmation",
+    description: "Know when donors confirm or dispute funding.",
+  },
+  {
+    key: "budgetAlerts",
+    title: "Budget Threshold Alerts",
+    description: "Get alerts when project budgets approach their limits.",
+  },
+  {
+    key: "overspendingAlerts",
+    title: "Overspending Alerts",
+    description: "Receive alerts when approved expenses exceed the budget.",
+  },
+  {
+    key: "reportReminders",
+    title: "Financial Report Reminders",
+    description: "Get reminders for monthly and quarterly financial reports.",
+  },
+  {
+    key: "monthlySummary",
+    title: "Monthly Financial Summary",
+    description: "Receive a monthly overview of organizational finances.",
+  },
+];
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 export default function FinanceManagerSettingsPage() {
-  const [notifications, setNotifications] = useState({
+  const [notifications, setNotifications] = useState<FinanceNotificationPrefs>({
     expenseUpdates: true,
     sharedCostUpdates: true,
     fundingUpdates: true,
@@ -28,84 +86,167 @@ export default function FinanceManagerSettingsPage() {
   });
 
   const [profile, setProfile] = useState({
-    fullName: "Sita Sharma",
-    email: "sita.sharma@sakshya.org",
-    phone: "+977 9800000000",
-    department: "Finance Department",
-    bio: "Finance Manager responsible for monitoring organizational financial activities.",
+    fullName: "",
+    email: "",
+    phone: "",
+    department: "",
+    bio: "",
   });
+
+  const [organization, setOrganization] =
+    useState<FinanceOrganizationInfo | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [prefMessage, setPrefMessage] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   const [password, setPassword] = useState({
     current: "",
     new: "",
     confirm: "",
   });
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordMessage, setPasswordMessage] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
-  const toggleNotification = (key: keyof typeof notifications) => {
+  useEffect(() => {
+    let active = true;
+    getFinanceSettings().then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setProfile({
+          fullName: result.data.profile.fullName,
+          email: result.data.profile.email,
+          phone: result.data.profile.phone,
+          department: result.data.profile.department,
+          bio: result.data.profile.bio,
+        });
+        setNotifications(result.data.notifications);
+        setOrganization(result.data.organization);
+        setLoadError(null);
+      } else {
+        setLoadError(result.error);
+      }
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleNotification = (key: keyof FinanceNotificationPrefs) => {
     setNotifications((prev) => ({
       ...prev,
       [key]: !prev[key],
     }));
   };
 
-  const notificationItems = [
-    {
-      key: "expenseUpdates" as const,
-      title: "Expense Approval Updates",
-      description: "Get notified when expenses are approved or rejected.",
-    },
-    {
-      key: "sharedCostUpdates" as const,
-      title: "Shared Cost Updates",
-      description: "Receive updates about shared cost allocations and approvals.",
-    },
-    {
-      key: "fundingUpdates" as const,
-      title: "Funding Confirmation",
-      description: "Know when donors confirm or dispute funding.",
-    },
-    {
-      key: "budgetAlerts" as const,
-      title: "Budget Threshold Alerts",
-      description: "Get alerts when project budgets approach their limits.",
-    },
-    {
-      key: "overspendingAlerts" as const,
-      title: "Overspending Alerts",
-      description: "Receive alerts when approved expenses exceed the budget.",
-    },
-    {
-      key: "reportReminders" as const,
-      title: "Financial Report Reminders",
-      description: "Get reminders for monthly and quarterly financial reports.",
-    },
-    {
-      key: "monthlySummary" as const,
-      title: "Monthly Financial Summary",
-      description: "Receive a monthly overview of organizational finances.",
-    },
-  ];
+  const handleProfileSave = async () => {
+    setProfileMessage(null);
+    setSavingProfile(true);
+    const result = await updateFinanceProfile({
+      fullName: profile.fullName,
+      phone: profile.phone,
+      department: profile.department,
+    });
+    setSavingProfile(false);
+    if (result.ok) {
+      setProfile((prev) => ({ ...prev, fullName: result.data.fullName }));
+      setProfileMessage({ ok: true, text: "Profile saved." });
+    } else {
+      setProfileMessage({ ok: false, text: result.error });
+    }
+  };
 
-  const handlePasswordUpdate = (e: React.FormEvent<HTMLFormElement>) => {
+  const handlePreferencesSave = async () => {
+    setPrefMessage(null);
+    setSavingPrefs(true);
+    const result = await updateFinanceNotifications(notifications);
+    setSavingPrefs(false);
+    if (result.ok) {
+      setPrefMessage({ ok: true, text: "Preferences saved." });
+    } else {
+      setPrefMessage({ ok: false, text: result.error });
+    }
+  };
+
+  const handlePasswordUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setPasswordMessage(null);
 
     if (password.new !== password.confirm) {
-      alert("New password and confirm password do not match.");
+      setPasswordMessage({
+        ok: false,
+        text: "New password and confirm password do not match.",
+      });
       return;
     }
 
     if (password.new.length < 8) {
-      alert("Password must be at least 8 characters long.");
+      setPasswordMessage({
+        ok: false,
+        text: "Password must be at least 8 characters long.",
+      });
       return;
     }
 
-    alert("Password validation successful. Connect your password update API here.");
-    setPassword({ current: "", new: "", confirm: "" });
+    setChangingPassword(true);
+    const result = await changeFinancePassword({
+      currentPassword: password.current,
+      newPassword: password.new,
+      confirmPassword: password.confirm,
+    });
+    setChangingPassword(false);
+
+    if (result.ok) {
+      setPassword({ current: "", new: "", confirm: "" });
+      setPasswordMessage({ ok: true, text: "Password updated." });
+    } else {
+      setPasswordMessage({ ok: false, text: result.error });
+    }
   };
 
+  if (loading) {
+    return (
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
+          <Loader2 className="animate-spin" size={18} />
+          Loading settings...
+        </div>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          <AlertCircle className="mt-0.5 shrink-0" size={18} />
+          <div>
+            <p className="font-semibold">Could not load settings</p>
+            <p className="mt-1">{loadError}</p>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-6xl space-y-7">
+    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+      <div className="w-full max-w-6xl space-y-6">
 
         {/* Header */}
         <div>
@@ -123,29 +264,36 @@ export default function FinanceManagerSettingsPage() {
         {/* Profile Overview */}
         <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100 text-xl font-bold text-blue-700">
-            SS
+            {initials(profile.fullName)}
           </div>
 
           <div className="flex-1">
             <h2 className="text-lg font-bold text-slate-900">
-              {profile.fullName}
+              {profile.fullName || "Finance User"}
             </h2>
             <p className="text-sm text-slate-500">
-              Finance Manager
+              {organization?.assignedRole ?? "Finance Manager"}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 font-medium text-green-700">
-                <CheckCircle2 size={13} /> Active Account
+                <CheckCircle2 size={13} />
+                {organization?.accountStatus === "Active"
+                  ? "Active Account"
+                  : "Inactive Account"}
               </span>
-              <span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700">
-                Finance Department
-              </span>
+              {profile.department && (
+                <span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700">
+                  {profile.department}
+                </span>
+              )}
             </div>
           </div>
 
           <button
             type="button"
-            className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            disabled
+            title="Photo upload is not connected yet."
+            className="flex cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-400"
           >
             <Camera size={16} />
             Change Photo
@@ -187,11 +335,12 @@ export default function FinanceManagerSettingsPage() {
               <input
                 type="email"
                 value={profile.email}
-                onChange={(e) =>
-                  setProfile({ ...profile, email: e.target.value })
-                }
-                className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                readOnly
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 outline-none"
               />
+              <p className="mt-1 text-xs text-slate-400">
+                Email is linked to your login and cannot be changed here.
+              </p>
             </div>
 
             <div>
@@ -216,7 +365,7 @@ export default function FinanceManagerSettingsPage() {
                 onChange={(e) =>
                   setProfile({ ...profile, department: e.target.value })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 outline-none"
+                className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
             </div>
 
@@ -227,21 +376,36 @@ export default function FinanceManagerSettingsPage() {
               <textarea
                 rows={3}
                 value={profile.bio}
-                onChange={(e) =>
-                  setProfile({ ...profile, bio: e.target.value })
-                }
-                className="w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                readOnly
+                placeholder="Professional bio is not saved yet."
+                className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 outline-none"
               />
             </div>
           </div>
 
+          {profileMessage && (
+            <p
+              className={`mt-4 text-sm ${
+                profileMessage.ok ? "text-green-700" : "text-rose-600"
+              }`}
+            >
+              {profileMessage.text}
+            </p>
+          )}
+
           <div className="mt-5 flex justify-end">
             <button
               type="button"
-              onClick={() => alert("Connect profile update API here.")}
-              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+              onClick={handleProfileSave}
+              disabled={savingProfile}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
             >
-              <Save size={16} /> Save Changes
+              {savingProfile ? (
+                <Loader2 className="animate-spin" size={16} />
+              ) : (
+                <Save size={16} />
+              )}
+              Save Changes
             </button>
           </div>
         </section>
@@ -254,7 +418,7 @@ export default function FinanceManagerSettingsPage() {
             </div>
             <div>
               <h2 className="font-bold text-slate-900">
-                Security & Password
+                Security &amp; Password
               </h2>
               <p className="mt-1 text-sm text-slate-500">
                 Keep your account secure by updating your password.
@@ -292,11 +456,27 @@ export default function FinanceManagerSettingsPage() {
               Password must contain at least 8 characters.
             </p>
 
+            {passwordMessage && (
+              <p
+                className={`text-sm ${
+                  passwordMessage.ok ? "text-green-700" : "text-rose-600"
+                }`}
+              >
+                {passwordMessage.text}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+              disabled={changingPassword}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
             >
-              <Lock size={16} /> Update Password
+              {changingPassword ? (
+                <Loader2 className="animate-spin" size={16} />
+              ) : (
+                <Lock size={16} />
+              )}
+              Update Password
             </button>
           </form>
         </section>
@@ -356,13 +536,29 @@ export default function FinanceManagerSettingsPage() {
             ))}
           </div>
 
+          {prefMessage && (
+            <p
+              className={`mt-4 text-sm ${
+                prefMessage.ok ? "text-green-700" : "text-rose-600"
+              }`}
+            >
+              {prefMessage.text}
+            </p>
+          )}
+
           <div className="mt-5 flex justify-end">
             <button
               type="button"
-              onClick={() => alert("Connect notification preferences API here.")}
-              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+              onClick={handlePreferencesSave}
+              disabled={savingPrefs}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
             >
-              <Save size={16} /> Save Preferences
+              {savingPrefs ? (
+                <Loader2 className="animate-spin" size={16} />
+              ) : (
+                <Save size={16} />
+              )}
+              Save Preferences
             </button>
           </div>
         </section>
@@ -375,7 +571,7 @@ export default function FinanceManagerSettingsPage() {
             </div>
             <div>
               <h2 className="font-bold text-slate-900">
-                Organization & Access
+                Organization &amp; Access
               </h2>
               <p className="mt-1 text-sm text-slate-500">
                 View your organization details and assigned access.
@@ -385,12 +581,30 @@ export default function FinanceManagerSettingsPage() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             {[
-              { label: "Organization Name", value: "SAKSHYA NGO" },
-              { label: "Organization ID", value: "ORG-001" },
-              { label: "Assigned Role", value: "Finance Manager" },
-              { label: "Access Level", value: "Financial Management" },
-              { label: "Assigned Projects", value: "All Organization Projects" },
-              { label: "Account Status", value: "Active" },
+              {
+                label: "Organization Name",
+                value: organization?.organizationName || "Not linked",
+              },
+              {
+                label: "Organization ID",
+                value: organization?.organizationId ?? "-",
+              },
+              {
+                label: "Assigned Role",
+                value: organization?.assignedRole ?? "-",
+              },
+              {
+                label: "Access Level",
+                value: organization?.accessLevel ?? "-",
+              },
+              {
+                label: "Assigned Projects",
+                value: organization?.assignedProjects ?? "-",
+              },
+              {
+                label: "Account Status",
+                value: organization?.accountStatus ?? "-",
+              },
             ].map((item) => (
               <div
                 key={item.label}
@@ -415,6 +629,6 @@ export default function FinanceManagerSettingsPage() {
           SAKSHYA Finance Manager Portal · Account Settings
         </p>
       </div>
-    </div>
+    </main>
   );
 }

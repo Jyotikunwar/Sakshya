@@ -7,7 +7,9 @@ import {
   computeTargetMetrics,
   type TargetDynamicStatus,
 } from "@/lib/target-metrics";
+import { computeCostPerResult } from "@/lib/budget-metrics";
 import {
+  ExpenseStatus,
   FundingStatus,
   ProjectSector,
   ProjectStatus,
@@ -73,6 +75,7 @@ export type DonorResultsProject = {
   status: DonorResultProjectStatus;
   progress: number;
   timePassed: number | null;
+  verifiedCostPerResult?: { amount: number; unit: string } | null;
   targets: DonorVerifiedTarget[];
   activities: DonorVerifiedActivity[];
 };
@@ -151,24 +154,26 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
     return { donor: donorMeta, projects: [] };
   }
 
-  const projectRows = await prisma.project.findMany({
-    where: {
-      id: { in: supportedIds },
-      status: { not: ProjectStatus.CANCELLED },
-    },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      name: true,
-      sector: true,
-      status: true,
-      location: true,
-      municipality: true,
-      district: true,
-      province: true,
-      startDate: true,
-      endDate: true,
-      organization: { select: { name: true } },
+  const [projectRows, expenseSums, sharedSums] = await Promise.all([
+    prisma.project.findMany({
+      where: {
+        id: { in: supportedIds },
+        status: { not: ProjectStatus.CANCELLED },
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        name: true,
+        sector: true,
+        status: true,
+        location: true,
+        municipality: true,
+        district: true,
+        province: true,
+        startDate: true,
+        endDate: true,
+        mainTargetId: true,
+        organization: { select: { name: true } },
       targets: {
         where: { status: { not: TargetStatus.CANCELLED } },
         orderBy: { createdAt: "asc" },
@@ -274,7 +279,32 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
         },
       },
     },
-  });
+    }),
+    prisma.expense.groupBy({
+      by: ["projectId"],
+      where: {
+        projectId: { in: supportedIds },
+        status: ExpenseStatus.APPROVED,
+      },
+      _sum: { amount: true },
+    }),
+    prisma.sharedCost.groupBy({
+      by: ["projectId"],
+      where: {
+        projectId: { in: supportedIds },
+        status: ExpenseStatus.APPROVED,
+      },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  const spentByProject = new Map<string, number>();
+  for (const row of [...expenseSums, ...sharedSums]) {
+    spentByProject.set(
+      row.projectId,
+      (spentByProject.get(row.projectId) ?? 0) + Number(row._sum.amount ?? 0)
+    );
+  }
 
   const nowDate = new Date();
   const nowMs = nowDate.getTime();
@@ -428,6 +458,15 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
       })
       .filter((a) => a.photos.length > 0 || a.documents.length > 0);
 
+    const mainTarget =
+      (p.mainTargetId ? targets.find((t) => t.id === p.mainTargetId) : undefined) ??
+      targets[0] ??
+      null;
+    const approvedSpending = spentByProject.get(p.id) ?? 0;
+    const costAmount = mainTarget
+      ? computeCostPerResult(approvedSpending, mainTarget.actual)
+      : null;
+
     return {
       id: p.id,
       name: p.name,
@@ -437,6 +476,10 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
       status: STATUS_LABEL[p.status],
       progress,
       timePassed: timePassedOf(p.startDate, p.endDate, nowMs),
+      verifiedCostPerResult:
+        costAmount !== null && mainTarget
+          ? { amount: costAmount, unit: mainTarget.unit }
+          : null,
       targets,
       activities,
     };

@@ -18,41 +18,44 @@ import {
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
 import {
-  calculateDaysRemaining,
-  getNotificationCounts,
-  getStaffActivities,
+  deleteStaffNotification,
   getStaffNotifications,
-  getStaffProfile,
-  subscribeStaffSync,
-  type StaffNotification,
-} from "@/lib/staff-data";
-import {
-  deleteStaffNotificationById,
-  fetchStaffNotificationsFromBackend,
   markAllStaffNotificationsRead,
-  syncActivitiesWithNotificationBackend,
-  toggleNotificationReadStatus,
-} from "@/lib/staff-notifications-client";
+  setStaffNotificationRead,
+  type StaffNotificationItem,
+  type StaffNotificationsCounts,
+} from "@/app/actions/staff/notifications";
 
 export default function StaffNotificationsPage() {
   const router = useRouter();
-  const [notifications, setNotifications] = useState<StaffNotification[]>([]);
+  const [notifications, setNotifications] = useState<StaffNotificationItem[]>([]);
+  const [counts, setCounts] = useState<StaffNotificationsCounts>({
+    total: 0,
+    unread: 0,
+    correction: 0,
+    deadline: 0,
+    approval: 0,
+    task: 0,
+  });
   const [selectedFilter, setSelectedFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [staffName, setStaffName] = useState<string>("Ramesh Thapa");
+  const [staffName, setStaffName] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   async function syncAndLoad(showSpinner = false) {
     if (showSpinner) setRefreshing(true);
     try {
-      const profile = getStaffProfile();
-      await syncActivitiesWithNotificationBackend(getStaffActivities());
-      const res = await fetchStaffNotificationsFromBackend("all");
-      setStaffName(profile.name);
-      setNotifications(res.allNotifications || res.notifications);
-    } catch {
-      setNotifications(getStaffNotifications());
+      const result = await getStaffNotifications();
+      if (!result.ok) {
+        setLoadError(result.error);
+        return;
+      }
+      setLoadError(null);
+      setStaffName(result.data.staffName);
+      setNotifications(result.data.notifications);
+      setCounts(result.data.counts);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -62,65 +65,58 @@ export default function StaffNotificationsPage() {
   useEffect(() => {
     let active = true;
 
-    async function initLoad() {
-      try {
-        const profile = getStaffProfile();
-        await syncActivitiesWithNotificationBackend(getStaffActivities());
-        const res = await fetchStaffNotificationsFromBackend("all");
-        if (!active) return;
-        setStaffName(profile.name);
-        setNotifications(res.allNotifications || res.notifications);
-      } catch {
-        if (!active) return;
-        setNotifications(getStaffNotifications());
-      } finally {
-        if (active) setLoading(false);
+    void (async () => {
+      const result = await getStaffNotifications();
+      if (!active) return;
+      if (result.ok) {
+        setStaffName(result.data.staffName);
+        setNotifications(result.data.notifications);
+        setCounts(result.data.counts);
+      } else {
+        setLoadError(result.error);
       }
-    }
-
-    void initLoad();
-
-    const unsubscribe = subscribeStaffSync(() => {
-      setNotifications(getStaffNotifications());
-      setStaffName(getStaffProfile().name);
-    });
+      setLoading(false);
+    })();
 
     const onFocus = () => {
-      void initLoad();
+      void syncAndLoad();
     };
     window.addEventListener("focus", onFocus);
 
-    const timer = setInterval(() => {
-      void initLoad();
-    }, 30000);
-
     return () => {
       active = false;
-      unsubscribe();
       window.removeEventListener("focus", onFocus);
-      clearInterval(timer);
     };
   }, []);
 
   async function handleMarkAllAsRead() {
-    const updated = await markAllStaffNotificationsRead();
-    setNotifications(updated);
+    const result = await markAllStaffNotificationsRead();
+    if (!result.ok) return;
+    setNotifications(result.data.notifications);
+    setCounts(result.data.counts);
   }
 
-  async function handleToggleRead(item: StaffNotification) {
-    const updated = await toggleNotificationReadStatus(item.id, !item.read);
-    setNotifications(updated);
+  async function handleToggleRead(item: StaffNotificationItem) {
+    const result = await setStaffNotificationRead(item.id, !item.read);
+    if (!result.ok) return;
+    setNotifications(result.data.notifications);
+    setCounts(result.data.counts);
   }
 
   async function handleDelete(id: string) {
-    const updated = await deleteStaffNotificationById(id);
-    setNotifications(updated);
+    const result = await deleteStaffNotification(id);
+    if (!result.ok) return;
+    setNotifications(result.data.notifications);
+    setCounts(result.data.counts);
   }
 
-  async function handleOpenActivity(item: StaffNotification) {
+  async function handleOpenActivity(item: StaffNotificationItem) {
     if (!item.read) {
-      const updated = await toggleNotificationReadStatus(item.id, true);
-      setNotifications(updated);
+      const result = await setStaffNotificationRead(item.id, true);
+      if (result.ok) {
+        setNotifications(result.data.notifications);
+        setCounts(result.data.counts);
+      }
     }
     const targetUrl =
       item.actionUrl ||
@@ -132,11 +128,6 @@ export default function StaffNotificationsPage() {
     router.push(targetUrl);
   }
 
-  // Exact counts derived directly from the deduplicated notifications list
-  const counts = useMemo(
-    () => getNotificationCounts(notifications),
-    [notifications]
-  );
 
   const filteredNotifs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -170,9 +161,9 @@ export default function StaffNotificationsPage() {
         onSearch={(q) => setSearchQuery(q)}
       />
 
-      <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-6">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* 4 Summary StatCards matching list counts */}
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Total Alerts"
             value={counts.total}
@@ -279,6 +270,12 @@ export default function StaffNotificationsPage() {
           ))}
         </div>
 
+        {loadError && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
+            {loadError}
+          </div>
+        )}
+
         {/* Notifications List */}
         <div className="space-y-3">
           {loading ? (
@@ -298,10 +295,7 @@ export default function StaffNotificationsPage() {
               const isDeadline = item.type === "deadline";
               const isApproval = item.type === "approval";
 
-              const liveDaysRemaining =
-                isDeadline && item.dueDate
-                  ? calculateDaysRemaining(item.dueDate)
-                  : item.daysRemaining ?? null;
+              const liveDaysRemaining = item.daysRemaining ?? null;
 
               return (
                 <article

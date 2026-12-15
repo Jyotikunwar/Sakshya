@@ -8,7 +8,11 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import type { Prisma, ReportType } from "@/app/generated/prisma/client";
-import { round2 } from "@/lib/budget-metrics";
+import {
+  computeBudgetedCostPerUnit,
+  computeCostPerResult,
+  round2,
+} from "@/lib/budget-metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (shared with page.tsx)                                        */
@@ -212,14 +216,16 @@ function metricsFor(
   const utilization = f.allocated > 0 ? Math.round((f.approvedExpenses / f.allocated) * 100) : 0;
   const achievement =
     f.targetValue > 0 ? Math.round((f.targetActual / f.targetValue) * 100) : 0;
+  const actualCostPerUnit = computeCostPerResult(f.approvedExpenses, f.targetActual);
+  const budgetedCostPerUnit = computeBudgetedCostPerUnit(f.budget, f.targetValue);
 
   if (category === "Financial & Expense") {
     return {
       metrics: [
         { label: "Allocated Budget", value: nprFmt(f.allocated), note: "From confirmed funding" },
-        { label: "Approved Expenses", value: nprFmt(f.approvedExpenses), note: "Bills approved by PM" },
-        { label: "Remaining Balance", value: nprFmt(remaining), note: "Available to spend" },
-        { label: "Budget Utilization", value: `${utilization}%`, note: "Approved ÷ allocated" },
+        { label: "Approved Expenses", value: nprFmt(f.approvedExpenses), note: "Bills & shared costs approved" },
+        { label: "Actual Cost / Unit", value: actualCostPerUnit !== null ? nprFmt(actualCostPerUnit) : "N/A", note: budgetedCostPerUnit !== null ? `Budgeted: ${nprFmt(budgetedCostPerUnit)}` : "Verified results only" },
+        { label: "Remaining Balance", value: nprFmt(remaining), note: `${utilization}% utilized` },
       ],
       breakdownItems: [
         {
@@ -229,7 +235,7 @@ function metricsFor(
           status: "Allocated",
         },
         {
-          item: "Approved expenses",
+          item: "Approved expenses (incl. shared)",
           budget: nprFmt(f.allocated),
           actual: nprFmt(f.approvedExpenses),
           status: "Verified with bills",
@@ -249,8 +255,8 @@ function metricsFor(
       metrics: [
         { label: "Target Achievement", value: `${achievement}%`, note: "Verified actual ÷ target" },
         { label: "Targets Achieved", value: `${f.targetsAchieved} / ${f.targetsTotal}`, note: "Active project targets" },
-        { label: "Verified Field Updates", value: String(f.verifiedUpdates), note: "Confirmed by PM" },
-        { label: "Activities In Progress", value: String(f.activitiesInProgress), note: "Field work running" },
+        { label: "Cost per Result", value: actualCostPerUnit !== null ? nprFmt(actualCostPerUnit) : "N/A", note: budgetedCostPerUnit !== null ? `Budgeted: ${nprFmt(budgetedCostPerUnit)}` : "Approved spend ÷ verified" },
+        { label: "Verified Field Updates", value: String(f.verifiedUpdates), note: `${f.activitiesInProgress} activities running` },
       ],
       breakdownItems: [
         {
@@ -315,8 +321,15 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
     const me = auth.user;
     const scope = scopeOf(me);
 
-    const [reportRows, projectRows, fundingRows, expenseRows, activityRows, targetRows] =
-      await Promise.all([
+    const [
+      reportRows,
+      projectRows,
+      fundingRows,
+      expenseRows,
+      sharedCostRows,
+      activityRows,
+      targetRows,
+    ] = await Promise.all([
         prisma.report.findMany({
           where: {
             OR: [{ project: scope }, { projectId: null, createdById: me.id }],
@@ -347,6 +360,11 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
           _count: { _all: true },
         }),
         prisma.expense.groupBy({
+          by: ["projectId", "status"],
+          where: { project: scope, status: { not: "WITHDRAWN" } },
+          _sum: { amount: true },
+        }),
+        prisma.sharedCost.groupBy({
           by: ["projectId", "status"],
           where: { project: scope, status: { not: "WITHDRAWN" } },
           _sum: { amount: true },
@@ -392,7 +410,7 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
       f.confirmedFundingCount = row._count._all;
     }
 
-    for (const row of expenseRows) {
+    for (const row of [...expenseRows, ...sharedCostRows]) {
       const f = figuresFor(row.projectId);
       const amount = Number(row._sum.amount ?? 0);
       if (row.status === "APPROVED") f.approvedExpenses += amount;

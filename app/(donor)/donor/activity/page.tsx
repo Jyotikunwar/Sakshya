@@ -21,6 +21,7 @@ import {
   type DonorActivity,
   type DonorActivityReviewsData,
 } from "@/app/actions/donor/activity";
+import StatCard from "@/components/StatCard";
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
@@ -155,29 +156,25 @@ export default function DonorActivityReviewsPage() {
 
   if (loadError) {
     return (
-      <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-7xl">
-          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm font-medium text-red-700">
-            {loadError}
-          </div>
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm font-medium text-red-700">
+          {loadError}
         </div>
-      </div>
+      </main>
     );
   }
 
   if (!data) {
     return (
-      <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-7xl">
-          <p className="text-sm text-gray-500">Loading activity reviews...</p>
-        </div>
-      </div>
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <p className="text-sm text-gray-500">Loading activity reviews...</p>
+      </main>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
+    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+      <div className="w-full space-y-6">
         {/* Header */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -196,61 +193,36 @@ export default function DonorActivityReviewsPage() {
         </div>
 
         {/* Summary cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Verified Activities</p>
-              <CheckCircle2 className="text-green-600" size={21} />
-            </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">
-              {activities.length}
-            </p>
-            <p className="mt-1 text-xs text-gray-500">
-              From your supported projects
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Reviewed Activities</p>
-              <MessageSquare className="text-blue-600" size={21} />
-            </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">
-              {reviewedCount}
-            </p>
-            <p className="mt-1 text-xs text-gray-500">
-              Activities with your feedback
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Pending Reviews</p>
-              <Clock className="text-amber-600" size={21} />
-            </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">
-              {activities.length - reviewedCount}
-            </p>
-            <p className="mt-1 text-xs text-gray-500">
-              Verified activities not yet reviewed
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Your Average Rating</p>
-              <Star className="fill-amber-400 text-amber-400" size={21} />
-            </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">
-              {averageRating}
-              <span className="ml-1 text-sm font-normal text-gray-400">
-                / 5
-              </span>
-            </p>
-            <p className="mt-1 text-xs text-gray-500">
-              Based on your submitted reviews
-            </p>
-          </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Verified Activities"
+            value={activities.length}
+            note="From your supported projects"
+            icon={<CheckCircle2 size={20} />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Reviewed Activities"
+            value={reviewedCount}
+            note="Activities with your feedback"
+            icon={<MessageSquare size={20} />}
+            tone="blue"
+          />
+          <StatCard
+            label="Pending Reviews"
+            value={activities.length - reviewedCount}
+            note="Verified activities not yet reviewed"
+            icon={<Clock size={20} />}
+            tone="amber"
+            highlight={activities.length - reviewedCount > 0}
+          />
+          <StatCard
+            label="Your Average Rating"
+            value={`${averageRating} / 5`}
+            note="Based on your submitted reviews"
+            icon={<Star className="fill-amber-400 text-amber-400" size={20} />}
+            tone="amber"
+          />
         </div>
 
         {/* Tabs and filter */}
@@ -654,6 +626,6 @@ export default function DonorActivityReviewsPage() {
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }

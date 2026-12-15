@@ -1,413 +1,599 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
 import Link from "next/link";
+import { Inter, Space_Grotesk } from "next/font/google";
 import {
   ArrowRight,
   BadgeCheck,
-  Banknote,
-  Building2,
+  BriefcaseBusiness,
   CheckCircle2,
   ClipboardCheck,
+  Compass,
+  Eye,
   FileCheck2,
-  FileText,
-  HandCoins,
-  Landmark,
-  MapPin,
-  ShieldCheck,
-  Users,
+  FolderKanban,
+  HardHat,
+  Sparkles,
+  Target,
   Wallet,
 } from "lucide-react";
+import { FlipCard } from "@/components/Landing/FlipCard";
+import { LandingNavbar } from "@/components/Landing/LandingNavbar";
+import { HeroProofExplorer } from "@/components/Landing/HeroProofExplorer";
+import { PlatformProfileSection } from "@/components/Landing/PlatformProfileSection";
+import { RupeeJourneySection } from "@/components/Landing/RupeeJourneySection";
+import { LandingFooter } from "@/components/Landing/LandingFooter";
+import { Reveal } from "@/components/Landing/Reveal";
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin"],
+  variable: "--font-space-grotesk",
+  weight: ["500", "600", "700"],
+});
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  weight: ["400", "500", "600", "700"],
+});
 
 export const metadata: Metadata = {
-  title: "SAKSHYA | NGO/INGO Project Accountability",
+  title: "SAKSHYA | Every Rupee, With Proof",
   description:
-    "Track project funding, approved expenses and verified field impact with SAKSHYA.",
+    "Donors confirm funding. Bills back every expense. Field evidence verifies every result.",
 };
 
-const stats = [
-  { label: "Registered NGOs & INGOs", value: "108+" },
-  { label: "Two-Party Verified Funds", value: "100%" },
-  { label: "Tracked & Bill-Backed", value: "NPR 4.2Cr+" },
-  { label: "Covered Across Nepal", value: "7 Provinces" },
-];
-
-const verificationSteps = [
+const features = [
   {
-    step: "STEP 01",
-    icon: HandCoins,
-    title: "Two-Party Funding",
+    num: "01",
+    icon: FolderKanban,
+    title: "Project Management",
     description:
-      "Donors log grant disbursements and implementing NGOs independently confirm receipt. Funds cannot be counted as project budget until both parties sign off.",
-    footer: "DUAL ENTRY • FINANCE LOCK",
-    color: "bg-emerald-50 text-emerald-800",
+      "Structure projects, allocate activity budgets, set measurable targets, and assign field staff.",
+    tag: "Projects & Activities",
+    featuredDark: false,
+    highlights: [
+      "Split project budgets cleanly across activities",
+      "Assign field staff directly to project targets",
+      "Track activity deadlines with status controls",
+    ],
+    exampleTitle: "Sample: Rural Digital Literacy",
+    exampleSummary:
+      "NPR 5,00,000 split across Computer Purchase (NPR 2,00,000), Training (NPR 2,00,000), and Materials (NPR 1,00,000).",
   },
   {
-    step: "STEP 02",
+    num: "02",
+    icon: Wallet,
+    title: "Financial Transparency",
+    description:
+      "Enforce two-party donor funding confirmation, bill-backed expense approvals, and live NPR balances.",
+    tag: "Two-Party Ledger",
+    featuredDark: true,
+    highlights: [
+      "Funding counts only after Donor confirmation",
+      "Approved expenses cannot be edited; reversals are logged",
+      "Only approved bills count toward project spending",
+    ],
+    exampleTitle: "Sample: Two-Party Lock",
+    exampleSummary:
+      "Manager logs NPR 5,00,000 as Waiting. It only becomes available budget once the Donor clicks Confirm.",
+  },
+  {
+    num: "03",
+    icon: Target,
+    title: "Impact Monitoring",
+    description:
+      "Compare manager-set targets against verified field progress without counting unverified claims.",
+    tag: "Target vs Actual",
+    featuredDark: false,
+    highlights: [
+      "Multiple staff progress entries per target",
+      "Only PM-verified updates count toward Actual",
+      "Automatic Target vs Actual & remaining counts",
+    ],
+    exampleTitle: "Sample: 100 Students Target",
+    exampleSummary:
+      "Staff submits 30 + 20 students. Target vs Actual stays 0 until the Manager reviews the evidence and approves 50.",
+  },
+  {
+    num: "04",
     icon: FileCheck2,
-    title: "Bill-Backed Expenses",
+    title: "Reports & Evidence",
     description:
-      "Every expense report requires an attached VAT/PAN bill, voucher number, and budget-line mapping. Finance Managers review and approve or flag discrepancies in real time.",
-    footer: "MANDATORY DOCUMENT MATCH",
-    color: "bg-orange-50 text-orange-800",
-  },
-  {
-    step: "STEP 03",
-    icon: MapPin,
-    title: "Verified Field Evidence",
-    description:
-      "Field staff upload geo-tagged site photos, beneficiary attendance logs, and milestone completion reports directly linked to the approved financial expenditure.",
-    footer: "GPS & TIMESTAMPED PROOF",
-    color: "bg-sky-50 text-sky-800",
+      "Attach supporting bills, receipts, and site photos to unlock donor-ready impact summaries.",
+    tag: "Proof & Audit Trail",
+    featuredDark: false,
+    highlights: [
+      "Inline receipt previews & document vault",
+      "Donor-visible field evidence filtering",
+      "Every action is logged with user & timestamp",
+    ],
+    exampleTitle: "Sample: Evidence Traceability",
+    exampleSummary:
+      "Every approved NPR 1,80,000 expense links directly to its invoice file, activity budget, and approval audit entry.",
   },
 ];
 
 const roles = [
   {
-    icon: ShieldCheck,
-    title: "Super Admin",
+    icon: BriefcaseBusiness,
+    title: "Project Manager",
+    badge: "Approve & Assign",
     description:
-      "Oversees organization KYC, SWC renewal status, user role provisioning, and immutable system-wide audit logs.",
-    tag: "Governance & KYC",
+      "Creates projects, allocates budgets, assigns field staff, and approves expenses and verified results.",
+    accent: "from-[#23966B] to-[#B9F36A]",
+    permissions: [
+      "Create projects & allocate activity budgets",
+      "Approve or reject submitted expense bills",
+      "Verify staff targets & field photos",
+    ],
+    exampleNote:
+      "Cannot approve an expense they created themselves — Finance Officers record expenses.",
   },
   {
     icon: ClipboardCheck,
-    title: "Project Manager",
+    title: "Finance Officer",
+    badge: "Record & Claim",
     description:
-      "Structures multi-year project milestones, assigns field staff teams, and validates activity deliverables against timelines.",
-    tag: "Milestones & Delivery",
+      "Records project expenses and shared costs with supporting bills and manages correction entries.",
+    accent: "from-[#101F32] to-[#23966B]",
+    permissions: [
+      "Submit activity & shared-cost expenses",
+      "Upload bills, receipts & invoice numbers",
+      "Resubmit rejected entries with corrections",
+    ],
+    exampleNote:
+      "Can edit or withdraw Pending bills, while Approved expenses stay protected.",
   },
   {
-    icon: Wallet,
-    title: "Finance Manager",
-    description:
-      "Confirms incoming donor tranches, audits VAT/PAN bills, enforces budget ceilings, and generates bill-to-activity financial statements.",
-    tag: "Ledger & Approvals",
-  },
-  {
-    icon: Users,
+    icon: HardHat,
     title: "Field Staff",
+    badge: "Submit Evidence",
     description:
-      "Captures on-site expense receipts, beneficiary counts, and geo-tagged photographic evidence directly from mobile devices.",
-    tag: "Ground Evidence",
+      "Delivers assigned activities, submits actual target counts, and uploads field photos and documents.",
+    accent: "from-[#23966B] to-[#101F32]",
+    permissions: [
+      "Add progress updates on assigned targets",
+      "Upload site photos & attendance records",
+      "Correct & resubmit rejected updates",
+    ],
+    exampleNote:
+      "Evidence stays editable while Pending review and locks once Manager approves.",
   },
   {
-    icon: Banknote,
-    title: "Donor & Institutional Partner",
+    icon: Eye,
+    title: "Donor",
+    badge: "Confirm & Monitor",
     description:
-      "Real-time read-only visibility into fund utilization, burn rates, verified bills, and provincial impact dashboards—without waiting for quarterly PDFs.",
-    tag: "Donor Transparency",
-    wide: true,
+      "Confirms grant funding tranches and tracks verified spending, achieved targets, and cleared photos.",
+    accent: "from-[#B9F36A] to-[#23966B]",
+    permissions: [
+      "Confirm or dispute funding entries",
+      "View real-time approved fund utilization",
+      "Inspect verified targets & cleared photos",
+    ],
+    exampleNote:
+      "Never sees pending or rejected drafts — only Manager-verified outcomes.",
   },
 ];
 
-function SectionEyebrow({ children }: { children: ReactNode }) {
-  return (
-    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-800">
-      {children}
-    </p>
-  );
-}
-
-async function CurrentYear() {
+async function CachedFooterYear() {
   "use cache";
-  return <>{new Date().getFullYear()}</>;
+  const year = new Date().getFullYear();
+  return <LandingFooter year={year} />;
 }
 
 export default function Home() {
   return (
-    <main className="min-h-screen bg-white text-slate-900">
-      {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-[62px] max-w-7xl items-center justify-between px-5 sm:px-8">
-          <Link href="/" className="flex items-center gap-2 text-[#123F35]">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#164D40] text-[11px] font-extrabold">
-              S
-            </span>
-            <span className="text-sm font-extrabold tracking-tight">Sakshya</span>
-          </Link>
+    <div
+      className={`${spaceGrotesk.variable} ${inter.variable} font-body min-h-screen bg-[#F6F8F5] text-[#101F32] antialiased selection:bg-[#B9F36A] selection:text-[#101F32]`}
+    >
+      {/* 1. NAVBAR */}
+      <LandingNavbar />
 
-          <nav className="hidden items-center gap-6 text-[11px] font-medium text-slate-600 md:flex">
-            <a href="#features" className="hover:text-emerald-800">Features</a>
-            <a href="#roles" className="hover:text-emerald-800">Roles</a>
-            <a href="#impact" className="hover:text-emerald-800">Impact</a>
-            <a href="#contact" className="hover:text-emerald-800">Contact</a>
-          </nav>
+      <main>
+        {/* 2. HERO SECTION */}
+        <section className="relative overflow-hidden bg-[#101F32] text-white">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(185,243,106,0.12),transparent_50%),radial-gradient(ellipse_at_bottom_left,rgba(35,150,107,0.22),transparent_55%)]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:radial-gradient(ellipse_at_center,black_45%,transparent_88%)]"
+          />
 
-          <div className="flex items-center gap-2">
-            <Link
-              href="/login"
-              className="rounded-md border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Sign In
-            </Link>
-            <Link
-              href="/organization/register"
-              className="rounded-md bg-[#10483B] px-3 py-2 text-[10px] font-semibold text-white hover:bg-[#0B382F]"
-            >
-              Register Organization
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {/* Hero */}
-      <section className="bg-white">
-        <div className="mx-auto grid max-w-7xl items-center gap-8 px-5 py-10 sm:px-8 md:py-14 lg:grid-cols-[0.9fr_1.1fr]">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-100 bg-emerald-50 px-2.5 py-1 text-[8px] font-bold uppercase tracking-[0.12em] text-emerald-900">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-              SWC-aligned public accountability
-            </div>
-
-            <h1 className="mt-4 max-w-lg text-[32px] font-extrabold leading-[1.12] tracking-tight text-[#123D33] sm:text-4xl">
-              Every rupee, every result, in one place.
-            </h1>
-
-            <p className="mt-4 max-w-lg text-[12px] leading-[1.8] text-slate-600">
-              Built for NGOs, INGOs, and institutional donors operating across
-              Nepal. SAKSHYA enforces two-party funding confirmation,
-              bill-backed expense approvals, and geo-tagged, auditable field
-              impact from Kathmandu to all seven provinces.
-            </p>
-
-            <div className="mt-5 flex flex-wrap gap-2.5">
-              <Link
-                href="/organization/register"
-                className="inline-flex items-center gap-2 rounded-md bg-[#10483B] px-4 py-2.5 text-[10px] font-bold text-white hover:bg-[#0B382F]"
-              >
-                <Building2 className="h-3.5 w-3.5" />
-                Register Organization
-              </Link>
-              <Link
-                href="/login"
-                className="inline-flex items-center gap-2 rounded-md border border-slate-200 px-4 py-2.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
-              >
-                <Users className="h-3.5 w-3.5" />
-                View Donor Demo
-              </Link>
-            </div>
-
-            <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-[8px] font-medium text-slate-500">
-              <span className="inline-flex items-center gap-1"><ShieldCheck className="h-3 w-3 text-emerald-800" /> Two-Party Ledger Lock</span>
-              <span className="inline-flex items-center gap-1"><FileCheck2 className="h-3 w-3 text-emerald-800" /> Mandatory Voucher Audit</span>
-              <span className="inline-flex items-center gap-1"><Landmark className="h-3 w-3 text-emerald-800" /> SWC Compliance Ready</span>
-            </div>
-          </div>
-
-          {/* Dashboard preview */}
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-[0_12px_35px_-22px_rgba(15,50,40,0.45)]">
-            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
-              <div className="flex items-center gap-1.5 text-[8px] font-bold text-slate-700">
-                <ShieldCheck className="h-3 w-3 text-emerald-800" />
-                LIVE COMPLIANCE LEDGER · FY 2081/82
-              </div>
-              <span className="rounded-full bg-emerald-50 px-2 py-1 text-[7px] font-bold text-emerald-800">
-                SWC COMPLIANCE VALID
-              </span>
-            </div>
-
-            <div
-              className="relative flex h-[142px] flex-col justify-end bg-cover bg-center p-3"
-              style={{
-                backgroundImage:
-                  "linear-gradient(0deg, rgba(5,35,28,.88), rgba(5,35,28,.05) 75%), url('https://images.unsplash.com/photo-1529152796827-936b1e1e4d5b?auto=format&fit=crop&w=1200&q=85')",
-              }}
-            >
-              <span className="absolute right-3 top-3 rounded bg-emerald-50 px-2 py-1 text-[7px] font-bold text-emerald-800">
-                VERIFIED PROJECT
-              </span>
-              <p className="text-[7px] font-bold uppercase tracking-wider text-emerald-100">Active grant · rural infrastructure</p>
-              <div className="mt-1 flex items-end justify-between gap-3 text-white">
-                <div>
-                  <h2 className="text-sm font-bold">Rural Wash & School Infrastructure</h2>
-                  <p className="mt-0.5 text-[8px] text-white/75">Project ID: PRJ-2081-0042</p>
+          <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 pb-20 pt-10 sm:px-6 sm:pb-24 sm:pt-14 lg:grid-cols-[1fr_1.06fr] lg:gap-14 lg:px-8 lg:pb-28 lg:pt-16">
+            {/* Left Copy */}
+            <div>
+              <Reveal>
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#B9F36A]/30 bg-white/[0.05] px-3.5 py-1.5 text-xs font-semibold text-[#B9F36A] backdrop-blur-xs">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  NGO &amp; INGO Project Transparency
                 </div>
-                <div className="text-right">
-                  <p className="text-[7px] text-white/70">Verified tranche</p>
-                  <p className="text-sm font-extrabold">NPR 48,50,000</p>
-                </div>
-              </div>
-            </div>
+              </Reveal>
 
-            <div className="space-y-0 divide-y divide-slate-100 px-3">
-              <div className="flex items-center justify-between gap-3 py-3">
-                <div className="flex items-start gap-2">
-                  <HandCoins className="mt-0.5 h-3.5 w-3.5 text-emerald-800" />
-                  <div>
-                    <p className="text-[9px] font-bold text-slate-800">Two-Party Funding Confirmation</p>
-                    <p className="mt-0.5 text-[8px] text-slate-500">Donor & project agent signed digital ledger entry</p>
-                  </div>
-                </div>
-                <span className="rounded bg-emerald-50 px-2 py-1 text-[7px] font-bold text-emerald-800">CONFIRMED</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-3">
-                <div className="flex items-start gap-2">
-                  <FileText className="mt-0.5 h-3.5 w-3.5 text-orange-700" />
-                  <div>
-                    <p className="text-[9px] font-bold text-slate-800">Bill-Backed Expense Approval</p>
-                    <p className="mt-0.5 text-[8px] text-slate-500">VAT/PAN voucher matched against approved budget</p>
-                  </div>
-                </div>
-                <span className="rounded bg-orange-50 px-2 py-1 text-[7px] font-bold text-orange-800">AUDITED</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-3">
-                <div className="flex items-start gap-2">
-                  <MapPin className="mt-0.5 h-3.5 w-3.5 text-sky-700" />
-                  <div>
-                    <p className="text-[9px] font-bold text-slate-800">Field Evidence & Beneficiary Log</p>
-                    <p className="mt-0.5 text-[8px] text-slate-500">Geo-tagged site inspection · Jumla District</p>
-                  </div>
-                </div>
-                <span className="text-[7px] font-bold text-emerald-800">100% VERIFIED</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Statistics */}
-      <section className="bg-[#103D32] text-white">
-        <div className="mx-auto grid max-w-7xl grid-cols-2 gap-5 px-5 py-6 sm:px-8 md:grid-cols-4">
-          {stats.map((item) => (
-            <div key={item.label} className="border-l border-white/20 pl-3">
-              <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-emerald-100/70">{item.label}</p>
-              <p className="mt-1 text-xl font-extrabold tracking-tight sm:text-2xl">{item.value}</p>
-            </div>
-          ))}
-        </div>
-        <p className="mx-auto max-w-7xl px-5 pb-3 text-[8px] text-emerald-100/50 sm:px-8">
-          Illustrative figures only. Replace with verified platform statistics before public launch.
-        </p>
-      </section>
-
-      {/* Verification architecture */}
-      <section id="features" className="scroll-mt-20 bg-[#F7F9FC]">
-        <div className="mx-auto max-w-7xl px-5 py-12 sm:px-8 md:py-16">
-          <div className="max-w-xl">
-            <SectionEyebrow>Auditable architecture</SectionEyebrow>
-            <h2 className="mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#123D33] sm:text-3xl">
-              Three-stage verification from disbursement to field impact
-            </h2>
-            <p className="mt-3 text-[11px] leading-6 text-slate-600">
-              Every transaction and activity in SAKSHYA follows a strict,
-              non-repudiable workflow designed to eliminate unverified
-              spending and manual reporting gaps.
-            </p>
-          </div>
-
-          <div className="mt-7 grid gap-3 md:grid-cols-3">
-            {verificationSteps.map((item) => (
-              <article key={item.title} className="rounded-md border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-md ${item.color}`}>
-                    <item.icon className="h-4 w-4" />
+              <Reveal delayMs={80}>
+                <h1 className="font-display mt-6 text-4xl font-bold leading-[1.07] tracking-tight text-white sm:text-5xl lg:text-[54px]">
+                  Every rupee,{" "}
+                  <span className="relative inline-block text-[#B9F36A]">
+                    with proof.
+                    <span
+                      aria-hidden="true"
+                      className="absolute -bottom-1 left-0 h-1 w-full rounded-full bg-gradient-to-r from-[#23966B] to-[#B9F36A]"
+                    />
                   </span>
-                  <span className="text-[8px] font-bold text-slate-400">{item.step}</span>
-                </div>
-                <h3 className="mt-4 text-[13px] font-bold text-slate-900">{item.title}</h3>
-                <p className="mt-2 min-h-[92px] text-[10px] leading-[1.7] text-slate-600">{item.description}</p>
-                <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-                  <span className="text-[7px] font-bold tracking-[0.1em] text-slate-500">{item.footer}</span>
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
+                </h1>
+              </Reveal>
 
-      {/* Role ecosystem */}
-      <section id="roles" className="scroll-mt-20 border-y border-indigo-100 bg-[#EEF2FF]">
-        <div className="mx-auto max-w-7xl px-5 py-12 sm:px-8 md:py-16">
-          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
-            <div className="max-w-xl">
-              <SectionEyebrow>Role-based ecosystem</SectionEyebrow>
-              <h2 className="mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#123D33] sm:text-3xl">
-                Clear separation of duties across every stakeholder
-              </h2>
-            </div>
-            <p className="max-w-xs text-[10px] leading-5 text-slate-600">
-              Granular permissions ensure no single user can both initiate and approve financial or compliance records.
-            </p>
-          </div>
+              <Reveal delayMs={160}>
+                <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-300 sm:text-lg">
+                  Donors confirm funding. Bills back every expense. Field
+                  evidence verifies every result.
+                </p>
+              </Reveal>
 
-          <div className="mt-7 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-            {roles.map((role) => (
-              <article
-                key={role.title}
-                className={`rounded-md border border-slate-200 bg-white p-4 shadow-sm ${role.wide ? "md:col-span-2" : ""}`}
-              >
-                <div className="flex items-center gap-2">
-                  <role.icon className="h-4 w-4 text-[#174E40]" />
-                  <h3 className="text-[11px] font-bold text-slate-900">{role.title}</h3>
-                </div>
-                <p className="mt-2 text-[9px] leading-[1.7] text-slate-600">{role.description}</p>
-                <span className="mt-3 inline-flex rounded-sm border border-slate-200 bg-slate-50 px-2 py-1 text-[7px] font-semibold text-slate-600">
-                  {role.tag}
-                </span>
-                {role.wide && (
-                  <Link href="/login" className="mt-3 inline-flex items-center gap-1 text-[9px] font-bold text-[#10483B] hover:underline">
-                    Explore Donor Portal <ArrowRight className="h-3 w-3" />
+              <Reveal delayMs={240}>
+                <div className="mt-8 flex flex-wrap items-center gap-3.5">
+                  <Link
+                    href="/register"
+                    className="sakshya-btn-shine group inline-flex items-center gap-2 rounded-xl bg-[#B9F36A] px-6 py-3.5 text-sm font-bold text-[#101F32] shadow-[0_14px_32px_-10px_rgba(185,243,106,0.65)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#c8fa82]"
+                  >
+                    Get Started
+                    <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                   </Link>
-                )}
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
+                  <a
+                    href="#how-it-works"
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/[0.05] px-6 py-3.5 text-sm font-semibold text-white backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B9F36A]/50 hover:bg-white/10"
+                  >
+                    <Compass className="h-4 w-4 text-[#B9F36A]" />
+                    Explore Platform
+                  </a>
+                </div>
 
-      {/* Bottom CTA */}
-      <section id="impact" className="scroll-mt-20 bg-[#F7F9FC] px-5 py-10 sm:px-8 md:py-14">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-5 rounded-md bg-[#103D32] px-6 py-7 text-white sm:px-8 md:flex-row md:items-center">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-100/20 bg-white/5 px-2.5 py-1 text-[7px] font-bold uppercase tracking-[0.12em] text-emerald-100">
-              <BadgeCheck className="h-3 w-3" />
-              SWC compliance & accountability
+                <p className="mt-4 text-xs text-slate-300">
+                  Funding an existing project?{" "}
+                  <Link
+                    href="/login"
+                    className="font-semibold text-[#B9F36A] underline decoration-[#B9F36A]/45 underline-offset-4 transition-colors hover:text-white"
+                  >
+                    Donor? Sign in
+                  </Link>
+                </p>
+              </Reveal>
+
+              <Reveal delayMs={320}>
+                <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-white/10 pt-6 text-xs font-medium text-slate-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#B9F36A]" />
+                    Two-Party Funding Confirmation
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#B9F36A]" />
+                    Supporting Bill Approvals
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#B9F36A]" />
+                    Verified Field Evidence
+                  </span>
+                </div>
+              </Reveal>
             </div>
-            <h2 className="mt-3 text-xl font-extrabold tracking-tight sm:text-2xl">
-              Built for Social Welfare Council (SWC) statutory rigor
-            </h2>
-            <p className="mt-2 max-w-xl text-[9px] leading-5 text-emerald-50/75">
-              Every action is logged with immutable timestamps, user attribution,
-              and document hashes. Export audit-ready compliance packages in one click.
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <Link
-              href="/organization/register"
-              className="inline-flex items-center justify-center rounded-md bg-white px-4 py-2.5 text-[9px] font-bold text-[#103D32] hover:bg-emerald-50"
-            >
-              Register Organization
-            </Link>
-            <Link
-              href="/contact"
-              className="inline-flex items-center justify-center rounded-md border border-white/30 px-4 py-2.5 text-[9px] font-bold text-white hover:bg-white/10"
-            >
-              Request Institutional Demo
-            </Link>
-          </div>
-        </div>
-      </section>
 
-      {/* Footer */}
-      <footer id="contact" className="border-t border-slate-200 bg-[#EEF2FF]">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 px-5 py-5 sm:px-8 md:flex-row md:items-center">
-          <div>
-            <p className="text-[10px] font-extrabold text-[#123D33]">Sakshya</p>
-            <p className="mt-1 text-[8px] text-slate-500">
-              © <CurrentYear /> Sakshya. NGO/INGO Project Transparency Platform.
-            </p>
+            {/* Right Interactive SAKSHYA Proof Explorer */}
+            <Reveal delayMs={180}>
+              <HeroProofExplorer />
+            </Reveal>
           </div>
-          <nav className="flex flex-wrap gap-x-4 gap-y-2 text-[8px] font-medium text-slate-600" aria-label="Footer">
-            <a href="#features" className="hover:text-emerald-800">Features</a>
-            <a href="#roles" className="hover:text-emerald-800">Roles</a>
-            <a href="#impact" className="hover:text-emerald-800">Impact</a>
-            <a href="#contact" className="hover:text-emerald-800">Contact</a>
-            <Link href="/privacy" className="hover:text-emerald-800">Privacy Policy</Link>
-            <Link href="/terms" className="hover:text-emerald-800">Terms of Service</Link>
-          </nav>
-        </div>
-      </footer>
-    </main>
+        </section>
+
+        {/* PLATFORM PROFILE */}
+        <PlatformProfileSection />
+
+        {/* 3. FEATURES — 2x2 Editorial Bento with Visible Bullets + Accessible Example Flip */}
+        <section
+          id="features"
+          className="scroll-mt-24 bg-[#F6F8F5] py-20 sm:py-24"
+        >
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <Reveal>
+              <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+                <div className="max-w-2xl">
+                  <p className="font-display text-xs font-bold uppercase tracking-[0.16em] text-[#23966B]">
+                    Core Capabilities
+                  </p>
+                  <h2 className="font-display mt-2.5 text-3xl font-bold tracking-tight text-[#101F32] sm:text-4xl">
+                    Built for clarity from grant receipt to field proof
+                  </h2>
+                </div>
+                <span className="inline-flex w-fit items-center gap-2 rounded-full border border-[#23966B]/20 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#101F32] shadow-2xs">
+                  <span className="h-2 w-2 rounded-full bg-[#23966B]" />4
+                  Integrated Modules
+                </span>
+              </div>
+            </Reveal>
+
+            <div className="mt-12 grid gap-6 md:grid-cols-2">
+              {features.map((feature, idx) => (
+                <Reveal key={feature.title} delayMs={idx * 90}>
+                  <FlipCard
+                    flipLabel="See example"
+                    backButtonDark={feature.featuredDark}
+                    front={
+                      <article
+                        className={`relative flex h-full min-h-[300px] flex-col justify-between overflow-hidden rounded-3xl border p-7 pb-14 ${
+                          feature.featuredDark
+                            ? "border-[#101F32] bg-[#101F32] text-white shadow-[0_24px_60px_-24px_rgba(16,31,50,0.6)]"
+                            : "border-slate-200/90 bg-white text-[#101F32] shadow-xs"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`font-display pointer-events-none absolute right-6 top-5 text-5xl font-bold tracking-tighter ${
+                            feature.featuredDark
+                              ? "text-white/[0.06]"
+                              : "text-[#101F32]/[0.05]"
+                          }`}
+                        >
+                          {feature.num}
+                        </span>
+
+                        <div>
+                          <div className="flex items-center gap-3">
+                            <span
+                              className={`flex h-11 w-11 items-center justify-center rounded-2xl ${
+                                feature.featuredDark
+                                  ? "bg-[#B9F36A] text-[#101F32]"
+                                  : "bg-[#101F32] text-[#B9F36A]"
+                              }`}
+                            >
+                              <feature.icon className="h-5 w-5" />
+                            </span>
+                            <span
+                              className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                                feature.featuredDark
+                                  ? "border border-[#B9F36A]/30 bg-[#B9F36A]/10 text-[#B9F36A]"
+                                  : "bg-[#F6F8F5] text-[#23966B]"
+                              }`}
+                            >
+                              {feature.tag}
+                            </span>
+                          </div>
+
+                          <h3
+                            className={`font-display mt-5 text-xl font-bold ${
+                              feature.featuredDark
+                                ? "text-white"
+                                : "text-[#101F32]"
+                            }`}
+                          >
+                            {feature.title}
+                          </h3>
+                          <p
+                            className={`mt-2 max-w-md text-sm leading-relaxed ${
+                              feature.featuredDark
+                                ? "text-slate-300"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            {feature.description}
+                          </p>
+
+                          <ul
+                            className={`mt-4 space-y-2 text-xs leading-relaxed ${
+                              feature.featuredDark
+                                ? "text-slate-200"
+                                : "text-slate-700"
+                            }`}
+                          >
+                            {feature.highlights.map((point) => (
+                              <li
+                                key={point}
+                                className="flex items-start gap-2"
+                              >
+                                <CheckCircle2
+                                  className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                    feature.featuredDark
+                                      ? "text-[#B9F36A]"
+                                      : "text-[#23966B]"
+                                  }`}
+                                />
+                                <span>{point}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </article>
+                    }
+                    back={
+                      <article className="relative flex h-full min-h-[300px] flex-col justify-between overflow-hidden rounded-3xl border border-[#101F32] bg-[#101F32] p-7 pb-14 text-white shadow-[0_24px_60px_-24px_rgba(16,31,50,0.65)]">
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="rounded-full border border-[#B9F36A]/35 bg-[#B9F36A]/10 px-3 py-1 text-[11px] font-semibold text-[#B9F36A]">
+                              Example Scenario · {feature.num}
+                            </span>
+                            <feature.icon className="h-5 w-5 text-[#B9F36A]" />
+                          </div>
+
+                          <h3 className="font-display mt-6 text-xl font-bold text-white">
+                            {feature.exampleTitle}
+                          </h3>
+                          <p className="mt-3 text-sm leading-relaxed text-slate-300">
+                            {feature.exampleSummary}
+                          </p>
+                        </div>
+
+                        <p className="border-t border-white/10 pt-4 text-xs text-slate-400">
+                          Every action is logged with user attribution and timestamps.
+                        </p>
+                      </article>
+                    }
+                  />
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 4. HOW IT WORKS — Scroll-Driven NPR 5,00,000 Journey */}
+        <RupeeJourneySection />
+
+        {/* 5. ROLES — Visible Permissions + Single Unified Sign In CTA */}
+        <section id="roles" className="scroll-mt-24 bg-[#F6F8F5] py-20 sm:py-24">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <Reveal>
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+                <div className="max-w-2xl">
+                  <p className="font-display text-xs font-bold uppercase tracking-[0.16em] text-[#23966B]">
+                    Role Ecosystem
+                  </p>
+                  <h2 className="font-display mt-2.5 text-3xl font-bold tracking-tight text-[#101F32] sm:text-4xl">
+                    Dedicated workspaces for every accountability role
+                  </h2>
+                </div>
+
+                <Link
+                  href="/login"
+                  className="inline-flex w-fit items-center gap-2 rounded-xl border border-[#101F32]/15 bg-white px-4 py-2.5 text-xs font-bold text-[#101F32] shadow-2xs transition-all hover:border-[#23966B] hover:text-[#23966B]"
+                >
+                  Sign in to workspace
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </Reveal>
+
+            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {roles.map((role, idx) => (
+                <Reveal key={role.title} delayMs={idx * 90}>
+                  <FlipCard
+                    flipLabel="Guardrail"
+                    front={
+                      <article className="relative flex h-full min-h-[296px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-6 pb-14 shadow-xs">
+                        <div
+                          aria-hidden="true"
+                          className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${role.accent}`}
+                        />
+
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F6F8F5] text-[#101F32]">
+                              <role.icon className="h-5 w-5" />
+                            </span>
+                            <span className="rounded-full bg-[#101F32]/[0.05] px-2.5 py-1 text-[11px] font-semibold text-[#101F32]">
+                              {role.badge}
+                            </span>
+                          </div>
+
+                          <h3 className="font-display mt-4 text-lg font-bold text-[#101F32]">
+                            {role.title}
+                          </h3>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                            {role.description}
+                          </p>
+
+                          <ul className="mt-4 space-y-2 text-xs text-slate-700">
+                            {role.permissions.map((perm) => (
+                              <li key={perm} className="flex items-start gap-2">
+                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#23966B]" />
+                                <span>{perm}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </article>
+                    }
+                    back={
+                      <article className="relative flex h-full min-h-[296px] flex-col justify-between overflow-hidden rounded-2xl border border-[#101F32] bg-[#101F32] p-6 pb-14 text-white shadow-[0_22px_40px_-24px_rgba(16,31,50,0.65)]">
+                        <div
+                          aria-hidden="true"
+                          className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${role.accent}`}
+                        />
+
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="rounded-full border border-[#B9F36A]/35 bg-[#B9F36A]/10 px-2.5 py-1 text-[11px] font-semibold text-[#B9F36A]">
+                              Role Guardrail
+                            </span>
+                            <role.icon className="h-4 w-4 text-[#B9F36A]" />
+                          </div>
+
+                          <h3 className="font-display mt-5 text-lg font-bold text-white">
+                            {role.title}
+                          </h3>
+                          <p className="mt-3 text-sm leading-relaxed text-slate-300">
+                            {role.exampleNote}
+                          </p>
+                        </div>
+
+                        <p className="border-t border-white/10 pt-3 text-[11px] text-slate-400">
+                          Organization-isolated access control
+                        </p>
+                      </article>
+                    }
+                  />
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 6. CTA */}
+        <section className="bg-[#F6F8F5] pb-20 sm:pb-24">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <Reveal>
+              <div className="relative overflow-hidden rounded-3xl bg-[#101F32] px-6 py-12 text-white shadow-[0_32px_72px_-28px_rgba(16,31,50,0.7)] sm:px-12 sm:py-16">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full border border-[#B9F36A]/15"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-10 -top-10 h-52 w-52 rounded-full border border-[#23966B]/25"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-[#B9F36A]/18 blur-[95px]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-16 left-1/3 h-56 w-56 rounded-full bg-[#23966B]/25 blur-[95px]"
+                />
+
+                <div className="relative flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-center">
+                  <div className="max-w-xl">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9F36A]/30 bg-[#B9F36A]/10 px-3 py-1 text-xs font-semibold text-[#B9F36A]">
+                      <BadgeCheck className="h-3.5 w-3.5" />
+                      Ready for verifiable transparency
+                    </span>
+                    <h2 className="font-display mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+                      Make every impact visible.
+                    </h2>
+                    <p className="mt-3 text-sm leading-relaxed text-slate-300 sm:text-base">
+                      Register your organization to onboard managers, finance
+                      officers, field staff, and donors with logged approvals.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Link
+                      href="/register?type=organization"
+                      className="sakshya-btn-shine group inline-flex items-center gap-2 rounded-xl bg-[#B9F36A] px-6 py-3.5 text-sm font-bold text-[#101F32] shadow-[0_12px_30px_-8px_rgba(185,243,106,0.55)] transition-all hover:-translate-y-0.5 hover:bg-[#c8fa82]"
+                    >
+                      Register Organization
+                      <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+      </main>
+
+      {/* FOOTER */}
+      <Suspense fallback={<LandingFooter year={2026} />}>
+        <CachedFooterYear />
+      </Suspense>
+    </div>
   );
 }

@@ -14,11 +14,16 @@ export type FundingOverview = {
   totalAllocatedProjectBudget: number;
   unallocatedConfirmedFunding: number;
   totalApprovedExpenses: number;
+  totalApprovedDirectExpenses: number;
+  totalApprovedSharedCosts: number;
   totalPendingExpenses: number;
+  totalPendingDirectExpenses: number;
+  totalPendingSharedCosts: number;
   remainingAllocatedBudget: number;
   remainingConfirmedFunding: number;
   utilizationPct: number;
   pendingCount: number;
+  pendingSharedCount: number;
 };
 
 export function round2(n: number): number {
@@ -34,9 +39,39 @@ export function pct1(part: number, total: number): number {
 }
 
 /**
+ * Computes cost per verified result from approved spending and verified actuals.
+ * Returns null if there are no verified results or no positive spending.
+ */
+export function computeCostPerResult(
+  approvedSpending: number,
+  verifiedActual: number
+): number | null {
+  if (!Number.isFinite(approvedSpending) || !Number.isFinite(verifiedActual)) {
+    return null;
+  }
+  if (verifiedActual <= 0 || approvedSpending <= 0) return null;
+  return Math.round(approvedSpending / verifiedActual);
+}
+
+/**
+ * Computes budgeted cost per unit from planned budget and target units.
+ * Returns null if target units or planned budget are zero or invalid.
+ */
+export function computeBudgetedCostPerUnit(
+  plannedBudget: number,
+  targetUnits: number
+): number | null {
+  if (!Number.isFinite(plannedBudget) || !Number.isFinite(targetUnits)) {
+    return null;
+  }
+  if (targetUnits <= 0 || plannedBudget <= 0) return null;
+  return Math.round(plannedBudget / targetUnits);
+}
+
+/**
  * Computes remaining budget, utilization percentage, and overrun flags
- * from an allocated budget and approved/pending expenses.
- * Only approved expenses reduce remaining budget and count toward utilization.
+ * from an allocated budget and approved/pending expenses (including approved shared costs).
+ * Only approved spending reduces remaining budget and counts toward utilization.
  */
 export function computeBudgetMetrics(params: {
   allocatedBudget: number;
@@ -65,11 +100,13 @@ export function computeBudgetMetrics(params: {
 
 /**
  * Computes organization-wide Confirmed Funding overview vs project budget allocations and spending.
+ * Approved Spending = Approved Direct Expenses + Approved Shared Cost Allocations.
  */
 export function computeFundingOverview(params: {
   totalConfirmedFunding: number;
   projects: { plannedBudget: number; allocatedBudget: number }[];
   expenses: { status: "Pending" | "Approved" | "Rejected" | "Withdrawn"; amount: number }[];
+  sharedCosts?: { status: "Pending" | "Approved" | "Rejected" | "Withdrawn"; amount: number }[];
 }): FundingOverview {
   const totalConfirmedFunding = round2(Math.max(0, params.totalConfirmedFunding));
   const totalPlannedBudget = round2(
@@ -82,16 +119,35 @@ export function computeFundingOverview(params: {
     totalConfirmedFunding - totalAllocatedProjectBudget
   );
 
-  const totalApprovedExpenses = round2(
+  const totalApprovedDirectExpenses = round2(
     params.expenses
       .filter((e) => e.status === "Approved")
       .reduce((sum, e) => sum + e.amount, 0)
   );
-  const pendingRows = params.expenses.filter((e) => e.status === "Pending");
-  const totalPendingExpenses = round2(
-    pendingRows
+  const sharedRows = params.sharedCosts ?? [];
+  const totalApprovedSharedCosts = round2(
+    sharedRows
+      .filter((s) => s.status === "Approved")
+      .reduce((sum, s) => sum + s.amount, 0)
+  );
+  const totalApprovedExpenses = round2(
+    totalApprovedDirectExpenses + totalApprovedSharedCosts
+  );
+
+  const pendingDirectRows = params.expenses.filter((e) => e.status === "Pending");
+  const totalPendingDirectExpenses = round2(
+    pendingDirectRows
       .filter((e) => e.amount > 0)
       .reduce((sum, e) => sum + e.amount, 0)
+  );
+  const pendingSharedRows = sharedRows.filter((s) => s.status === "Pending");
+  const totalPendingSharedCosts = round2(
+    pendingSharedRows
+      .filter((s) => s.amount > 0)
+      .reduce((sum, s) => sum + s.amount, 0)
+  );
+  const totalPendingExpenses = round2(
+    totalPendingDirectExpenses + totalPendingSharedCosts
   );
 
   const remainingAllocatedBudget = round2(
@@ -111,10 +167,15 @@ export function computeFundingOverview(params: {
     totalAllocatedProjectBudget,
     unallocatedConfirmedFunding,
     totalApprovedExpenses,
+    totalApprovedDirectExpenses,
+    totalApprovedSharedCosts,
     totalPendingExpenses,
+    totalPendingDirectExpenses,
+    totalPendingSharedCosts,
     remainingAllocatedBudget,
     remainingConfirmedFunding,
     utilizationPct,
-    pendingCount: pendingRows.length,
+    pendingCount: pendingDirectRows.length,
+    pendingSharedCount: pendingSharedRows.length,
   };
 }

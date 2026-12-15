@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Building2, Folder, MapPin, Receipt, RotateCcw, Search } from "lucide-react";
+import { npr } from "@/lib/format";
 
 import {
   getDonorProjects,
@@ -33,9 +34,6 @@ const statusTone: Record<DonorProjectStatus, PillTone> = {
   "On Hold": "slate",
   Cancelled: "slate",
 };
-
-// Lakh/crore grouping, e.g. 600000 -> NPR 6,00,000
-const npr = (n: number) => `NPR ${n.toLocaleString("en-IN", { maximumFractionDigits: n < 100 ? 2 : 0 })}`;
 
 // Dates are ISO strings (AD) and only formatted for display.
 const fmtDate = (iso: string) =>

@@ -1,6 +1,14 @@
 export function npr(amount: number): string {
-  return `NPR ${Math.round(amount).toLocaleString("en-IN")}`;
+  const safe = Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
+  const sign = safe < 0 ? "-" : "";
+  const abs = Math.abs(safe);
+  const hasDecimals = Math.abs(abs - Math.round(abs)) > 0.001;
+  return `${sign}NPR ${abs.toLocaleString("en-IN", {
+    maximumFractionDigits: hasDecimals ? 2 : 0,
+  })}`;
 }
+
+export const formatNPR = npr;
 
 export function nprCompact(amount: number): string {
   const abs = Math.abs(amount);

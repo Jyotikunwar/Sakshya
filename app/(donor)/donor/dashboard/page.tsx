@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import StatCard from "@/components/StatCard";
+import { npr as formatNPR } from "@/lib/format";
 import {
   Landmark,
   Clock,
@@ -30,11 +32,6 @@ const formatDate = (iso: string) =>
     month: "short",
     year: "numeric",
   });
-
-const formatNPR = (n: number) =>
-  `${n < 0 ? "-" : ""}NPR ${Math.abs(n).toLocaleString("en-IN", {
-    maximumFractionDigits: Math.abs(n) < 100 ? 2 : 0,
-  })}`;
 
 const pctOf = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0);
 const clampPct = (n: number) => Math.min(Math.max(n, 0), 100);
@@ -226,82 +223,35 @@ export default function DonorDashboardPage() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                My Confirmed Funding
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {formatNPR(myConfirmed)}
-              </span>
-              <span className="text-xs text-slate-400">
-                In {projects.length} project{projects.length === 1 ? "" : "s"}.
-                Confirmed by you only.
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600 border border-violet-100">
-              <Landmark className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Waiting for My Confirmation
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {pendingList.length}
-              </span>
-              <span
-                className={`text-xs ${
-                  pendingList.length > 0
-                    ? "text-amber-600 font-medium"
-                    : "text-slate-400"
-                }`}
-              >
-                {pendingList.length > 0
-                  ? formatNPR(myPending)
-                  : "Nothing is waiting"}
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-              <Clock className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Approved Spending
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {formatNPR(approvedSpending)}
-              </span>
-              <span className="text-xs text-slate-400">
-                Approved expenses of your supported projects
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <TrendingUp className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Projects I Fund
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {projects.length}
-              </span>
-              <span className="text-xs text-slate-400">
-                Verified progress is shown for each project below
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <FolderKanban className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="My Confirmed Funding"
+            value={formatNPR(myConfirmed)}
+            note={`In ${projects.length} project${projects.length === 1 ? "" : "s"}. Confirmed by you only.`}
+            icon={<Landmark className="h-5 w-5" />}
+            tone="violet"
+          />
+          <StatCard
+            label="Waiting for My Confirmation"
+            value={pendingList.length}
+            note={pendingList.length > 0 ? formatNPR(myPending) : "Nothing is waiting"}
+            icon={<Clock className="h-5 w-5" />}
+            tone="amber"
+            highlight={pendingList.length > 0}
+          />
+          <StatCard
+            label="Approved Spending"
+            value={formatNPR(approvedSpending)}
+            note="Approved expenses of your supported projects"
+            icon={<TrendingUp className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Projects I Fund"
+            value={projects.length}
+            note="Verified progress is shown for each project below"
+            icon={<FolderKanban className="h-5 w-5" />}
+            tone="blue"
+          />
         </div>
 
         {/* My funding by status */}
@@ -422,6 +372,25 @@ export default function DonorDashboardPage() {
                         <dt className="text-slate-400">Approved spending</dt>
                         <dd className="font-semibold text-slate-900">
                           {formatNPR(p.approvedSpending)}
+                        </dd>
+                      </div>
+                      <div className="col-span-2 rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2">
+                        <dt className="text-[11px] font-medium text-emerald-800">
+                          Verified cost per result
+                        </dt>
+                        <dd className="mt-0.5 font-bold text-slate-900">
+                          {p.cost ? (
+                            <>
+                              {formatNPR(p.cost.amount)} per {p.cost.unit}{" "}
+                              <span className="font-normal text-slate-500">
+                                · Based on verified results
+                              </span>
+                            </>
+                          ) : (
+                            <span className="font-semibold text-slate-500">
+                              N/A · Based on verified results
+                            </span>
+                          )}
                         </dd>
                       </div>
                     </dl>

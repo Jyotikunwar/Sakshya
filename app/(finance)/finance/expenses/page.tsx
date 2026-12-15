@@ -1,26 +1,34 @@
 "use client";
 
-import { useEffect, useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
+import StatCard from "@/components/StatCard";
+import { npr } from "@/lib/format";
 import {
   AlertCircle,
   AlertTriangle,
+  Building2,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
+  ExternalLink,
   Eye,
   FileText,
   History,
+  Maximize2,
   Paperclip,
   Pencil,
   Plus,
   Receipt,
   RotateCcw,
   Search,
+  Trash2,
   Undo2,
   Upload,
+  UserCheck,
   Wallet,
   X,
 } from "lucide-react";
@@ -39,6 +47,8 @@ import type {
   FinanceProjectOption,
 } from "@/app/actions/finance/expenses";
 
+type PaymentType = "direct" | "reimbursement";
+
 type FormState = {
   projectId: string;
   linkKind: FinanceLinkKind;
@@ -51,12 +61,21 @@ type FormState = {
   invoiceRef: string;
   amount: string;
   date: string;
+  paymentType: PaymentType;
   claimedById: string;
   notes: string;
   ackDuplicate: boolean;
 };
 
 type FormErrors = Partial<Record<keyof FormState | "billFile" | "submit", string>>;
+
+type BillPreviewData = {
+  title: string;
+  subtitle: string;
+  url: string;
+  fileName: string;
+  isPdf: boolean;
+};
 
 type FormMode =
   | { kind: "new" }
@@ -68,9 +87,11 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_FILE_TYPES = [
   "application/pdf",
   "image/jpeg",
+  "image/jpg",
   "image/png",
   "image/webp",
 ];
+const ALLOWED_FILE_EXTENSIONS = ["pdf", "jpg", "jpeg", "png", "webp"];
 
 const categories = [
   "Equipment & Hardware",
@@ -107,6 +128,7 @@ const emptyForm: FormState = {
   invoiceRef: "",
   amount: "",
   date: "",
+  paymentType: "direct",
   claimedById: "",
   notes: "",
   ackDuplicate: false,
@@ -122,7 +144,6 @@ const statusStyle: Record<FinanceExpenseStatus, string> = {
 // ---------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------
-const npr = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
 const pct1 = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -139,6 +160,19 @@ const linkText = (l: FinanceExpenseLink) =>
 
 const isPdf = (url: string | null, file: string) =>
   /\.pdf($|\?)/i.test(url ?? "") || file.toLowerCase().endsWith(".pdf");
+
+function isSupportedBillFile(file: File): boolean {
+  const mime = file.type.toLowerCase().trim();
+  if (mime && ALLOWED_FILE_TYPES.includes(mime)) return true;
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return ALLOWED_FILE_EXTENSIONS.includes(ext);
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 function periodNote(p: FinanceProjectOption | undefined, date: string): string | null {
   if (!p || !date) return null;
@@ -160,6 +194,7 @@ function toForm(e: FinanceExpense): FormState {
     invoiceRef: e.invoiceRef === "Not recorded" ? "" : e.invoiceRef,
     amount: String(e.amount),
     date: e.date,
+    paymentType: e.claimedById ? "reimbursement" : "direct",
     claimedById: e.claimedById ?? "",
     notes: e.notes,
     ackDuplicate: false,
@@ -183,43 +218,6 @@ function StatusPill({ status }: { status: FinanceExpenseStatus }) {
     >
       {status}
     </span>
-  );
-}
-
-function SummaryCard({
-  label,
-  value,
-  note,
-  icon,
-  tone,
-  tint,
-}: {
-  label: string;
-  value: string;
-  note: string;
-  icon: React.ReactNode;
-  tone: string;
-  tint?: "amber" | "rose";
-}) {
-  const border =
-    tint === "rose"
-      ? "border-rose-300 bg-rose-50/60"
-      : tint === "amber"
-      ? "border-amber-300 bg-amber-50/60"
-      : "border-slate-200/80 bg-white";
-  return (
-    <div
-      className={`flex items-start justify-between gap-3 rounded-2xl border p-5 shadow-xs transition hover:shadow-md ${border}`}
-    >
-      <div className="min-w-0">
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-        <p className="mt-1 truncate text-2xl font-bold tracking-tight text-slate-900">{value}</p>
-        <p className="mt-0.5 text-xs text-slate-500">{note}</p>
-      </div>
-      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}>
-        {icon}
-      </span>
-    </div>
   );
 }
 
@@ -280,7 +278,7 @@ function Modal({
         aria-modal="true"
         aria-label={title}
         className={`my-8 w-full rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150 ${
-          wide ? "max-w-2xl" : "max-w-lg"
+          wide ? "max-w-3xl" : "max-w-lg"
         }`}
       >
         <div className="flex items-start justify-between border-b border-slate-100 pb-3">
@@ -365,22 +363,33 @@ export default function FinanceExpensesPage() {
   const [projectFilter, setProjectFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [sortBy, setSortBy] = useState("newest");
+  const [correctionsOnly, setCorrectionsOnly] = useState(false);
 
   // Form (record, edit, fix and resubmit)
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [formMode, setFormMode] = useState<FormMode | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [billFile, setBillFile] = useState<File | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [isDraggingBill, setIsDraggingBill] = useState(false);
   const [existingBill, setExistingBill] = useState("");
   const [existingBillUrl, setExistingBillUrl] = useState<string | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
 
   // Other dialogs
   const [detail, setDetail] = useState<FinanceExpense | null>(null);
-  const [previewBill, setPreviewBill] = useState<FinanceExpense | null>(null);
+  const [previewBill, setPreviewBill] = useState<BillPreviewData | null>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<FinanceExpense | null>(null);
   const [reversalTarget, setReversalTarget] = useState<FinanceExpense | null>(null);
   const [reversalReason, setReversalReason] = useState("");
   const [reversalError, setReversalError] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    };
+  }, [localPreviewUrl]);
 
   const [toast, setToast] = useState<{
     type: "success" | "warn";
@@ -406,6 +415,14 @@ export default function FinanceExpensesPage() {
 
   useEffect(() => {
     let active = true;
+    const params =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search)
+        : null;
+    const statusParam = params?.get("status");
+    const actionParam = params?.get("action");
+    const filterParam = params?.get("filter");
+
     getFinanceExpensesData().then((res) => {
       if (!active) return;
       if (!res.ok) {
@@ -418,6 +435,22 @@ export default function FinanceExpensesPage() {
       setStaffList(res.data.staffList);
       setExpenses(res.data.expenses);
       setConfirmedTotal(res.data.fundingOverview.totalConfirmedFunding);
+      if (
+        statusParam === "Pending" ||
+        statusParam === "Approved" ||
+        statusParam === "Rejected" ||
+        statusParam === "Withdrawn"
+      ) {
+        setTab(statusParam);
+      }
+      if (filterParam === "corrections") {
+        setCorrectionsOnly(true);
+      }
+      if (actionParam === "new") {
+        setForm({ ...emptyForm, date: todayIso() });
+        setErrors({});
+        setFormMode({ kind: "new" });
+      }
       setLoadError("");
       setLoading(false);
     });
@@ -427,22 +460,6 @@ export default function FinanceExpensesPage() {
   }, []);
 
   const getProject = (id: string) => projects.find((p) => p.id === id);
-
-  const approvedFor = (projectId: string) =>
-    expenses
-      .filter((e) => e.projectId === projectId && e.status === "Approved")
-      .reduce((sum, e) => sum + e.amount, 0);
-
-  const pendingFor = (projectId: string, excludeId?: string) =>
-    expenses
-      .filter(
-        (e) =>
-          e.projectId === projectId &&
-          e.status === "Pending" &&
-          e.amount > 0 &&
-          e.id !== excludeId
-      )
-      .reduce((sum, e) => sum + e.amount, 0);
 
   const approvedTotal = expenses
     .filter((e) => e.status === "Approved")
@@ -476,8 +493,13 @@ export default function FinanceExpensesPage() {
   const filtered = expenses
     .filter((e) => {
       const project = getProject(e.projectId);
+      const isCorrection =
+        Boolean(e.reversalOf) ||
+        Boolean(e.resubmittedFrom) ||
+        Boolean(activeReversal(e.code));
       return (
         (tab === "All" || e.status === tab) &&
+        (!correctionsOnly || isCorrection) &&
         (projectFilter === "All" || e.projectId === projectFilter) &&
         (categoryFilter === "All" || e.category === categoryFilter) &&
         (!q ||
@@ -507,6 +529,7 @@ export default function FinanceExpensesPage() {
   const hasActiveFilters =
     searchQuery.trim() !== "" ||
     tab !== "All" ||
+    correctionsOnly ||
     projectFilter !== "All" ||
     categoryFilter !== "All" ||
     sortBy !== "newest";
@@ -514,18 +537,34 @@ export default function FinanceExpensesPage() {
   function clearAllFilters() {
     setSearchQuery("");
     setTab("All");
+    setCorrectionsOnly(false);
     setProjectFilter("All");
     setCategoryFilter("All");
     setSortBy("newest");
     setPage(1);
   }
 
+  const activeProjects = projects.filter(
+    (p) =>
+      p.status === "PLANNED" ||
+      p.status === "ONGOING" ||
+      (formMode?.kind === "edit" && p.id === formMode.expense.projectId)
+  );
+
+  function clearBillInputs() {
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (cameraInputRef.current) cameraInputRef.current.value = "";
+  }
+
   // Form openers
   function openNew() {
     setForm({ ...emptyForm, date: todayIso() });
     setBillFile(null);
+    setLocalPreviewUrl(null);
+    setIsDraggingBill(false);
     setExistingBill("");
     setExistingBillUrl(null);
+    clearBillInputs();
     setErrors({});
     setFormMode({ kind: "new" });
   }
@@ -534,8 +573,11 @@ export default function FinanceExpensesPage() {
     setDetail(null);
     setForm(toForm(expense));
     setBillFile(null);
+    setLocalPreviewUrl(null);
+    setIsDraggingBill(false);
     setExistingBill(expense.billUrl ? expense.billFile : "");
     setExistingBillUrl(expense.billUrl);
+    clearBillInputs();
     setErrors({});
     setFormMode({ kind: "edit", expense });
   }
@@ -544,8 +586,11 @@ export default function FinanceExpensesPage() {
     setDetail(null);
     setForm(toForm(expense));
     setBillFile(null);
+    setLocalPreviewUrl(null);
+    setIsDraggingBill(false);
     setExistingBill(expense.billUrl ? expense.billFile : "");
     setExistingBillUrl(expense.billUrl);
+    clearBillInputs();
     setErrors({});
     setFormMode({ kind: "fix", expense });
   }
@@ -565,8 +610,76 @@ export default function FinanceExpensesPage() {
     }));
   }
 
+  function chooseLinkKind(linkKind: FinanceLinkKind) {
+    setForm((prev) => ({
+      ...prev,
+      linkKind,
+      activityId: linkKind === "shared" ? "" : prev.activityId,
+      sharedCategory: linkKind === "activity" ? "" : prev.sharedCategory,
+    }));
+    setErrors((prev) => ({
+      ...prev,
+      linkKind: undefined,
+      activityId: undefined,
+      sharedCategory: undefined,
+      submit: undefined,
+    }));
+  }
+
+  function choosePaymentType(paymentType: PaymentType) {
+    setForm((prev) => ({
+      ...prev,
+      paymentType,
+      claimedById: paymentType === "direct" ? "" : prev.claimedById,
+    }));
+    setErrors((prev) => ({
+      ...prev,
+      paymentType: undefined,
+      claimedById: undefined,
+      submit: undefined,
+    }));
+  }
+
   function chooseFile(file: File | null) {
+    if (!file) return;
+    if (!isSupportedBillFile(file)) {
+      clearBillInputs();
+      setErrors((prev) => ({
+        ...prev,
+        billFile: "Unsupported file format. Upload a PDF, JPG, JPEG, PNG, or WebP file.",
+        submit: undefined,
+      }));
+      return;
+    }
+    if (file.size <= 0) {
+      clearBillInputs();
+      setErrors((prev) => ({
+        ...prev,
+        billFile: "The selected file is empty.",
+        submit: undefined,
+      }));
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      clearBillInputs();
+      setErrors((prev) => ({
+        ...prev,
+        billFile: `File is ${formatFileSize(file.size)}. Maximum allowed size is 5 MB.`,
+        submit: undefined,
+      }));
+      return;
+    }
     setBillFile(file);
+    setLocalPreviewUrl(URL.createObjectURL(file));
+    setErrors((prev) => ({ ...prev, billFile: undefined, submit: undefined }));
+  }
+
+  function removeBillAttachment() {
+    setBillFile(null);
+    setLocalPreviewUrl(null);
+    setExistingBill("");
+    setExistingBillUrl(null);
+    clearBillInputs();
     setErrors((prev) => ({ ...prev, billFile: undefined, submit: undefined }));
   }
 
@@ -574,11 +687,18 @@ export default function FinanceExpensesPage() {
   const fixCode = formMode?.kind === "fix" ? formMode.expense.code : undefined;
   const formProject = form.projectId ? getProject(form.projectId) : undefined;
   const formActivity =
-    formProject && form.activityId
+    formProject && form.linkKind === "activity" && form.activityId
       ? formProject.activities.find((a) => a.id === form.activityId)
       : undefined;
   const formAmount = Number(form.amount);
   const formPeriodNote = periodNote(formProject, form.date);
+
+  const activeBillUrl = localPreviewUrl ?? existingBillUrl;
+  const activeBillName = billFile?.name ?? existingBill;
+  const activeBillSize = billFile ? formatFileSize(billFile.size) : null;
+  const activeBillIsPdf = billFile
+    ? billFile.type === "application/pdf" || billFile.name.toLowerCase().endsWith(".pdf")
+    : isPdf(existingBillUrl, existingBill);
 
   const duplicate =
     form.invoiceRef.trim() && form.payee.trim()
@@ -593,27 +713,46 @@ export default function FinanceExpensesPage() {
         )
       : undefined;
 
+  const editingProjectPendingAdjustment =
+    formMode?.kind === "edit" &&
+    formMode.expense.status === "Pending" &&
+    formMode.expense.projectId === formProject?.id &&
+    formMode.expense.amount > 0
+      ? formMode.expense.amount
+      : 0;
   const projectedProjectSpending =
     formProject && formAmount > 0
-      ? approvedFor(formProject.id) + pendingFor(formProject.id, editingId) + formAmount
+      ? formProject.approvedExpenses +
+        Math.max(0, formProject.pendingExpenses - editingProjectPendingAdjustment) +
+        formAmount
       : 0;
-  const projectBudgetCap = formProject
-    ? formProject.allocatedBudget > 0
-      ? formProject.allocatedBudget
-      : formProject.confirmedFunding
-    : 0;
-  const overProjectBudget =
-    !!formProject && formAmount > 0 && projectBudgetCap > 0 && projectedProjectSpending > projectBudgetCap;
+  const overConfirmedFunding =
+    !!formProject &&
+    formAmount > 0 &&
+    projectedProjectSpending > formProject.confirmedFunding;
+
+  const editingActivityPendingAdjustment =
+    formMode?.kind === "edit" &&
+    formMode.expense.status === "Pending" &&
+    formMode.expense.activityId === formActivity?.id &&
+    formMode.expense.amount > 0
+      ? formMode.expense.amount
+      : 0;
+  const projectedActivitySpending =
+    formActivity && formAmount > 0
+      ? formActivity.approvedExpenses +
+        Math.max(0, formActivity.pendingExpenses - editingActivityPendingAdjustment) +
+        formAmount
+      : 0;
   const overActivityBudget =
     !!formActivity &&
     formAmount > 0 &&
     formActivity.allocatedBudget > 0 &&
-    formActivity.approvedExpenses + formActivity.pendingExpenses + formAmount >
-      formActivity.allocatedBudget;
+    projectedActivitySpending > formActivity.allocatedBudget;
 
   function validate(): FormErrors {
     const e: FormErrors = {};
-    if (!form.projectId) e.projectId = "Please choose an authorized project.";
+    if (!form.projectId) e.projectId = "Please choose an authorized active project.";
     if (form.linkKind === "activity" && !form.activityId) {
       e.activityId = "Choose the activity this expense belongs to.";
     }
@@ -631,18 +770,20 @@ export default function FinanceExpensesPage() {
     if (!form.date) {
       e.date = "Expense date is required.";
     } else if (form.date > todayIso()) {
-      e.date = "The date cannot be in the future.";
+      e.date = "Expense date cannot be in the future.";
     }
-    if (!form.notes.trim()) e.notes = "Notes are required.";
     if (!billFile && (!existingBill || !existingBillUrl)) {
-      e.billFile = "A bill, receipt, or invoice file is required.";
-    } else if (billFile && !ALLOWED_FILE_TYPES.includes(billFile.type)) {
-      e.billFile = "Use a PDF, JPG, PNG, or WebP file.";
+      e.billFile = "Supporting bill, receipt, or invoice file is required.";
+    } else if (billFile && !isSupportedBillFile(billFile)) {
+      e.billFile = "Use a PDF, JPG, JPEG, PNG, or WebP file.";
     } else if (billFile && billFile.size > MAX_FILE_BYTES) {
-      e.billFile = "The file is larger than 5 MB.";
+      e.billFile = "The bill file is larger than 5 MB.";
+    }
+    if (form.paymentType === "reimbursement" && !form.claimedById) {
+      e.claimedById = "Select the staff member claiming reimbursement.";
     }
     if (duplicate && !form.ackDuplicate) {
-      e.ackDuplicate = "Please confirm this is not a duplicate, or change the invoice reference.";
+      e.ackDuplicate = "Confirm this is not a duplicate, or update the invoice reference.";
     }
     return e;
   }
@@ -670,7 +811,10 @@ export default function FinanceExpensesPage() {
     fd.set("invoiceRef", form.invoiceRef.trim());
     fd.set("amount", String(formAmount));
     fd.set("date", form.date);
-    if (form.claimedById) fd.set("claimedById", form.claimedById);
+    fd.set("paymentType", form.paymentType);
+    if (form.paymentType === "reimbursement" && form.claimedById) {
+      fd.set("claimedById", form.claimedById);
+    }
     fd.set("notes", form.notes.trim());
     if (billFile) fd.set("billFile", billFile);
     if (existingBillUrl) fd.set("existingBillUrl", existingBillUrl);
@@ -783,7 +927,26 @@ export default function FinanceExpensesPage() {
       });
       return;
     }
-    setPreviewBill(e);
+    setPreviewBill({
+      title: e.title,
+      subtitle: `${e.code} · ${e.billFile} · Ref: ${e.invoiceRef}`,
+      url: e.billUrl,
+      fileName: e.billFile,
+      isPdf: isPdf(e.billUrl, e.billFile),
+    });
+  }
+
+  function openFormBillPreview() {
+    if (!activeBillUrl || !activeBillName) return;
+    setPreviewBill({
+      title: form.title.trim() || activeBillName,
+      subtitle: activeBillSize
+        ? `${activeBillName} · ${activeBillSize}`
+        : `${activeBillName} · Supporting Bill`,
+      url: activeBillUrl,
+      fileName: activeBillName,
+      isPdf: activeBillIsPdf,
+    });
   }
 
   const inputClass = (hasError: boolean) =>
@@ -962,37 +1125,38 @@ export default function FinanceExpensesPage() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
+          <StatCard
             label="Waiting for approval"
             value={String(pendingList.length)}
             note={`${npr(pendingAmount)} with Project Manager${
               pendingReversals > 0 ? ` · ${pendingReversals} correction` : ""
             }`}
             icon={<Clock className="h-5 w-5" />}
-            tone="bg-amber-100 text-amber-700"
-            tint={pendingList.length > 0 ? "amber" : undefined}
+            tone="amber"
+            highlight={pendingList.length > 0}
           />
-          <SummaryCard
+          <StatCard
             label="Rejected, need your fix"
             value={String(needFix.length)}
             note={`${npr(needFixAmount)} to correct and resubmit`}
             icon={<AlertCircle className="h-5 w-5" />}
-            tone="bg-rose-100 text-rose-700"
-            tint={needFix.length > 0 ? "rose" : undefined}
+            tone="rose"
+            danger={needFix.length > 0}
           />
-          <SummaryCard
+          <StatCard
             label="Approved expenses"
             value={npr(approvedTotal)}
             note={`${pct1(approvedTotal, confirmedTotal)}% of confirmed funding`}
             icon={<CheckCircle2 className="h-5 w-5" />}
-            tone="bg-emerald-100 text-emerald-700"
+            tone="emerald"
           />
-          <SummaryCard
+          <StatCard
             label="Remaining confirmed funding"
             value={npr(remaining)}
             note={`Confirmed ${npr(confirmedTotal)} minus approved expenses`}
             icon={<Wallet className="h-5 w-5" />}
-            tone={remaining < 0 ? "bg-rose-100 text-rose-700" : "bg-teal-100 text-teal-700"}
+            tone={remaining < 0 ? "rose" : "teal"}
+            danger={remaining < 0}
           />
         </div>
 
@@ -1294,7 +1458,7 @@ export default function FinanceExpensesPage() {
             onClose={() => setFormMode(null)}
             wide
           >
-            <div className="mt-4 max-h-[64vh] space-y-4 overflow-y-auto pr-1">
+            <div className="mt-4 max-h-[68vh] space-y-5 overflow-y-auto pr-1">
               {formMode.kind === "fix" && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
                   <p className="font-bold">
@@ -1305,317 +1469,676 @@ export default function FinanceExpensesPage() {
                 </div>
               )}
 
-              <Field label="Project" required error={errors.projectId} htmlFor={`${formId}-project`}>
-                <select
-                  id={`${formId}-project`}
-                  value={form.projectId}
-                  onChange={(e) => chooseProject(e.target.value)}
-                  className={`${inputClass(!!errors.projectId)} cursor-pointer`}
-                >
-                  <option value="">Choose an authorized project</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {p.name} (Budget Rem: {npr(p.remainingBudget)})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-
-              <div>
-                <p className="mb-1.5 text-xs font-bold text-slate-800">
-                  Linked to <span className="text-rose-600">*</span>
-                </p>
-                <div className="mb-3 inline-flex rounded-xl border border-slate-200/80 bg-slate-100/80 p-1">
-                  {(["activity", "shared"] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setField("linkKind", k)}
-                      aria-pressed={form.linkKind === k}
-                      className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-                        form.linkKind === k
-                          ? "bg-white text-slate-900 shadow-xs"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      {k === "activity" ? "Activity in selected project" : "Shared project cost"}
-                    </button>
-                  ))}
+              {/* Section 1: Project & Activity */}
+              <section className="space-y-3.5 rounded-xl border border-slate-200/80 bg-slate-50/40 p-4">
+                <div className="flex items-center justify-between border-b border-slate-200/70 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    1. Project &amp; Activity
+                  </h4>
+                  <span className="text-[11px] text-slate-400">Authorized active projects</span>
                 </div>
 
-                {form.linkKind === "activity" ? (
-                  <Field
-                    label="Activity belonging to project"
-                    required
-                    error={errors.activityId}
-                    htmlFor={`${formId}-activity`}
+                <Field label="Project" required error={errors.projectId} htmlFor={`${formId}-project`}>
+                  <select
+                    id={`${formId}-project`}
+                    value={form.projectId}
+                    onChange={(e) => chooseProject(e.target.value)}
+                    className={`${inputClass(!!errors.projectId)} cursor-pointer bg-white`}
                   >
-                    <select
-                      id={`${formId}-activity`}
-                      value={form.activityId}
-                      onChange={(e) => setField("activityId", e.target.value)}
-                      disabled={!formProject}
-                      className={`${inputClass(!!errors.activityId)} cursor-pointer disabled:cursor-not-allowed disabled:opacity-50`}
-                    >
-                      <option value="">
-                        {formProject
-                          ? formProject.activities.length > 0
-                            ? "Choose an activity"
-                            : "No activities created for this project yet"
-                          : "Choose a project first"}
+                    <option value="">Choose an authorized project</option>
+                    {activeProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.code} · {p.name}
                       </option>
-                      {formProject?.activities.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} · {a.title} (Alloc: {npr(a.allocatedBudget)}, Rem: {npr(a.remainingBudget)})
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                ) : (
-                  <Field
-                    label="Shared cost category"
-                    required
-                    error={errors.sharedCategory}
-                    htmlFor={`${formId}-shared`}
-                  >
-                    <select
-                      id={`${formId}-shared`}
-                      value={form.sharedCategory}
-                      onChange={(e) => setField("sharedCategory", e.target.value)}
-                      className={`${inputClass(!!errors.sharedCategory)} cursor-pointer`}
+                    ))}
+                  </select>
+                </Field>
+
+                {formProject && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Project Budget Status
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        {formProject.code}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5 text-[11px] sm:grid-cols-3">
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-slate-500">
+                          Planned Budget
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {npr(formProject.plannedBudget)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-slate-500">
+                          Allocated Budget
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {npr(formProject.allocatedBudget)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-slate-500">
+                          Confirmed Funding
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {npr(formProject.confirmedFunding)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-slate-500">
+                          Approved Spent
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {npr(formProject.approvedExpenses)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-slate-500">
+                          Pending Expenses
+                        </span>
+                        <span className="font-bold text-amber-700">
+                          {npr(formProject.pendingExpenses)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-slate-500">
+                          Remaining Confirmed Funding
+                        </span>
+                        <span
+                          className={`font-bold ${
+                            formProject.remainingConfirmedFunding < 0
+                              ? "text-rose-600"
+                              : "text-emerald-700"
+                          }`}
+                        >
+                          {npr(formProject.remainingConfirmedFunding)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <p className="mb-1.5 text-xs font-bold text-slate-800">
+                    Linked to <span className="text-rose-600">*</span>
+                  </p>
+                  <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          key: "activity" as const,
+                          title: "Activity Expense",
+                          desc: "Charge directly to one project activity",
+                        },
+                        {
+                          key: "shared" as const,
+                          title: "Shared Project Cost",
+                          desc: "Shared operational cost across the project",
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = form.linkKind === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => chooseLinkKind(opt.key)}
+                          aria-pressed={selected}
+                          className={`cursor-pointer rounded-xl border p-2.5 text-left transition-all ${
+                            selected
+                              ? "border-blue-600 bg-blue-50/60 ring-1 ring-blue-600"
+                              : "border-slate-200 bg-white hover:border-slate-300"
+                          }`}
+                        >
+                          <span className="block text-xs font-bold text-slate-900">
+                            {opt.title}
+                          </span>
+                          <span className="block text-[11px] text-slate-500">{opt.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {form.linkKind === "activity" ? (
+                    <div className="space-y-3">
+                      <Field
+                        label="Activity"
+                        required
+                        error={errors.activityId}
+                        htmlFor={`${formId}-activity`}
+                      >
+                        <select
+                          id={`${formId}-activity`}
+                          value={form.activityId}
+                          onChange={(e) => setField("activityId", e.target.value)}
+                          disabled={!formProject}
+                          className={`${inputClass(!!errors.activityId)} cursor-pointer bg-white disabled:cursor-not-allowed disabled:opacity-50`}
+                        >
+                          <option value="">
+                            {formProject
+                              ? formProject.activities.length > 0
+                                ? "Choose an activity"
+                                : "No activities created for this project yet"
+                              : "Choose a project first"}
+                          </option>
+                          {formProject?.activities.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.code} · {a.title}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+
+                      {formActivity && (
+                        <div className="rounded-xl border border-slate-200 bg-white p-3">
+                          <span className="mb-2 block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                            Activity Budget Status · {formActivity.code}
+                          </span>
+                          <div className="grid grid-cols-2 gap-2.5 text-[11px] sm:grid-cols-4">
+                            <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold text-slate-500">
+                                Allocated
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {npr(formActivity.allocatedBudget)}
+                              </span>
+                            </div>
+                            <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold text-slate-500">
+                                Approved Spent
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {npr(formActivity.approvedExpenses)}
+                              </span>
+                            </div>
+                            <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold text-slate-500">
+                                Pending
+                              </span>
+                              <span className="font-bold text-amber-700">
+                                {npr(formActivity.pendingExpenses)}
+                              </span>
+                            </div>
+                            <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                              <span className="block text-[10px] font-semibold text-slate-500">
+                                Remaining
+                              </span>
+                              <span
+                                className={`font-bold ${
+                                  formActivity.remainingBudget < 0
+                                    ? "text-rose-600"
+                                    : "text-emerald-700"
+                                }`}
+                              >
+                                {npr(formActivity.remainingBudget)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <Field
+                      label="Shared cost category"
+                      required
+                      error={errors.sharedCategory}
+                      htmlFor={`${formId}-shared`}
                     >
-                      <option value="">Choose a category</option>
-                      {sharedCategories.map((c) => (
+                      <select
+                        id={`${formId}-shared`}
+                        value={form.sharedCategory}
+                        onChange={(e) => setField("sharedCategory", e.target.value)}
+                        className={`${inputClass(!!errors.sharedCategory)} cursor-pointer bg-white`}
+                      >
+                        <option value="">Choose a shared cost category</option>
+                        {sharedCategories.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                </div>
+              </section>
+
+              {/* Section 2: Expense Details */}
+              <section className="space-y-3.5 rounded-xl border border-slate-200/80 bg-white p-4">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    2. Expense Details
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Expense category" required error={errors.category} htmlFor={`${formId}-category`}>
+                    <select
+                      id={`${formId}-category`}
+                      value={form.category}
+                      onChange={(e) => setField("category", e.target.value)}
+                      className={`${inputClass(!!errors.category)} cursor-pointer`}
+                    >
+                      <option value="">Choose expense category</option>
+                      {categories.map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
                       ))}
                     </select>
                   </Field>
-                )}
-              </div>
 
-              {/* Budget preview strip for selected Project & Activity */}
-              {formProject && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-[11px]">
-                  <div>
-                    <span className="text-slate-400 font-semibold block">Project Budget Status</span>
-                    <span className="font-bold text-slate-800">
-                      Allocated {npr(formProject.allocatedBudget)} · Remaining{" "}
-                      <span className={formProject.remainingBudget < 0 ? "text-rose-600" : "text-emerald-700"}>
-                        {npr(formProject.remainingBudget)}
-                      </span>
-                    </span>
-                  </div>
-                  {formActivity && (
-                    <div>
-                      <span className="text-slate-400 font-semibold block">Activity Budget Status</span>
-                      <span className="font-bold text-slate-800">
-                        Allocated {npr(formActivity.allocatedBudget)} · Remaining{" "}
-                        <span className={formActivity.remainingBudget < 0 ? "text-rose-600" : "text-emerald-700"}>
-                          {npr(formActivity.remainingBudget)}
-                        </span>
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Expense category" required error={errors.category} htmlFor={`${formId}-category`}>
-                  <select
-                    id={`${formId}-category`}
-                    value={form.category}
-                    onChange={(e) => setField("category", e.target.value)}
-                    className={`${inputClass(!!errors.category)} cursor-pointer`}
-                  >
-                    <option value="">Choose a category</option>
-                    {categories.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <Field label="Expense title" required error={errors.title} htmlFor={`${formId}-title`}>
-                  <input
-                    id={`${formId}-title`}
-                    value={form.title}
-                    onChange={(e) => setField("title", e.target.value)}
-                    placeholder="e.g. Training Venue Rental & Materials"
-                    className={inputClass(!!errors.title)}
-                  />
-                </Field>
-              </div>
-
-              <Field label="Description" required error={errors.description} htmlFor={`${formId}-description`}>
-                <textarea
-                  id={`${formId}-description`}
-                  rows={2}
-                  value={form.description}
-                  onChange={(e) => setField("description", e.target.value)}
-                  placeholder="Detailed breakdown of what was purchased or paid for this activity..."
-                  className={inputClass(!!errors.description)}
-                />
-              </Field>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Vendor / Paid-to" required error={errors.payee} htmlFor={`${formId}-payee`}>
-                  <input
-                    id={`${formId}-payee`}
-                    value={form.payee}
-                    onChange={(e) => setField("payee", e.target.value)}
-                    placeholder="Supplier or person paid"
-                    className={inputClass(!!errors.payee)}
-                  />
-                </Field>
-
-                <Field label="Invoice or bill reference" required error={errors.invoiceRef} htmlFor={`${formId}-ref`}>
-                  <input
-                    id={`${formId}-ref`}
-                    value={form.invoiceRef}
-                    onChange={(e) => setField("invoiceRef", e.target.value)}
-                    placeholder="Number printed on the bill"
-                    className={inputClass(!!errors.invoiceRef)}
-                  />
-                </Field>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Amount (NPR)" required error={errors.amount} htmlFor={`${formId}-amount`}>
-                  <input
-                    id={`${formId}-amount`}
-                    type="number"
-                    min={1}
-                    step="any"
-                    value={form.amount}
-                    onChange={(e) => setField("amount", e.target.value)}
-                    placeholder="40000"
-                    className={inputClass(!!errors.amount)}
-                  />
-                </Field>
-
-                <Field label="Expense date" required error={errors.date} htmlFor={`${formId}-date`}>
-                  <input
-                    id={`${formId}-date`}
-                    type="date"
-                    value={form.date}
-                    onChange={(e) => setField("date", e.target.value)}
-                    className={inputClass(!!errors.date)}
-                  />
-                </Field>
-              </div>
-
-              {formPeriodNote && (
-                <p className="flex items-start gap-1.5 rounded-xl border border-amber-200/70 bg-amber-50/70 p-3 text-[11px] font-semibold text-amber-800">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  {formPeriodNote} You can still submit, and the approver will see this note.
-                </p>
-              )}
-
-              {(overProjectBudget || overActivityBudget) && formProject && (
-                <p className="flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[11px] font-semibold text-rose-800">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {overActivityBudget && formActivity
-                      ? `Approved + pending spending on ${formActivity.code} would exceed its allocated budget (${npr(formActivity.allocatedBudget)}). `
-                      : ""}
-                    {overProjectBudget
-                      ? `Approved + pending spending on ${formProject.name} would reach ${npr(projectedProjectSpending)}, above its budget (${npr(projectBudgetCap)}). `
-                      : ""}
-                    The Project Manager will see an overrun warning before approving.
-                  </span>
-                </p>
-              )}
-
-              {duplicate && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                  <p className="flex items-start gap-1.5 font-bold">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    Possible duplicate of {duplicate.code}
-                  </p>
-                  <p className="mt-0.5 text-[11px]">
-                    {duplicate.payee}, invoice {duplicate.invoiceRef}, {npr(duplicate.amount)} ({duplicate.status}).
-                  </p>
-                  <label className="mt-2 flex cursor-pointer select-none items-start gap-2 text-[11px]">
+                  <Field label="Expense title" required error={errors.title} htmlFor={`${formId}-title`}>
                     <input
-                      type="checkbox"
-                      checked={form.ackDuplicate}
-                      onChange={(e) => setField("ackDuplicate", e.target.checked)}
-                      className="mt-0.5 h-4 w-4 cursor-pointer rounded border-amber-300 text-amber-600 focus:ring-amber-500"
+                      id={`${formId}-title`}
+                      value={form.title}
+                      onChange={(e) => setField("title", e.target.value)}
+                      placeholder="e.g. Purchase of training computers"
+                      className={inputClass(!!errors.title)}
                     />
-                    <span>This is a different expense, not a duplicate.</span>
-                  </label>
-                  {errors.ackDuplicate && (
-                    <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-rose-600">
-                      <AlertCircle className="h-3 w-3" />
-                      {errors.ackDuplicate}
-                    </p>
-                  )}
+                  </Field>
                 </div>
-              )}
 
-              <Field label="Bill / receipt / invoice upload" required error={errors.billFile} htmlFor={`${formId}-bill`}>
-                <div
-                  className={`rounded-xl border border-dashed p-3 ${
-                    errors.billFile ? "border-rose-400 bg-rose-50/30" : "border-slate-300 bg-slate-50/50"
-                  }`}
-                >
-                  {existingBill && !billFile && (
-                    <p className="mb-2 flex items-center gap-1.5 text-[11px] text-slate-600">
-                      <FileText className="h-3.5 w-3.5 text-blue-600" />
-                      Current bill: <strong className="text-slate-800">{existingBill}</strong>. Choose a new file only to replace it.
+                <Field label="Description" required error={errors.description} htmlFor={`${formId}-description`}>
+                  <textarea
+                    id={`${formId}-description`}
+                    rows={2}
+                    value={form.description}
+                    onChange={(e) => setField("description", e.target.value)}
+                    placeholder="Explain what was purchased or what service was paid for..."
+                    className={inputClass(!!errors.description)}
+                  />
+                </Field>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Vendor / Paid-to" required error={errors.payee} htmlFor={`${formId}-payee`}>
+                    <input
+                      id={`${formId}-payee`}
+                      value={form.payee}
+                      onChange={(e) => setField("payee", e.target.value)}
+                      placeholder="Vendor or recipient name"
+                      className={inputClass(!!errors.payee)}
+                    />
+                  </Field>
+
+                  <Field label="Invoice or bill reference" required error={errors.invoiceRef} htmlFor={`${formId}-ref`}>
+                    <input
+                      id={`${formId}-ref`}
+                      value={form.invoiceRef}
+                      onChange={(e) => setField("invoiceRef", e.target.value)}
+                      placeholder="Invoice or receipt number"
+                      className={inputClass(!!errors.invoiceRef)}
+                    />
+                  </Field>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Amount (NPR)" required error={errors.amount} htmlFor={`${formId}-amount`}>
+                    <input
+                      id={`${formId}-amount`}
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={form.amount}
+                      onChange={(e) => setField("amount", e.target.value)}
+                      placeholder="0.00"
+                      className={inputClass(!!errors.amount)}
+                    />
+                  </Field>
+
+                  <Field label="Expense date" required error={errors.date} htmlFor={`${formId}-date`}>
+                    <input
+                      id={`${formId}-date`}
+                      type="date"
+                      max={todayIso()}
+                      value={form.date}
+                      onChange={(e) => setField("date", e.target.value)}
+                      className={inputClass(!!errors.date)}
+                    />
+                  </Field>
+                </div>
+
+                {formPeriodNote && (
+                  <p className="flex items-start gap-1.5 rounded-xl border border-amber-200/70 bg-amber-50/70 p-3 text-[11px] font-semibold text-amber-800">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {formPeriodNote} You can still submit, and the Project Manager will see this note.
+                  </p>
+                )}
+
+                {(overActivityBudget || overConfirmedFunding) && formProject && (
+                  <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[11px] font-semibold text-rose-800">
+                    {overActivityBudget && formActivity && (
+                      <p className="flex items-start gap-1.5">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Activity budget warning: Approved + pending spending on {formActivity.code} would reach{" "}
+                          {npr(projectedActivitySpending)}, exceeding its allocated budget of{" "}
+                          {npr(formActivity.allocatedBudget)}.
+                        </span>
+                      </p>
+                    )}
+                    {overConfirmedFunding && (
+                      <p className="flex items-start gap-1.5">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Confirmed funding warning: Approved + pending spending on {formProject.name} would reach{" "}
+                          {npr(projectedProjectSpending)}, exceeding confirmed funding of{" "}
+                          {npr(formProject.confirmedFunding)}. The Project Manager must explicitly review this overrun before approving.
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {duplicate && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                    <p className="flex items-start gap-1.5 font-bold">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      Possible duplicate of {duplicate.code}
                     </p>
-                  )}
+                    <p className="mt-0.5 text-[11px]">
+                      {duplicate.payee}, invoice {duplicate.invoiceRef}, {npr(duplicate.amount)} ({duplicate.status}).
+                    </p>
+                    <label className="mt-2 flex cursor-pointer select-none items-start gap-2 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={form.ackDuplicate}
+                        onChange={(e) => setField("ackDuplicate", e.target.checked)}
+                        className="mt-0.5 h-4 w-4 cursor-pointer rounded border-amber-300 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span>This is a different expense, not a duplicate.</span>
+                    </label>
+                    {errors.ackDuplicate && (
+                      <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-rose-600">
+                        <AlertCircle className="h-3 w-3" />
+                        {errors.ackDuplicate}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* Section 3: Supporting Documents */}
+              <section className="space-y-3 rounded-xl border border-slate-200/80 bg-white p-4">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    3. Supporting Documents
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Upload a clear photo or scanned copy of the original bill, receipt or invoice. The vendor name, date and amount must be readable.
+                  </p>
+                </div>
+
+                <Field label="Supporting Bill / Receipt" required error={errors.billFile} htmlFor={`${formId}-bill`}>
                   <input
+                    ref={fileInputRef}
                     id={`${formId}-bill`}
                     type="file"
                     accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
                     onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
-                    className="block w-full cursor-pointer text-xs text-slate-600 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
+                    className="sr-only"
                   />
-                  <p className="mt-2 flex items-center gap-1 text-[11px] text-slate-400">
-                    <Upload className="h-3 w-3" />
-                    PDF, JPG, PNG or WebP, up to 5 MB.
-                    {billFile && <strong className="ml-1 text-slate-700">Selected: {billFile.name}</strong>}
-                  </p>
-                </div>
-              </Field>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Claim by (field staff, optional)" htmlFor={`${formId}-claim`}>
-                  <select
-                    id={`${formId}-claim`}
-                    value={form.claimedById}
-                    onChange={(e) => setField("claimedById", e.target.value)}
-                    className={`${inputClass(false)} cursor-pointer`}
-                  >
-                    <option value="">Direct organization payment</option>
-                    {staffList.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <Field label="Notes" required error={errors.notes} htmlFor={`${formId}-notes`}>
                   <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
+                    className="sr-only"
+                  />
+
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingBill(true);
+                    }}
+                    onDragLeave={() => setIsDraggingBill(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingBill(false);
+                      const dropped = e.dataTransfer.files?.[0] ?? null;
+                      chooseFile(dropped);
+                    }}
+                    className={`rounded-xl border-2 border-dashed p-4 transition-colors ${
+                      errors.billFile
+                        ? "border-rose-400 bg-rose-50/30"
+                        : isDraggingBill
+                        ? "border-blue-500 bg-blue-50/50"
+                        : "border-slate-300 bg-slate-50/60"
+                    }`}
+                  >
+                    {activeBillUrl ? (
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-3">
+                          {activeBillIsPdf ? (
+                            <button
+                              type="button"
+                              onClick={openFormBillPreview}
+                              className="flex h-16 w-16 shrink-0 cursor-pointer flex-col items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700 transition hover:bg-rose-100"
+                              title="Preview PDF"
+                            >
+                              <FileText className="h-6 w-6" />
+                              <span className="mt-0.5 text-[9px] font-extrabold">PDF</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={openFormBillPreview}
+                              className="group relative h-16 w-20 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-white"
+                              title="Click to enlarge preview"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={activeBillUrl}
+                                alt={activeBillName || "Bill preview"}
+                                className="h-full w-full object-cover transition group-hover:scale-105"
+                              />
+                              <span className="absolute inset-0 flex items-center justify-center bg-slate-900/0 text-white opacity-0 transition group-hover:bg-slate-900/40 group-hover:opacity-100">
+                                <Maximize2 className="h-4 w-4" />
+                              </span>
+                            </button>
+                          )}
+
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-slate-900">
+                              {activeBillName}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {activeBillSize ? `${activeBillSize} · Ready to upload` : "Current attached bill"}
+                              {" · "}
+                              <span className="font-semibold text-amber-700">
+                                Editable while Pending
+                              </span>
+                            </p>
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={openFormBillPreview}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100"
+                              >
+                                <Eye className="h-3 w-3" />
+                                Preview
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
+                              >
+                                <Upload className="h-3 w-3" />
+                                Replace
+                              </button>
+                              <button
+                                type="button"
+                                onClick={removeBillAttachment}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-2 text-center">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-slate-600 shadow-xs ring-1 ring-slate-200">
+                          <Upload className="h-5 w-5" />
+                        </span>
+                        <p className="mt-2 text-xs font-bold text-slate-800">
+                          Upload Bill or Receipt
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Drag &amp; drop here, take a photo, or choose a file from your device
+                        </p>
+                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            Browse File
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => cameraInputRef.current?.click()}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                          >
+                            <Camera className="h-3.5 w-3.5" />
+                            Take Photo
+                          </button>
+                        </div>
+                        <p className="mt-2 text-[10px] font-medium text-slate-400">
+                          PDF · JPG · JPEG · PNG · WebP · Max 5 MB
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </Field>
+              </section>
+
+              {/* Section 4: Payment Information */}
+              <section className="space-y-3.5 rounded-xl border border-slate-200/80 bg-white p-4">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    4. Payment Information
+                  </h4>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-xs font-bold text-slate-800">
+                    Payment Type <span className="text-rose-600">*</span>
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => choosePaymentType("direct")}
+                      aria-pressed={form.paymentType === "direct"}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
+                        form.paymentType === "direct"
+                          ? "border-blue-600 bg-blue-50/60 ring-1 ring-blue-600"
+                          : "border-slate-200 bg-slate-50/40 hover:border-slate-300"
+                      }`}
+                    >
+                      <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                      <div>
+                        <span className="block text-xs font-bold text-slate-900">
+                          Direct Organization Payment
+                        </span>
+                        <span className="block text-[11px] text-slate-500">
+                          Paid directly from organization bank or cash.
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => choosePaymentType("reimbursement")}
+                      aria-pressed={form.paymentType === "reimbursement"}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
+                        form.paymentType === "reimbursement"
+                          ? "border-blue-600 bg-blue-50/60 ring-1 ring-blue-600"
+                          : "border-slate-200 bg-slate-50/40 hover:border-slate-300"
+                      }`}
+                    >
+                      <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                      <div>
+                        <span className="block text-xs font-bold text-slate-900">
+                          Staff Reimbursement
+                        </span>
+                        <span className="block text-[11px] text-slate-500">
+                          Staff spent personal funds and is claiming reimbursement.
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {form.paymentType === "reimbursement" && (
+                  <Field
+                    label="Claim By (Staff Member)"
+                    required
+                    error={errors.claimedById}
+                    htmlFor={`${formId}-claim`}
+                  >
+                    <select
+                      id={`${formId}-claim`}
+                      value={form.claimedById}
+                      onChange={(e) => setField("claimedById", e.target.value)}
+                      className={`${inputClass(!!errors.claimedById)} cursor-pointer`}
+                    >
+                      <option value="">Select staff member claiming reimbursement</option>
+                      {staffList.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+
+                <Field label="Additional Notes (Optional)" error={errors.notes} htmlFor={`${formId}-notes`}>
+                  <textarea
                     id={`${formId}-notes`}
+                    rows={2}
                     value={form.notes}
                     onChange={(e) => setField("notes", e.target.value)}
-                    placeholder="Verification notes for the Project Manager"
+                    placeholder="Any additional information or context for the Project Manager..."
                     className={inputClass(!!errors.notes)}
                   />
                 </Field>
-              </div>
+              </section>
 
-              {(errors.submit || Object.keys(errors).length > 0) && (
-                <p role="alert" className="flex items-center gap-1 text-xs font-semibold text-rose-600">
-                  <AlertCircle className="h-3.5 w-3.5" />
-                  {errors.submit ?? "Please fix the highlighted fields."}
-                </p>
+              {(errors.submit || Object.values(errors).some(Boolean)) && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-700"
+                >
+                  {errors.submit ? (
+                    <p className="flex items-center gap-1.5 font-semibold">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      {errors.submit}
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="flex items-center gap-1.5 font-bold">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        Cannot submit yet:
+                      </p>
+                      <ul className="list-inside list-disc space-y-0.5 pl-1 text-[11px] font-semibold">
+                        {Object.entries(errors)
+                          .filter(([key, val]) => key !== "submit" && Boolean(val))
+                          .map(([key, val]) => (
+                            <li key={key}>{val}</li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1833,7 +2356,7 @@ export default function FinanceExpensesPage() {
         )}
 
         {/* MODAL: Bill Preview */}
-        {previewBill && previewBill.billUrl && (
+        {previewBill && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-xs">
             <div
               role="dialog"
@@ -1843,42 +2366,49 @@ export default function FinanceExpensesPage() {
             >
               <div className="flex items-start justify-between border-b border-slate-800 pb-4">
                 <div className="min-w-0">
-                  <h3 className="text-base font-bold truncate">{previewBill.title}</h3>
-                  <p className="text-xs text-slate-400 font-mono truncate">
-                    {previewBill.code} · {previewBill.billFile} · Ref: {previewBill.invoiceRef}
+                  <h3 className="truncate text-base font-bold">{previewBill.title}</h3>
+                  <p className="truncate font-mono text-xs text-slate-400">
+                    {previewBill.subtitle}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPreviewBill(null)}
                   aria-label="Close preview"
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                  className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
               <div className="my-4 flex min-h-[280px] max-h-[500px] items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-4">
-                {isPdf(previewBill.billUrl, previewBill.billFile) ? (
+                {previewBill.isPdf ? (
                   <iframe
-                    src={previewBill.billUrl}
-                    title={previewBill.billFile}
+                    src={previewBill.url}
+                    title={previewBill.fileName}
                     className="h-[460px] w-full rounded-lg bg-white"
                   />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={previewBill.billUrl}
+                    src={previewBill.url}
                     alt={previewBill.title}
                     className="max-h-[460px] w-auto max-w-full rounded-lg object-contain"
                   />
                 )}
               </div>
-              <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-3">
                 <a
-                  href={previewBill.billUrl}
+                  href={previewBill.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download={previewBill.billFile}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in new tab
+                </a>
+                <a
+                  href={previewBill.url}
+                  download={previewBill.fileName}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-500"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -1887,7 +2417,7 @@ export default function FinanceExpensesPage() {
                 <button
                   type="button"
                   onClick={() => setPreviewBill(null)}
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700 cursor-pointer"
+                  className="cursor-pointer rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700"
                 >
                   Close
                 </button>

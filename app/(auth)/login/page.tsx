@@ -3,8 +3,7 @@
 import { Suspense, useId, useRef, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
-import OAuthButtons from "@/components/auth/OAuthButtons";
+import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { signInWithPasswordAction } from "@/lib/auth-actions";
 import { getAuthErrorMessage } from "@/lib/auth-routes";
 
@@ -74,7 +73,7 @@ function LoginCard() {
       <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
         <h1 className="text-xl font-bold text-slate-900">Sign in</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Use your email and password, or continue with OAuth.
+          Enter your email and password to sign in.
         </p>
 
         {displayError && (
@@ -176,30 +175,6 @@ function LoginCard() {
             {isPending ? "Signing in..." : "Sign in"}
           </button>
         </form>
-
-        <div className="relative my-5 flex items-center justify-center">
-          <span className="h-px w-full bg-slate-200" />
-          <span className="absolute bg-white px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Or continue with
-          </span>
-        </div>
-
-        <OAuthButtons
-          wantedNext={wantedNext}
-          mode="login"
-          onStart={() => {
-            setSubmitError("");
-            setDismissedQueryError(true);
-          }}
-        />
-
-        <div className="mt-5 flex items-start gap-2 rounded-xl bg-slate-50 px-3.5 py-3 text-xs text-slate-500">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-          <p>
-            After signing in, you will be routed automatically to your assigned workspace (Admin,
-            Project Manager, Finance, Field Staff, or Donor).
-          </p>
-        </div>
 
         <p className="mt-6 border-t border-slate-100 pt-5 text-center text-xs text-slate-500">
           New here?{" "}

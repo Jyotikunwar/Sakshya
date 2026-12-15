@@ -191,7 +191,7 @@ export default function DonorSettingsPage() {
     <>
       <PageHeader title="Settings" subtitle="Your contact details, notifications and password." />
 
-      <main className="flex w-full min-w-0 max-w-4xl flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {toast && (
           <div
             role="status"

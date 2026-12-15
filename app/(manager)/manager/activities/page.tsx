@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
 import {
   getActivityPageData,
   createActivity,
@@ -704,49 +705,35 @@ export default function ActivitiesPage() {
 
         {/* 2. Four Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Activities</span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{totalActivities}</span>
-              <span className="text-xs text-slate-400 truncate">Operational field tasks</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <ListTodo className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-blue-700 uppercase tracking-wide">Assigned Staff</span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{assignedStaffCount}</span>
-              <span className="text-xs text-blue-600 font-medium truncate">Field & technical officers</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <User className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">In Progress</span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{inProgressCount}</span>
-              <span className="text-xs text-amber-600 font-medium truncate">Actively executing</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-              <Clock className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-semibold text-rose-700 uppercase tracking-wide">Overdue</span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{overdueCount}</span>
-              <span className="text-xs text-slate-400 truncate">Past the due date</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-              <AlertCircle className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Total Activities"
+            value={totalActivities}
+            note="Operational field tasks"
+            icon={<ListTodo className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Assigned Staff"
+            value={assignedStaffCount}
+            note="Field & technical officers"
+            icon={<User className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="In Progress"
+            value={inProgressCount}
+            note="Actively executing"
+            icon={<Clock className="h-5 w-5" />}
+            tone="amber"
+          />
+          <StatCard
+            label="Overdue"
+            value={overdueCount}
+            note="Past the due date"
+            icon={<AlertCircle className="h-5 w-5" />}
+            tone="rose"
+            danger={overdueCount > 0}
+          />
         </div>
 
         {/* 3. Search and Filters Row */}

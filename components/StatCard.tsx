@@ -3,56 +3,44 @@ import type { ReactNode } from "react";
 export type StatTone =
   | "blue"
   | "emerald"
+  | "green"
   | "purple"
+  | "violet"
   | "amber"
   | "rose"
+  | "red"
   | "teal"
   | "indigo"
+  | "sky"
   | "slate";
 
-interface StatCardProps {
+export interface StatCardProps {
   label: string;
   value: string | number;
   subtitle?: string;
-  note?: string; // backwards compatibility
+  note?: string;
   icon?: ReactNode;
   tone?: StatTone | string;
+  highlight?: boolean;
+  danger?: boolean;
+  active?: boolean;
+  onClick?: () => void;
   className?: string;
 }
 
-const toneMap: Record<StatTone, { iconBox: string; label?: string }> = {
-  blue: {
-    iconBox: "bg-blue-50 text-blue-600 border border-blue-100",
-    label: "text-slate-500",
-  },
-  emerald: {
-    iconBox: "bg-emerald-50 text-emerald-600 border border-emerald-100",
-    label: "text-emerald-700",
-  },
-  purple: {
-    iconBox: "bg-purple-50 text-purple-600 border border-purple-100",
-    label: "text-purple-700",
-  },
-  amber: {
-    iconBox: "bg-amber-50 text-amber-600 border border-amber-100",
-    label: "text-amber-700",
-  },
-  rose: {
-    iconBox: "bg-rose-50 text-rose-600 border border-rose-100",
-    label: "text-rose-700",
-  },
-  teal: {
-    iconBox: "bg-teal-50 text-teal-600 border border-teal-100",
-    label: "text-teal-700",
-  },
-  indigo: {
-    iconBox: "bg-indigo-50 text-indigo-600 border border-indigo-100",
-    label: "text-indigo-700",
-  },
-  slate: {
-    iconBox: "bg-slate-50 text-slate-600 border border-slate-200",
-    label: "text-slate-500",
-  },
+const toneMap: Record<StatTone, string> = {
+  blue: "bg-blue-50 text-blue-600 border border-blue-100",
+  emerald: "bg-emerald-50 text-emerald-600 border border-emerald-100",
+  green: "bg-emerald-50 text-emerald-600 border border-emerald-100",
+  purple: "bg-purple-50 text-purple-600 border border-purple-100",
+  violet: "bg-violet-50 text-violet-600 border border-violet-100",
+  amber: "bg-amber-50 text-amber-600 border border-amber-100",
+  rose: "bg-rose-50 text-rose-600 border border-rose-100",
+  red: "bg-rose-50 text-rose-600 border border-rose-100",
+  teal: "bg-teal-50 text-teal-600 border border-teal-100",
+  indigo: "bg-indigo-50 text-indigo-600 border border-indigo-100",
+  sky: "bg-sky-50 text-sky-600 border border-sky-100",
+  slate: "bg-slate-100 text-slate-600 border border-slate-200",
 };
 
 export default function StatCard({
@@ -62,44 +50,65 @@ export default function StatCard({
   note,
   icon,
   tone = "blue",
+  highlight = false,
+  danger = false,
+  active = false,
+  onClick,
   className = "",
 }: StatCardProps) {
-  const textNote = subtitle || note;
+  const textNote = subtitle ?? note;
   const isNamedTone = (t: string): t is StatTone => t in toneMap;
-  const toneStyle = isNamedTone(tone) ? toneMap[tone] : null;
-  const iconCls = toneStyle
-    ? toneStyle.iconBox
+  const iconCls = isNamedTone(tone)
+    ? toneMap[tone]
     : typeof tone === "string" && tone
     ? tone
-    : "bg-blue-50 text-blue-600 border border-blue-100";
+    : toneMap.blue;
 
-  return (
-    <div
-      className={`flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm ${className}`}
-    >
-      <div className="flex flex-col gap-1 min-w-0">
-        <span
-          className={`text-xs font-semibold uppercase tracking-wide ${
-            toneStyle?.label || "text-slate-500"
-          }`}
-        >
+  const boxCls = `flex items-start justify-between gap-3 rounded-2xl border p-5 text-left shadow-xs transition hover:shadow-md ${
+    active
+      ? "border-blue-400 bg-white ring-2 ring-blue-100"
+      : danger
+      ? "border-rose-300 bg-rose-50/60"
+      : highlight
+      ? "border-amber-300 bg-amber-50/60"
+      : "border-slate-200/80 bg-white"
+  } ${className}`;
+
+  const content = (
+    <>
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
           {label}
-        </span>
-        <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+        </p>
+        <p className="mt-1 truncate text-xl font-bold tracking-tight text-slate-900 tabular-nums sm:text-2xl">
           {value}
-        </span>
+        </p>
         {textNote && (
-          <span className="text-xs text-slate-400 truncate">{textNote}</span>
+          <p className="mt-1 truncate text-xs text-slate-500">{textNote}</p>
         )}
       </div>
-
       {icon && (
         <span
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${iconCls}`}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconCls}`}
         >
           {icon}
         </span>
       )}
-    </div>
+    </>
   );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={active}
+        className={`${boxCls} cursor-pointer`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return <div className={boxCls}>{content}</div>;
 }

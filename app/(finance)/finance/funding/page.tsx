@@ -2,6 +2,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import StatCard from "@/components/StatCard";
+import { npr as formatNPR } from "@/lib/format";
 import {
   Search,
   Eye,
@@ -134,10 +136,6 @@ const statusStyles: Record<FundingStatus, string> = {
   Resolved: "bg-slate-100 text-slate-700 ring-slate-200",
 };
 
-function formatNPR(amount: number) {
-  return `NPR ${amount.toLocaleString("en-IN")}`;
-}
-
 function formatDate(date: string) {
   return new Date(date + "T00:00:00").toLocaleDateString("en-GB", {
     day: "2-digit",
@@ -228,8 +226,8 @@ export default function FinanceFundingPage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
+    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+      <div className="w-full space-y-6">
         {/* Page Header */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
@@ -249,36 +247,35 @@ export default function FinanceFundingPage() {
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
-            title="Total Funding Recorded"
-            amount={totalRecorded}
-            description="Recorded by Project Manager"
+          <StatCard
+            label="Total Funding Recorded"
+            value={formatNPR(totalRecorded)}
+            note="Recorded by Project Manager"
             icon={<Wallet size={20} />}
-            iconClass="bg-blue-50 text-blue-600"
+            tone="blue"
           />
-
-          <SummaryCard
-            title="Donor Confirmed"
-            amount={confirmedFunding}
-            description="Confirmed contributions"
+          <StatCard
+            label="Donor Confirmed"
+            value={formatNPR(confirmedFunding)}
+            note="Confirmed contributions"
             icon={<CheckCircle2 size={20} />}
-            iconClass="bg-green-50 text-green-600"
+            tone="emerald"
           />
-
-          <SummaryCard
-            title="Awaiting Confirmation"
-            amount={awaitingFunding}
-            description="Waiting for donor response"
+          <StatCard
+            label="Awaiting Confirmation"
+            value={formatNPR(awaitingFunding)}
+            note="Waiting for donor response"
             icon={<Clock size={20} />}
-            iconClass="bg-amber-50 text-amber-600"
+            tone="amber"
+            highlight={awaitingFunding > 0}
           />
-
-          <SummaryCard
-            title="Disputed Funding"
-            amount={disputedFunding}
-            description="Requires follow-up"
+          <StatCard
+            label="Disputed Funding"
+            value={formatNPR(disputedFunding)}
+            note="Requires follow-up"
             icon={<AlertCircle size={20} />}
-            iconClass="bg-red-50 text-red-600"
+            tone="rose"
+            danger={disputedFunding > 0}
           />
         </div>
 
@@ -616,36 +613,7 @@ export default function FinanceFundingPage() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function SummaryCard({
-  title,
-  amount,
-  description,
-  icon,
-  iconClass,
-}: {
-  title: string;
-  amount: number;
-  description: string;
-  icon: React.ReactNode;
-  iconClass: string;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-sm text-slate-500">{title}</p>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
-            {formatNPR(amount)}
-          </p>
-        </div>
-        <div className={`rounded-lg p-2.5 ${iconClass}`}>{icon}</div>
-      </div>
-      <p className="mt-3 text-xs text-slate-500">{description}</p>
-    </div>
+    </main>
   );
 }
 

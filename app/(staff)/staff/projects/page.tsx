@@ -23,27 +23,65 @@ import {
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
 import {
-  getStaffProjects,
-  getStaffActivities,
-  type StaffProject,
-  type StaffActivity,
-} from "@/lib/staff-data";
+  getStaffProjectsData,
+  type StaffProjectsData,
+} from "@/app/actions/staff/projects";
 
 export default function StaffProjectsPage() {
-  const [projects, setProjects] = useState<StaffProject[]>([]);
-  const [activities, setActivities] = useState<StaffActivity[]>([]);
+  const [data, setData] = useState<StaffProjectsData | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   useEffect(() => {
-    function load() {
-      setProjects(getStaffProjects());
-      setActivities(getStaffActivities());
-    }
-    load();
-    window.addEventListener("storage", load);
-    return () => window.removeEventListener("storage", load);
+    let cancelled = false;
+    void (async () => {
+      const result = await getStaffProjectsData();
+      if (cancelled) return;
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setData(result.data);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  if (error) {
+    return (
+      <div className="flex flex-col min-h-screen bg-slate-50">
+        <StaffTopBar title="My Assigned Projects" subtitle="Project profiles" />
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+            <p className="text-sm font-bold text-slate-900">{error}</p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="flex flex-col min-h-screen bg-slate-50">
+        <StaffTopBar title="My Assigned Projects" subtitle="Loading your projects..." />
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
+          <div className="h-24 w-full animate-pulse rounded-2xl bg-slate-200/70" />
+          <div className="h-72 w-full animate-pulse rounded-2xl bg-slate-200/70" />
+        </main>
+      </div>
+    );
+  }
+
+  const { projects, summary } = data;
+  const {
+    totalProjects,
+    averageProgress: avgProgress,
+    totalTargets: totalTargetsTracked,
+    stationLabel,
+    stationDetail,
+  } = summary;
 
   const filteredProjects = projects.filter((p) => {
     const matchSelected =
@@ -57,19 +95,6 @@ export default function StaffProjectsPage() {
     return matchSelected && matchSearch;
   });
 
-  const totalProjects = projects.length;
-  const avgProgress =
-    projects.length > 0
-      ? Math.round(
-          projects.reduce((acc, p) => acc + p.progress, 0) / projects.length
-        )
-      : 0;
-
-  const totalTargetsTracked = projects.reduce(
-    (acc, p) => acc + p.targets.length,
-    0
-  );
-
   return (
     <div className="flex flex-col min-h-screen bg-slate-50">
       <StaffTopBar
@@ -78,9 +103,9 @@ export default function StaffProjectsPage() {
         onSearch={(q) => setSearchQuery(q)}
       />
 
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* KPI Summary Cards */}
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Assigned Projects"
             value={totalProjects}
@@ -104,8 +129,8 @@ export default function StaffProjectsPage() {
           />
           <StatCard
             label="Field Station"
-            value="Bagmati"
-            subtitle="Nuwakot & Dhading"
+            value={stationLabel}
+            subtitle={stationDetail}
             icon={<MapPin className="h-5 w-5" />}
             tone="amber"
           />
@@ -142,10 +167,15 @@ export default function StaffProjectsPage() {
 
         {/* Projects List */}
         <div className="space-y-8">
+          {filteredProjects.length === 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+              <p className="text-sm font-bold text-slate-900">
+                No projects match this filter.
+              </p>
+            </div>
+          )}
           {filteredProjects.map((project) => {
-            const projectActivities = activities.filter(
-              (a) => a.projectId === project.id || a.projectName === project.name
-            );
+            const projectActivities = project.activities;
 
             return (
               <div
@@ -165,7 +195,7 @@ export default function StaffProjectsPage() {
                         </span>
                         <span className="flex items-center gap-1 text-xs text-slate-400">
                           <MapPin className="h-3.5 w-3.5 text-emerald-400" />
-                          {project.location} ({project.province})
+                          {project.locationLine}
                         </span>
                       </div>
 

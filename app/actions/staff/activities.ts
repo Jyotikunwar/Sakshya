@@ -345,6 +345,12 @@ async function uploadEvidenceFiles(params: {
         ? "Photo"
         : "PDF Document"
     ) as StaffEvidenceType;
+    const cleanedLocation = (m.location ?? "").trim();
+    if (category === "Photo" && !cleanedLocation) {
+      throw new ActionError(
+        `${f.name}: Location is required for field photos.`
+      );
+    }
     const safeName = f.name.replace(/[^\w.\- ]/g, "_").slice(0, 80);
     const path = `${params.folder}/${randomUUID()}-${safeName}`;
     const body = Buffer.from(await f.arrayBuffer());
@@ -385,7 +391,7 @@ async function uploadEvidenceFiles(params: {
       title: (m.title ?? "").trim() || safeName.replace(/\.[^.]+$/, ""),
       caption:
         (m.caption ?? "").trim() || params.fallbackCaption.slice(0, 140),
-      location: (m.location ?? "").trim() || null,
+      location: cleanedLocation || null,
       type: TO_DB[category],
       fileUrl: data.publicUrl,
     });
