@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -9,54 +12,13 @@ import {
   Wallet,
   CheckCircle2,
 } from "lucide-react";
+import {
+  getFinanceDashboardData,
+  type FinanceDashboardData,
+  type FinanceDashboardExpenseStatus,
+} from "@/app/actions/finance/dashboard";
 
-type ExpenseStatus = "Pending" | "Approved" | "Rejected";
-
-type Project = {
-  id: string;
-  name: string;
-  budget: number; // planned budget, NPR
-  confirmedFunding: number; // confirmed by funders, NPR
-};
-
-type Expense = {
-  id: string;
-  code: string;
-  title: string;
-  projectId: string;
-  amount: number; // NPR
-  date: string; // ISO date
-  status: ExpenseStatus;
-  reviewedBy?: string;
-  reviewedOn?: string;
-  rejectionReason?: string;
-};
-
-// ---------------------------------------------------------------
-// Sample data. Real values will come from the database later.
-// It matches the Project Manager's Expenses page.
-// ---------------------------------------------------------------
-const OFFICER_NAME = "Anita Basnet";
-
-const projects: Project[] = [
-  { id: "p1", name: "Rural Student Digital Literacy", budget: 1000000, confirmedFunding: 1000000 },
-  { id: "p2", name: "Women Health Camp", budget: 600000, confirmedFunding: 500000 },
-  { id: "p3", name: "Youth Skills Training", budget: 800000, confirmedFunding: 400000 },
-  { id: "p4", name: "Karnali Safe Drinking Water Initiative", budget: 1500000, confirmedFunding: 1500000 },
-  { id: "p5", name: "Climate Resilient Agroforestry", budget: 1200000, confirmedFunding: 1000000 },
-];
-
-const expenses: Expense[] = [
-  { id: "e101", code: "EXP-101", title: "12x Refurbished Desktop PCs & Network Switch", projectId: "p1", amount: 320000, date: "2026-01-20", status: "Approved", reviewedBy: "Sita Sharma", reviewedOn: "2026-01-22" },
-  { id: "e102", code: "EXP-102", title: "Trainer Daily Allowance & Lodging in Nuwakot", projectId: "p1", amount: 65000, date: "2026-02-18", status: "Approved", reviewedBy: "Sita Sharma", reviewedOn: "2026-02-20" },
-  { id: "e103", code: "EXP-103", title: "Iron Supplements & Nutritional Food Packs", projectId: "p2", amount: 185000, date: "2026-03-04", status: "Pending" },
-  { id: "e104", code: "EXP-104", title: "4WD Vehicle Rental for Remote Ward Transport", projectId: "p2", amount: 45000, date: "2026-03-22", status: "Pending" },
-  { id: "e105", code: "EXP-105", title: "HDPE Pipe Coils & Stainless Taps - 24 Units", projectId: "p4", amount: 410000, date: "2026-02-10", status: "Approved", reviewedBy: "Sita Sharma", reviewedOn: "2026-02-12" },
-  { id: "e106", code: "EXP-106", title: "Printing of Training Banners", projectId: "p1", amount: 28000, date: "2026-03-28", status: "Rejected", reviewedBy: "Sita Sharma", reviewedOn: "2026-03-30", rejectionReason: "Amount is above the approved plan or quotation." },
-  { id: "e108", code: "EXP-108", title: "Fuel for Field Vehicle, Women Health Camp", projectId: "p2", amount: 12500, date: "2026-03-25", status: "Rejected", reviewedBy: "Sita Sharma", reviewedOn: "2026-03-29", rejectionReason: "Bill or receipt is missing, unclear or does not match the amount." },
-];
-
-const statusStyle: Record<ExpenseStatus, string> = {
+const statusStyle: Record<FinanceDashboardExpenseStatus, string> = {
   Pending: "border-amber-200/80 bg-amber-50 text-amber-700",
   Approved: "border-emerald-200/80 bg-emerald-50 text-emerald-700",
   Rejected: "border-rose-200/80 bg-rose-50 text-rose-700",
@@ -78,9 +40,7 @@ const fmtDate = (iso: string) =>
     timeZone: "UTC",
   });
 
-const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Unknown project";
-
-function StatusPill({ status }: { status: ExpenseStatus }) {
+function StatusPill({ status }: { status: FinanceDashboardExpenseStatus }) {
   return (
     <span
       className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusStyle[status]}`}
@@ -162,10 +122,82 @@ function Panel({
   );
 }
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "FO";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 // ---------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------
 export default function FinanceDashboardPage() {
+  const [data, setData] = useState<FinanceDashboardData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getFinanceDashboardData()
+      .then((res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setLoadError(res.error);
+          return;
+        }
+        setData(res.data);
+        setLoadError(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError("Could not load the dashboard. Please try again.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const projects = useMemo(() => data?.projects ?? [], [data]);
+  const expenses = useMemo(() => data?.expenses ?? [], [data]);
+
+  if (loadError) {
+    return (
+      <>
+        <header className="border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">Dashboard</h2>
+          <p className="text-xs text-slate-500">
+            Your expenses, approvals and the money position of your projects.
+          </p>
+        </header>
+        <main className="p-6 sm:p-8">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs font-semibold text-rose-700">
+            {loadError}
+          </div>
+        </main>
+      </>
+    );
+  }
+
+  if (!data) {
+    return (
+      <>
+        <header className="border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">Dashboard</h2>
+          <p className="text-xs text-slate-500">
+            Your expenses, approvals and the money position of your projects.
+          </p>
+        </header>
+        <main className="p-6 sm:p-8 text-sm text-slate-500">
+          Loading dashboard...
+        </main>
+      </>
+    );
+  }
+
+  const officerName = data.currentUser.name;
+  const officerRole = data.currentUser.roleLabel;
+  const myId = data.currentUser.id;
+
   // Only approved expenses count as spending. Only confirmed funding counts as funding.
   const approvedFor = (projectId: string) =>
     expenses
@@ -178,14 +210,24 @@ export default function FinanceDashboardPage() {
     .reduce((s, e) => s + e.amount, 0);
   const leftOfConfirmed = confirmedTotal - approvedTotal;
 
-  const pending = expenses.filter((e) => e.status === "Pending");
-  const rejected = expenses.filter((e) => e.status === "Rejected");
+  // Only this user's own entries can be edited, withdrawn or resubmitted.
+  const pending = expenses.filter(
+    (e) => e.status === "Pending" && e.createdById === myId
+  );
+  const rejected = expenses.filter(
+    (e) => e.status === "Rejected" && e.createdById === myId
+  );
   const pendingAmount = pending.reduce((s, e) => s + e.amount, 0);
   const rejectedAmount = rejected.reduce((s, e) => s + e.amount, 0);
 
-  const recent = [...expenses].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  const recent = [...expenses]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 5);
 
   const overspent = projects.filter((p) => approvedFor(p.id) > p.confirmedFunding);
+
+  const projectName = (id: string) =>
+    projects.find((p) => p.id === id)?.name ?? "Unknown project";
 
   return (
     <>
@@ -208,11 +250,11 @@ export default function FinanceDashboardPage() {
           </Link>
           <div className="flex items-center gap-2.5">
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-900 to-blue-700 text-xs font-bold text-white">
-              FO
+              {getInitials(officerName)}
             </span>
             <div className="hidden leading-tight sm:block">
-              <p className="text-xs font-bold text-slate-900">{OFFICER_NAME}</p>
-              <p className="text-[11px] text-slate-500">Finance Officer</p>
+              <p className="text-xs font-bold text-slate-900">{officerName}</p>
+              <p className="text-[11px] text-slate-500">{officerRole}</p>
             </div>
           </div>
         </div>
@@ -331,10 +373,10 @@ export default function FinanceDashboardPage() {
                       </div>
                       <div className="mt-3 rounded-lg border border-rose-200 bg-white p-3 text-xs text-rose-900">
                         <p className="font-bold">
-                          Reason from {e.reviewedBy}
+                          Reason from {e.reviewedBy ?? "Project Manager"}
                           {e.reviewedOn ? ` (${fmtDate(e.reviewedOn)})` : ""}
                         </p>
-                        <p className="mt-0.5">{e.rejectionReason}</p>
+                        <p className="mt-0.5">{e.rejectionReason ?? "No reason recorded."}</p>
                       </div>
                     </li>
                   ))}
@@ -348,41 +390,47 @@ export default function FinanceDashboardPage() {
               linkHref="/finance/expenses"
               linkLabel="View All"
             >
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[620px] text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200/80 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      <th className="pb-2.5 pr-4">Expense</th>
-                      <th className="pb-2.5 pr-4">Project</th>
-                      <th className="pb-2.5 pr-4">Amount</th>
-                      <th className="pb-2.5 pr-4">Date</th>
-                      <th className="pb-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {recent.map((e) => (
-                      <tr key={e.id} className="align-top">
-                        <td className="max-w-[240px] py-3 pr-4">
-                          <p className="text-[11px] font-bold text-slate-500">{e.code}</p>
-                          <p className="text-xs font-semibold leading-snug text-slate-900">{e.title}</p>
-                        </td>
-                        <td className="max-w-[160px] py-3 pr-4 text-xs text-slate-700">
-                          {projectName(e.projectId)}
-                        </td>
-                        <td className="whitespace-nowrap py-3 pr-4 text-xs font-bold text-slate-900">
-                          {npr(e.amount)}
-                        </td>
-                        <td className="whitespace-nowrap py-3 pr-4 text-xs text-slate-500">
-                          {fmtDate(e.date)}
-                        </td>
-                        <td className="py-3">
-                          <StatusPill status={e.status} />
-                        </td>
+              {recent.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  No expenses recorded yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[620px] text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200/80 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        <th className="pb-2.5 pr-4">Expense</th>
+                        <th className="pb-2.5 pr-4">Project</th>
+                        <th className="pb-2.5 pr-4">Amount</th>
+                        <th className="pb-2.5 pr-4">Date</th>
+                        <th className="pb-2.5">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {recent.map((e) => (
+                        <tr key={e.id} className="align-top">
+                          <td className="max-w-[240px] py-3 pr-4">
+                            <p className="text-[11px] font-bold text-slate-500">{e.code}</p>
+                            <p className="text-xs font-semibold leading-snug text-slate-900">{e.title}</p>
+                          </td>
+                          <td className="max-w-[160px] py-3 pr-4 text-xs text-slate-700">
+                            {projectName(e.projectId)}
+                          </td>
+                          <td className="whitespace-nowrap py-3 pr-4 text-xs font-bold text-slate-900">
+                            {npr(e.amount)}
+                          </td>
+                          <td className="whitespace-nowrap py-3 pr-4 text-xs text-slate-500">
+                            {fmtDate(e.date)}
+                          </td>
+                          <td className="py-3">
+                            <StatusPill status={e.status} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </Panel>
           </div>
 
@@ -425,43 +473,49 @@ export default function FinanceDashboardPage() {
               linkHref="/finance/budget-vs-expense"
               linkLabel="Details"
             >
-              <ul className="flex flex-col gap-4">
-                {projects.map((p) => {
-                  const spent = approvedFor(p.id);
-                  const used = pct1(spent, p.confirmedFunding);
-                  const over = spent > p.confirmedFunding;
-                  return (
-                    <li key={p.id}>
-                      <div className="mb-1 flex items-start justify-between gap-2 text-xs">
-                        <span className="min-w-0 truncate font-semibold text-slate-800">
-                          {p.name}
-                        </span>
-                        <span className={`shrink-0 font-bold ${over ? "text-rose-600" : "text-slate-900"}`}>
-                          {used}%
-                        </span>
-                      </div>
-                      <div
-                        className="h-2.5 w-full rounded-full bg-slate-100"
-                        role="progressbar"
-                        aria-valuenow={Math.min(used, 100)}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-label={`${p.name} approved spending against confirmed funding`}
-                      >
+              {projects.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-500">
+                  No projects are assigned to you yet.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-4">
+                  {projects.map((p) => {
+                    const spent = approvedFor(p.id);
+                    const used = pct1(spent, p.confirmedFunding);
+                    const over = spent > p.confirmedFunding;
+                    return (
+                      <li key={p.id}>
+                        <div className="mb-1 flex items-start justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate font-semibold text-slate-800">
+                            {p.name}
+                          </span>
+                          <span className={`shrink-0 font-bold ${over ? "text-rose-600" : "text-slate-900"}`}>
+                            {used}%
+                          </span>
+                        </div>
                         <div
-                          className={`h-2.5 rounded-full bg-gradient-to-r ${
-                            over ? "from-rose-600 to-rose-400" : "from-blue-700 to-blue-400"
-                          }`}
-                          style={{ width: `${Math.min(used, 100)}%` }}
-                        />
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-400">
-                        {npr(spent)} of {npr(p.confirmedFunding)} confirmed
-                      </p>
-                    </li>
-                  );
-                })}
-              </ul>
+                          className="h-2.5 w-full rounded-full bg-slate-100"
+                          role="progressbar"
+                          aria-valuenow={Math.min(used, 100)}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-label={`${p.name} approved spending against confirmed funding`}
+                        >
+                          <div
+                            className={`h-2.5 rounded-full bg-gradient-to-r ${
+                              over ? "from-rose-600 to-rose-400" : "from-blue-700 to-blue-400"
+                            }`}
+                            style={{ width: `${Math.min(used, 100)}%` }}
+                          />
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          {npr(spent)} of {npr(p.confirmedFunding)} confirmed
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </Panel>
           </div>
         </div>
@@ -469,7 +523,7 @@ export default function FinanceDashboardPage() {
         <div className="flex items-start gap-2 text-xs text-slate-400">
           <Receipt className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <p>
-            You record expenses, but you cannot approve or reject them. Only expenses approved by the Project Manager count as spending, and only funding confirmed by the funder counts as funding. Dates are shown in AD for now. Numbers here are sample data.
+            You record expenses, but you cannot approve or reject them. Only expenses approved by the Project Manager count as spending, and only funding confirmed by the funder counts as funding. Dates are shown in AD for now.
           </p>
         </div>
       </main>
