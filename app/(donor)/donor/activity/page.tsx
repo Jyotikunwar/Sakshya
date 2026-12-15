@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Star,
   MessageSquare,
@@ -16,128 +15,62 @@ import {
   X,
   MessageCircle,
 } from "lucide-react";
-import { getDonorProjects, fmtDate } from "@/lib/donor-sample";
+import {
+  getDonorActivityReviewsData,
+  saveDonorActivityReview,
+  type DonorActivity,
+  type DonorActivityReviewsData,
+} from "@/app/actions/donor/activity";
 
-type Activity = {
-  id: string;
-  projectId: string;
-  title: string;
-  description: string;
-  date: string;
-  location: string;
-  participants: number;
-  status: "Verified" | "Pending";
-  evidence: string[];
-};
-
-type ActivityReview = {
-  activityId: string;
-  rating: number;
-  comment: string;
-  date: string;
-};
-
-const sampleActivities: Activity[] = [
-  {
-    id: "ACT-001",
-    projectId: "p1",
-    title: "Basic Computer Training",
-    description:
-      "Students participated in basic computer training covering computer fundamentals, typing and essential digital skills.",
-    date: "2026-11-20",
-    location: "Bidur, Nuwakot",
-    participants: 45,
-    status: "Verified",
-    evidence: [
-      "https://images.unsplash.com/photo-1509062522246-3755977927d7",
-      "https://images.unsplash.com/photo-1516321318423-f06f85e504b3",
-    ],
-  },
-  {
-    id: "ACT-002",
-    projectId: "p1",
-    title: "Digital Literacy Workshop",
-    description:
-      "A practical workshop was conducted to help students use computers and online learning resources.",
-    date: "2026-11-25",
-    location: "Bidur, Nuwakot",
-    participants: 38,
-    status: "Verified",
-    evidence: [
-      "https://images.unsplash.com/photo-1522202176988-66273c2fd55f",
-    ],
-  },
-  {
-    id: "ACT-003",
-    projectId: "p2",
-    title: "Community Health Awareness",
-    description:
-      "Community members participated in a health awareness session covering hygiene and preventive healthcare.",
-    date: "2026-11-18",
-    location: "Pokhara, Kaski",
-    participants: 60,
-    status: "Verified",
-    evidence: [
-      "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d",
-    ],
-  },
-  {
-    id: "ACT-004",
-    projectId: "p4",
-    title: "Community Water Awareness",
-    description:
-      "A community awareness activity was conducted on safe drinking water and proper water handling.",
-    date: "2026-11-15",
-    location: "Chandannath, Jumla",
-    participants: 52,
-    status: "Verified",
-    evidence: [
-      "https://images.unsplash.com/photo-1541544741938-0af808871cc0",
-    ],
-  },
-];
-
-const initialReviews: ActivityReview[] = [
-  {
-    activityId: "ACT-001",
-    rating: 5,
-    comment:
-      "Great work. It is encouraging to see students gaining practical digital skills.",
-    date: "2026-11-22",
-  },
-];
+const fmtDate = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 
 export default function DonorActivityReviewsPage() {
-  const projects = getDonorProjects();
+  const [data, setData] = useState<DonorActivityReviewsData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [reviews, setReviews] = useState<ActivityReview[]>(initialReviews);
   const [selectedProject, setSelectedProject] = useState("all");
-  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
+  const [selectedActivity, setSelectedActivity] = useState<DonorActivity | null>(
     null
   );
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [showReviewModal, setShowReviewModal] = useState(false);
-  const [showEvidence, setShowEvidence] = useState<Activity | null>(null);
+  const [showEvidence, setShowEvidence] = useState<DonorActivity | null>(null);
   const [activeTab, setActiveTab] = useState<"activities" | "my-reviews">(
     "activities"
   );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const supportedProjectIds = useMemo(
-    () => new Set(projects.map((project) => project.id)),
-    [projects]
-  );
+  useEffect(() => {
+    let active = true;
+    getDonorActivityReviewsData()
+      .then((res) => {
+        if (!active) return;
+        setData(res);
+        setLoadError(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError("Could not load activity reviews. Please try again.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const activities = sampleActivities.filter(
-    (activity) =>
-      supportedProjectIds.has(activity.projectId) &&
-      activity.status === "Verified"
-  );
+  const projects = useMemo(() => data?.projects ?? [], [data]);
+  const activities = useMemo(() => data?.activities ?? [], [data]);
+  const reviews = useMemo(() => data?.reviews ?? [], [data]);
 
   const filteredActivities = activities.filter(
     (activity) =>
-      selectedProject === "all" ||
-      activity.projectId === selectedProject
+      selectedProject === "all" || activity.projectId === selectedProject
   );
 
   const getProjectName = (projectId: string) => {
@@ -148,44 +81,42 @@ export default function DonorActivityReviewsPage() {
   const getReview = (activityId: string) =>
     reviews.find((review) => review.activityId === activityId);
 
-  const openReviewModal = (activity: Activity) => {
+  const openReviewModal = (activity: DonorActivity) => {
     const existingReview = getReview(activity.id);
 
     setSelectedActivity(activity);
     setRating(existingReview?.rating ?? 5);
     setComment(existingReview?.comment ?? "");
+    setSaveError(null);
     setShowReviewModal(true);
   };
 
-  const submitReview = () => {
-    if (!selectedActivity || !comment.trim()) return;
+  const submitReview = async () => {
+    if (!selectedActivity || !comment.trim() || saving) return;
 
-    const newReview: ActivityReview = {
-      activityId: selectedActivity.id,
-      rating,
-      comment: comment.trim(),
-      date: new Date().toISOString().slice(0, 10),
-    };
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await saveDonorActivityReview({
+        activityId: selectedActivity.id,
+        rating,
+        comment: comment.trim(),
+      });
 
-    setReviews((previous) => {
-      const existing = previous.some(
-        (review) => review.activityId === selectedActivity.id
-      );
-
-      if (existing) {
-        return previous.map((review) =>
-          review.activityId === selectedActivity.id
-            ? newReview
-            : review
-        );
+      if (!res.ok) {
+        setSaveError(res.error);
+        return;
       }
 
-      return [...previous, newReview];
-    });
-
-    setShowReviewModal(false);
-    setSelectedActivity(null);
-    setComment("");
+      setData(res.data);
+      setShowReviewModal(false);
+      setSelectedActivity(null);
+      setComment("");
+    } catch {
+      setSaveError("Something went wrong. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const reviewedCount = activities.filter((activity) =>
@@ -221,6 +152,28 @@ export default function DonorActivityReviewsPage() {
       ))}
     </div>
   );
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto max-w-7xl">
+          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm font-medium text-red-700">
+            {loadError}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto max-w-7xl">
+          <p className="text-sm text-gray-500">Loading activity reviews...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
@@ -369,7 +322,7 @@ export default function DonorActivityReviewsPage() {
                       <div className="p-5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600">
-                            {activity.id}
+                            {activity.code}
                           </span>
                           <span className="flex items-center gap-1 rounded-md bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
                             <CheckCircle2 size={13} />
@@ -489,7 +442,7 @@ export default function DonorActivityReviewsPage() {
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-xs text-gray-400">
-                          {activity.id}
+                          {activity.code}
                         </p>
                         <h3 className="mt-1 font-semibold text-gray-900">
                           {activity.title}
@@ -566,6 +519,12 @@ export default function DonorActivityReviewsPage() {
             </div>
 
             <div className="space-y-5 p-5">
+              {saveError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {saveError}
+                </div>
+              )}
+
               <div>
                 <label className="text-sm font-medium text-gray-700">
                   Your Rating
@@ -618,18 +577,19 @@ export default function DonorActivityReviewsPage() {
             <div className="flex justify-end gap-3 border-t border-gray-200 p-5">
               <button
                 onClick={() => setShowReviewModal(false)}
-                className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                disabled={saving}
+                className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
               >
                 Cancel
               </button>
 
               <button
                 onClick={submitReview}
-                disabled={!comment.trim()}
+                disabled={!comment.trim() || saving}
                 className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send size={15} />
-                Submit Review
+                {saving ? "Saving..." : "Submit Review"}
               </button>
             </div>
           </div>
@@ -659,23 +619,29 @@ export default function DonorActivityReviewsPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
-              {showEvidence.evidence.map((image, index) => (
-                <div
-                  key={`${showEvidence.id}-${index}`}
-                  className="overflow-hidden rounded-xl border border-gray-200"
-                >
-                  <img
-                    src={image}
-                    alt={`${showEvidence.title} evidence ${index + 1}`}
-                    className="h-56 w-full object-cover"
-                  />
-                  <p className="p-3 text-xs text-gray-500">
-                    Verified evidence {index + 1}
-                  </p>
-                </div>
-              ))}
-            </div>
+            {showEvidence.evidence.length === 0 ? (
+              <div className="p-6 text-sm text-gray-500">
+                No verified photos were uploaded for this activity.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+                {showEvidence.evidence.map((image, index) => (
+                  <div
+                    key={`${showEvidence.id}-${index}`}
+                    className="overflow-hidden rounded-xl border border-gray-200"
+                  >
+                    <img
+                      src={image}
+                      alt={`${showEvidence.title} evidence ${index + 1}`}
+                      className="h-56 w-full object-cover"
+                    />
+                    <p className="p-3 text-xs text-gray-500">
+                      Verified evidence {index + 1}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="border-t border-gray-200 p-5 text-right">
               <button

@@ -21,53 +21,41 @@ import {
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
 import {
-  getStaffActivities,
-  type StaffActivity,
-  type StaffEvidence,
-  type StaffTaskStatus,
-} from "@/lib/staff-data";
+  getStaffDocuments,
+  type StaffDocumentItem,
+} from "@/app/actions/staff/documents";
 
-type DocumentItem = StaffEvidence & {
-  activityCode: string;
-  activityTitle: string;
-  activityStatus: StaffTaskStatus;
-  projectName: string;
-  projectManager: string;
-};
+type DocumentItem = StaffDocumentItem;
 
 export default function StaffDocumentsPage() {
-  const [activities, setActivities] = useState<StaffActivity[]>([]);
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isLoaded, setIsLoaded] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState<string>("All");
   const [selectedType, setSelectedType] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [previewDoc, setPreviewDoc] = useState<DocumentItem | null>(null);
 
   useEffect(() => {
-    function load() {
-      setActivities(getStaffActivities());
-    }
-    load();
-    window.addEventListener("storage", load);
-    return () => window.removeEventListener("storage", load);
+    let cancelled = false;
+    void (async () => {
+      const result = await getStaffDocuments();
+      if (cancelled) return;
+      if (!result.ok) {
+        setLoadError(result.error);
+        setIsLoaded(true);
+        return;
+      }
+      setDocuments(result.data.documents);
+      setIsLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Flatten evidence files from all activities
-  const allDocuments: DocumentItem[] = useMemo(() => {
-    const list: DocumentItem[] = [];
-    activities.forEach((act) => {
-      act.evidenceFiles.forEach((ev) => {
-        list.push({
-          ...ev,
-          activityCode: act.code,
-          activityTitle: act.title,
-          activityStatus: act.status,
-          projectName: act.projectName,
-          projectManager: act.projectManager,
-        });
-      });
-    });
-    return list;
-  }, [activities]);
+  // Documents come from the server action, newest first.
+  const allDocuments: DocumentItem[] = documents;
 
   // Counts
   const counts = {
@@ -123,6 +111,41 @@ export default function StaffDocumentsPage() {
       text: `Verified by ${doc.projectManager} and synced to Documents Hub.`,
       isCorrection: false,
     };
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex flex-col min-h-screen bg-slate-50">
+        <StaffTopBar
+          title="My Uploaded Evidence & Documents"
+          subtitle="Your field evidence"
+        />
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+            <p className="text-sm font-bold text-slate-900">{loadError}</p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!isLoaded) {
+    return (
+      <div className="flex flex-col min-h-screen bg-slate-50">
+        <StaffTopBar
+          title="My Uploaded Evidence & Documents"
+          subtitle="Loading your documents..."
+        />
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
+          <div className="h-24 w-full animate-pulse rounded-2xl bg-slate-200/70" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="h-64 animate-pulse rounded-2xl bg-slate-200/70" />
+            <div className="h-64 animate-pulse rounded-2xl bg-slate-200/70" />
+            <div className="h-64 animate-pulse rounded-2xl bg-slate-200/70" />
+          </div>
+        </main>
+      </div>
+    );
   }
 
   return (
