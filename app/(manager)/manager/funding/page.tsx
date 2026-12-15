@@ -29,6 +29,8 @@ import {
   Trash2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
+import { npr as formatNPR } from "@/lib/format";
 import {
   addFunding,
   deleteFunding,
@@ -87,9 +89,6 @@ const inputCls =
 const labelCls = "text-xs font-bold text-slate-700 uppercase tracking-wide";
 const selectCls =
   "rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer";
-
-// Lakh/crore grouping for Nepalese Rupees, e.g. NPR 42,00,000
-const formatNPR = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
 
 // yyyy-mm-dd in the user's local time (for <input type="date">)
 const todayLocal = () => new Date().toLocaleDateString("en-CA");
@@ -927,71 +926,36 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
         {/* 1. Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Total Money Added
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {formatNPR(totalMoneyAdded)}
-              </span>
-              <span className="text-xs text-slate-400">All funding records</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Coins className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">
-                Confirmed by Donors
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {formatNPR(confirmedTotal)}
-              </span>
-              <span className="text-xs text-emerald-600 font-medium">
-                Donors checked and confirmed
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <CheckCircle2 className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
-                Waiting for Confirmation
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {formatNPR(waitingTotal)}
-              </span>
-              <span className="text-xs text-amber-600 font-medium">
-                Donors have not responded yet
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-              <Clock className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-rose-700 uppercase tracking-wide">
-                Disputed Records
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {formatNPR(disputedTotal)}
-              </span>
-              <span className="text-xs text-rose-600 font-medium">
-                Donors reported an issue
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-              <AlertTriangle className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Total Money Added"
+            value={formatNPR(totalMoneyAdded)}
+            note="All funding records"
+            icon={<Coins className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Confirmed by Donors"
+            value={formatNPR(confirmedTotal)}
+            note="Donors checked and confirmed"
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Waiting for Confirmation"
+            value={formatNPR(waitingTotal)}
+            note="Donors have not responded yet"
+            icon={<Clock className="h-5 w-5" />}
+            tone="amber"
+            highlight={waitingTotal > 0}
+          />
+          <StatCard
+            label="Disputed Records"
+            value={formatNPR(disputedTotal)}
+            note="Donors reported an issue"
+            icon={<AlertTriangle className="h-5 w-5" />}
+            tone="rose"
+            danger={disputedTotal > 0}
+          />
         </div>
 
         {/* 2. Search, Filters & Action Toolbar */}

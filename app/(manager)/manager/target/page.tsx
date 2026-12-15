@@ -31,6 +31,8 @@ import {
   Coins,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
+import { npr } from "@/lib/format";
 import {
   getTargetPageData,
   createTarget,
@@ -69,7 +71,6 @@ const inputCls =
 const labelCls = "text-xs font-bold text-slate-700 uppercase tracking-wide";
 
 // NPR in lakh/crore format, for example NPR 1,923
-const npr = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const singular = (unit: string) => (unit.endsWith("s") ? unit.slice(0, -1) : unit);
 const shortName = (name: string) =>
@@ -267,35 +268,6 @@ function LevelBadge({ level }: { level: TargetLevel }) {
   );
 }
 
-function SummaryCard({
-  label,
-  value,
-  note,
-  icon,
-  tone,
-  labelTone,
-}: {
-  label: string;
-  value: number;
-  note: string;
-  icon: ReactNode;
-  tone: string;
-  labelTone: string;
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className={`text-xs font-semibold uppercase tracking-wide ${labelTone}`}>{label}</span>
-        <span className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{value}</span>
-        <span className="truncate text-xs text-slate-400">{note}</span>
-      </div>
-      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${tone}`}>
-        {icon}
-      </span>
-    </div>
-  );
-}
-
 type ChartRow = {
   key: string;
   label: string;
@@ -462,7 +434,9 @@ export default function TargetVsActualPage() {
         weightTotal,
         expected: expectedPct(p.start, p.end),
         spent: p.spent,
-        costPerResult: main && main.actual > 0 ? Math.round(p.spent / main.actual) : null,
+        costPerResult: main && main.actual > 0 && p.spent > 0 ? Math.round(p.spent / main.actual) : null,
+        budgetedCostPerUnit:
+          main && main.target > 0 && p.budget > 0 ? Math.round(p.budget / main.target) : null,
         costUnit: main ? singular(main.unit) : "result",
         mainTitle: main?.title ?? "",
       };
@@ -683,10 +657,10 @@ export default function TargetVsActualPage() {
 
   // Early returns come after every hook so the hook order never changes
   if (loading) {
-    return <main className="p-8 text-sm text-slate-500">Loading targets…</main>;
+    return <main className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8 text-sm text-slate-500">Loading targets…</main>;
   }
   if (loadError) {
-    return <main className="p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
+    return <main className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
   }
 
   return (
@@ -796,37 +770,34 @@ export default function TargetVsActualPage() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
+          <StatCard
             label="Total Targets"
             value={totalTargetsCount}
             note="Defined project indicators"
             icon={<Target className="h-5 w-5" />}
-            tone="border-blue-100 bg-blue-50 text-blue-600"
-            labelTone="text-slate-500"
+            tone="blue"
           />
-          <SummaryCard
+          <StatCard
             label="In progress"
             value={inProgressCount}
             note="Not yet at 100%"
             icon={<CheckCircle2 className="h-5 w-5" />}
-            tone="border-blue-100 bg-blue-50 text-blue-600"
-            labelTone="text-blue-700"
+            tone="blue"
           />
-          <SummaryCard
+          <StatCard
             label="Pending Review"
             value={pendingCount}
             note="Staff updates to review"
             icon={<Clock className="h-5 w-5" />}
-            tone="border-amber-100 bg-amber-50 text-amber-600"
-            labelTone="text-amber-700"
+            tone="amber"
+            highlight={pendingCount > 0}
           />
-          <SummaryCard
+          <StatCard
             label="Achieved"
             value={achievedCount}
             note="100% or above reached"
             icon={<Award className="h-5 w-5" />}
-            tone="border-emerald-100 bg-emerald-50 text-emerald-600"
-            labelTone="text-emerald-700"
+            tone="emerald"
           />
         </div>
 
@@ -1423,8 +1394,14 @@ export default function TargetVsActualPage() {
                         <strong className="text-slate-900">
                           {proj.costPerResult !== null
                             ? `${npr(proj.costPerResult)} per ${proj.costUnit}`
-                            : "No approved result yet"}
+                            : "N/A"}
                         </strong>
+                        {proj.budgetedCostPerUnit !== null && (
+                          <span className="text-slate-500">
+                            {" "}
+                            · Budgeted: {npr(proj.budgetedCostPerUnit)} per {proj.costUnit}
+                          </span>
+                        )}
                         {proj.mainTitle && (
                           <span className="text-slate-400"> (based on {proj.mainTitle})</span>
                         )}

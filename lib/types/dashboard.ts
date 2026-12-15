@@ -15,6 +15,7 @@ export type DashboardProjectRow = {
   budgetUsed: number;
   unit: string;
   costPerResult: number | null;
+  budgetedCostPerUnit?: number | null;
 };
 
 export type RecentFundingRow = {
@@ -55,6 +56,8 @@ export type DashboardData = {
     totalExpenses: number;
     targetAchievement: number;
     pendingApprovals: number;
+    verifiedBeneficiaries?: number;
+    costPerBeneficiary?: number | null;
   };
   funding: {
     recorded: number;

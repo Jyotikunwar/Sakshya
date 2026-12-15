@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -71,10 +72,12 @@ export async function ensureAdminUser(email: string): Promise<AppSessionUser> {
   };
 }
 
-export async function syncAndGetAppUser(): Promise<{
+// Cached per request: the manager layout (RoleGuard) and the page's server action
+// both ask for the same user, so this runs once instead of twice.
+export const syncAndGetAppUser = cache(async (): Promise<{
   user: AppSessionUser | null;
   accessError: AuthAccessError | null;
-}> {
+}> => {
   const cookieStore = await cookies();
   const adminSession = await verifyAdminSessionToken(
     cookieStore.get(ADMIN_COOKIE_NAME)?.value
@@ -217,12 +220,12 @@ export async function syncAndGetAppUser(): Promise<{
     },
     accessError: null,
   };
-}
+});
 
-export async function getCurrentUser(): Promise<AppSessionUser | null> {
+export const getCurrentUser = cache(async (): Promise<AppSessionUser | null> => {
   const { user } = await syncAndGetAppUser();
   return user;
-}
+});
 
 export async function requirePortalRole(
   allowedRoles: readonly AppUserRole[]

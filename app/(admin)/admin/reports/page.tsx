@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import AdminTopBar from "@/components/Admin/AdminTopBar";
+import StatCard from "@/components/StatCard";
 
 // Sample numbers. The real values will come from the database later.
 const monthly = [
@@ -77,39 +78,6 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
-}
-
-function SummaryCard({
-  label,
-  value,
-  note,
-  icon,
-  tone,
-}: {
-  label: string;
-  value: string;
-  note: string;
-  icon: React.ReactNode;
-  tone: string;
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-md">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          {label}
-        </p>
-        <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
-          {value}
-        </p>
-        <p className="mt-0.5 text-xs text-slate-500">{note}</p>
-      </div>
-      <span
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}
-      >
-        {icon}
-      </span>
-    </div>
-  );
 }
 
 function Panel({
@@ -323,33 +291,33 @@ export default function ReportsAnalyticsPage() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
+          <StatCard
             label="Registered organizations"
             value={String(registered)}
             note="Approved, pending and suspended"
             icon={<Building2 className="h-5 w-5" />}
-            tone="bg-blue-100 text-blue-700"
+            tone="blue"
           />
-          <SummaryCard
+          <StatCard
             label={`New in last ${range} months`}
             value={String(newRegistrations)}
             note="New registrations"
             icon={<TrendingUp className="h-5 w-5" />}
-            tone="bg-indigo-100 text-indigo-700"
+            tone="indigo"
           />
-          <SummaryCard
+          <StatCard
             label="Approval rate"
             value={`${approvalRate}%`}
             note="Of decided applications"
             icon={<CheckCircle2 className="h-5 w-5" />}
-            tone="bg-emerald-100 text-emerald-700"
+            tone="emerald"
           />
-          <SummaryCard
+          <StatCard
             label="Active rate"
             value={`${activeRate}%`}
             note="Approved organizations active in 30 days"
             icon={<Activity className="h-5 w-5" />}
-            tone="bg-teal-100 text-teal-700"
+            tone="teal"
           />
         </div>
 

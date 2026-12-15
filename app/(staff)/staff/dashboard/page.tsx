@@ -90,7 +90,7 @@ export default function StaffDashboardPage() {
         subtitle={`Welcome back, ${profile.name}. Track your field assignments, enter actual results, and upload verified evidence.`}
       />
 
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-7">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* ==================================================================== */}
         {/* 1. Welcome + Staff Profile Section                                   */}
         {/* ==================================================================== */}

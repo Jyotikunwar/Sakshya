@@ -111,7 +111,8 @@ export type ProjectInfo = {
   id: string;
   name: string;
   sector: string;
-  spent: number; // sum of APPROVED expenses
+  budget: number;
+  spent: number; // sum of APPROVED expenses (incl. shared costs)
   mainTargetId: string | null;
   start: string; // yyyy-mm-dd
   end: string; // yyyy-mm-dd
@@ -378,32 +379,42 @@ export async function getTargetPageData(): Promise<
 
     const projectIds = projectRows.map((p) => p.id);
 
-    const spentRows =
-      projectIds.length > 0
-        ? await prisma.expense.groupBy({
-            by: ["projectId"],
-            where: { projectId: { in: projectIds }, status: "APPROVED" },
-            _sum: { amount: true },
-          })
-        : [];
-    const spentByProject = new Map(
-      spentRows.map((r) => [r.projectId, Number(r._sum.amount ?? 0)])
-    );
+    // Independent queries run together instead of one after the other.
+    const [spentRows, sharedSpentRows, staffRows] = await Promise.all([
+      prisma.expense.groupBy({
+        by: ["projectId"],
+        where: { projectId: { in: projectIds }, status: "APPROVED" },
+        _sum: { amount: true },
+      }),
+      prisma.sharedCost.groupBy({
+        by: ["projectId"],
+        where: { projectId: { in: projectIds }, status: "APPROVED" },
+        _sum: { amount: true },
+      }),
+      prisma.user.findMany({
+        where: {
+          role: "STAFF",
+          isActive: true,
+          ...staffScope(me),
+        },
+        select: { id: true, name: true, email: true },
+        orderBy: { name: "asc" },
+      }),
+    ]);
 
-    const staffRows = await prisma.user.findMany({
-      where: {
-        role: "STAFF",
-        isActive: true,
-        ...staffScope(me),
-      },
-      select: { id: true, name: true, email: true },
-      orderBy: { name: "asc" },
-    });
+    const spentByProject = new Map<string, number>();
+    for (const r of [...spentRows, ...sharedSpentRows]) {
+      spentByProject.set(
+        r.projectId,
+        (spentByProject.get(r.projectId) ?? 0) + Number(r._sum.amount ?? 0)
+      );
+    }
 
     const projects: ProjectInfo[] = projectRows.map((p) => ({
       id: p.id,
       name: p.name,
       sector: SECTOR_LABEL[p.sector] ?? "Development",
+      budget: Number(p.budget),
       spent: spentByProject.get(p.id) ?? 0,
       mainTargetId: p.mainTargetId,
       start: isoDay(p.startDate),

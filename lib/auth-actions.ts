@@ -19,6 +19,14 @@ export type OAuthProviderId = "google" | "github";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^(?:\+?977)?9[78]\d{8}$/;
+const DONOR_PHONE_RE = /^\+?[\d\s-]{7,18}$/;
+
+function mapDonorType(value?: string): "INDIVIDUAL" | "ORGANIZATION" | "CORPORATE" {
+  const normalized = value?.trim().toUpperCase();
+  if (normalized === "ORGANIZATION") return "ORGANIZATION";
+  if (normalized === "CORPORATE") return "CORPORATE";
+  return "INDIVIDUAL";
+}
 
 function mapOrganizationType(orgType: string): OrganizationType {
   if (orgType.startsWith("INGO")) return "INGO";
@@ -43,6 +51,7 @@ async function createSupabaseAuthUser(input: {
   email: string;
   password: string;
   fullName: string;
+  phone?: string;
   emailRedirectTo: string;
 }): Promise<
   | { ok: true; userId: string | null; autoConfirmed: boolean; hasSession: boolean }
@@ -56,7 +65,10 @@ async function createSupabaseAuthUser(input: {
       email: input.email,
       password: input.password,
       email_confirm: true,
-      user_metadata: { full_name: input.fullName },
+      user_metadata: {
+        full_name: input.fullName,
+        ...(input.phone ? { phone: input.phone } : {}),
+      },
     });
 
     if (error) {
@@ -80,7 +92,10 @@ async function createSupabaseAuthUser(input: {
     email: input.email,
     password: input.password,
     options: {
-      data: { full_name: input.fullName },
+      data: {
+        full_name: input.fullName,
+        ...(input.phone ? { phone: input.phone } : {}),
+      },
       emailRedirectTo: input.emailRedirectTo,
     },
   });
@@ -197,10 +212,18 @@ export async function signInWithPasswordAction(input: {
 export async function signUpWithPasswordAction(input: {
   name: string;
   email: string;
+  phone: string;
+  donorType?: string;
+  organizationName?: string;
+  address?: string;
   password: string;
 }): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
+  const phone = input.phone.replace(/[\s-]/g, "");
+  const donorType = mapDonorType(input.donorType);
+  const organizationName = input.organizationName?.trim() || null;
+  const address = input.address?.trim() || null;
   const password = input.password;
 
   if (!name) {
@@ -208,6 +231,12 @@ export async function signUpWithPasswordAction(input: {
   }
   if (!EMAIL_RE.test(email)) {
     return { ok: false, error: "Enter a valid email address." };
+  }
+  if (!phone || !DONOR_PHONE_RE.test(phone)) {
+    return { ok: false, error: "Enter a valid phone number." };
+  }
+  if (donorType !== "INDIVIDUAL" && !organizationName) {
+    return { ok: false, error: "Enter your organization or institution name." };
   }
   if (password.length < 6) {
     return { ok: false, error: "Password must be at least 6 characters." };
@@ -217,6 +246,14 @@ export async function signUpWithPasswordAction(input: {
     return { ok: false, error: getAuthErrorMessage("Configuration") };
   }
 
+  const existingUser = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  if (existingUser) {
+    return { ok: false, error: "An account with this email already exists. Try signing in." };
+  }
+
   const origin = await getRequestOrigin();
   const callbackUrl = new URL("/auth/callback", origin);
 
@@ -224,11 +261,77 @@ export async function signUpWithPasswordAction(input: {
     email,
     password,
     fullName: name,
+    phone,
     emailRedirectTo: callbackUrl.toString(),
   });
 
   if (!created.ok) {
     return { ok: false, error: created.error };
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const dbUser = await tx.user.create({
+        data: {
+          supabaseId: created.userId,
+          name,
+          email,
+          phone,
+          location: address,
+          role: "DONOR",
+          isActive: true,
+          mustChangePassword: false,
+          emailVerified: created.autoConfirmed ? new Date() : null,
+        },
+        select: { id: true },
+      });
+
+      const unlinkedDonor = await tx.donor.findFirst({
+        where: {
+          email: { equals: email, mode: "insensitive" },
+          users: { none: {} },
+        },
+        select: { id: true, phone: true, address: true, organizationName: true },
+      });
+
+      if (unlinkedDonor) {
+        await tx.donor.update({
+          where: { id: unlinkedDonor.id },
+          data: {
+            phone: unlinkedDonor.phone ?? phone,
+            address: unlinkedDonor.address ?? address,
+            organizationName: unlinkedDonor.organizationName ?? organizationName,
+          },
+        });
+        await tx.donorUser.create({
+          data: { donorId: unlinkedDonor.id, userId: dbUser.id },
+        });
+      } else {
+        const donor = await tx.donor.create({
+          data: {
+            type: donorType,
+            name: organizationName ?? name,
+            email,
+            phone,
+            address,
+            organizationName,
+            contactPerson: name,
+          },
+          select: { id: true },
+        });
+        await tx.donorUser.create({
+          data: { donorId: donor.id, userId: dbUser.id },
+        });
+      }
+    });
+  } catch (err) {
+    if (created.userId) {
+      const adminClient = createAdminClient();
+      if (adminClient) {
+        await adminClient.auth.admin.deleteUser(created.userId);
+      }
+    }
+    throw err;
   }
 
   const supabase = await createClient();

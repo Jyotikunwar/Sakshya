@@ -17,6 +17,7 @@ import type {
   ManagerProjectStatus,
   UpdateProjectInput,
 } from "@/lib/types/manager-projects";
+import type { Project, ProjectCategory } from "@/lib/projects-data";
 
 const sectorToCategory: Record<ProjectSector, ManagerProjectCategory> = {
   EDUCATION: "Education & Literacy",
@@ -39,6 +40,23 @@ const categoryToSector: Record<ManagerProjectCategory, ProjectSector> = {
   "Gender Equality": "GENDER_EQUALITY",
   Other: "OTHER",
 };
+
+// The detail page uses a smaller set of category labels than the project form.
+function toProjectCategory(sector: ProjectSector): ProjectCategory {
+  switch (sector) {
+    case "HEALTH":
+      return "Health & Nutrition";
+    case "LIVELIHOOD":
+      return "Skills & Livelihood";
+    case "WASH":
+      return "Water & Sanitation";
+    case "AGRICULTURE":
+    case "ENVIRONMENT":
+      return "Climate & Agriculture";
+    default:
+      return "Education & Literacy";
+  }
+}
 
 function dbStatusToUi(status: ProjectStatus): ManagerProjectStatus {
   if (status === "COMPLETED") return "Completed";
@@ -212,6 +230,292 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* One project, with everything its detail page shows                  */
+/* ------------------------------------------------------------------ */
+
+export type ProjectEvidenceDoc = {
+  id: string;
+  title: string;
+  fileName: string;
+  fileType: "Photo" | "PDF Document" | "Attendance Sheet" | "Spreadsheet" | "Voucher / Bill";
+  fileSize: string;
+  url: string;
+  projectName: string;
+  activityCode: string;
+  activityTitle: string;
+  uploadedBy: string;
+  uploadedDate: string;
+  status: "Confirmed" | "Pending Review" | "Rejected";
+  description: string;
+};
+
+export type ManagerProjectDetail = {
+  project: Project;
+  fieldEvidence: ProjectEvidenceDoc[];
+};
+
+export type ProjectDetailResult =
+  | { ok: true; data: ManagerProjectDetail }
+  | { ok: false; error: string };
+
+const fmtDay = (d: Date | null) =>
+  d
+    ? d.toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "Asia/Kathmandu",
+      })
+    : "Not set";
+
+function fileLabel(url: string): string {
+  try {
+    const parts = new URL(url).pathname.split("/").filter(Boolean);
+    return decodeURIComponent(parts.pop() ?? "file").replace(/^[0-9a-f-]{36}-/, "");
+  } catch {
+    const parts = url.split("?")[0].split("/").filter(Boolean);
+    return parts.pop() ?? "file";
+  }
+}
+
+function evidenceFileType(url: string, type: string): ProjectEvidenceDoc["fileType"] {
+  if (type === "RECEIPT") return "Voucher / Bill";
+  const ext = url.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
+  if (["jpg", "jpeg", "png", "webp", "gif", "heic"].includes(ext)) return "Photo";
+  if (["xls", "xlsx", "csv"].includes(ext)) return "Spreadsheet";
+  return "PDF Document";
+}
+
+export async function getManagerProjectDetail(
+  projectId: string
+): Promise<ProjectDetailResult> {
+  try {
+    const manager = await requireManager();
+    const { organizationId } = manager;
+    const wanted = String(projectId ?? "").trim();
+    if (!wanted) return { ok: false, error: "Project not found." };
+
+    const row = await prisma.project.findFirst({
+      where: {
+        organizationId,
+        OR: [{ id: wanted }, { code: wanted.toUpperCase() }],
+      },
+      include: {
+        createdBy: { select: { name: true, email: true } },
+        members: {
+          orderBy: { assignedAt: "asc" },
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+              },
+            },
+          },
+        },
+        targets: {
+          where: { status: { not: "CANCELLED" } },
+          orderBy: { createdAt: "asc" },
+          include: {
+            updates: {
+              where: { status: "VERIFIED" },
+              select: { actualValue: true },
+            },
+          },
+        },
+        activities: {
+          orderBy: { createdAt: "asc" },
+          include: {
+            assignedTo: { select: { name: true, email: true } },
+          },
+        },
+      },
+    });
+
+    if (!row) {
+      return { ok: false, error: "This project was not found in your organization." };
+    }
+
+    const [fundingRows, expenseRows, documentRows, evidenceRows] = await Promise.all([
+      prisma.fundingRecord.findMany({
+        where: { projectId: row.id },
+        orderBy: { createdAt: "desc" },
+        include: { donor: { select: { name: true, organizationName: true } } },
+      }),
+      prisma.expense.findMany({
+        where: { projectId: row.id, status: { not: "WITHDRAWN" } },
+        orderBy: { expenseDate: "desc" },
+        include: { createdBy: { select: { name: true, email: true } } },
+      }),
+      prisma.projectDocument.findMany({
+        where: { projectId: row.id },
+        orderBy: { createdAt: "desc" },
+        include: { uploadedBy: { select: { name: true, email: true } } },
+      }),
+      prisma.evidence.findMany({
+        where: {
+          OR: [
+            { activity: { projectId: row.id } },
+            { target: { projectId: row.id } },
+            { activityUpdate: { activity: { projectId: row.id } } },
+            { targetUpdate: { target: { projectId: row.id } } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        include: {
+          activity: { select: { code: true, title: true } },
+          activityUpdate: {
+            select: { activity: { select: { code: true, title: true } } },
+          },
+          uploadedBy: { select: { name: true, email: true } },
+        },
+      }),
+    ]);
+
+    const goals = row.targets.map((t) => {
+      const actual = t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0);
+      return { target: Number(t.targetValue), actual };
+    });
+    const ratioSum = goals.reduce(
+      (sum, g) => sum + (g.target > 0 ? Math.min(1, g.actual / g.target) : 0),
+      0
+    );
+    const progress = goals.length
+      ? Math.round((ratioSum / goals.length) * 100)
+      : row.status === "COMPLETED"
+        ? 100
+        : 0;
+
+    const spent = expenseRows
+      .filter((e) => e.status === "APPROVED")
+      .reduce((sum, e) => sum + Number(e.amount), 0);
+
+    const leadMember = row.members[0]?.user ?? row.createdBy;
+    const projectName = row.name;
+
+    const project: Project = {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      description: row.description ?? "No description recorded for this project.",
+      category: toProjectCategory(row.sector),
+      location: row.location ?? row.district ?? "—",
+      province: row.province ?? "—",
+      budget: Number(row.budget),
+      spent,
+      progress,
+      status: dbStatusToUi(row.status),
+      startDate: fmtDay(row.startDate),
+      endDate: fmtDay(row.endDate),
+      projectManager: leadMember?.name?.trim() || leadMember?.email || "—",
+      targetBeneficiaries: goals[0]?.target ?? 0,
+      targets: row.targets.map((t) => {
+        const actual = t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0);
+        const target = Number(t.targetValue);
+        const overdue = t.deadline ? t.deadline.getTime() < Date.now() : false;
+        return {
+          id: t.id,
+          indicator: t.title,
+          target,
+          actual,
+          unit: t.unit,
+          status:
+            target > 0 && actual >= target
+              ? "Achieved"
+              : overdue
+                ? "Behind"
+                : "On Track",
+        };
+      }),
+      activities: row.activities.map((a) => ({
+        id: a.id,
+        code: a.code,
+        title: a.title,
+        assignedStaff: a.assignedTo?.name ?? a.assignedTo?.email ?? "Unassigned",
+        dueDate: fmtDay(a.endDate),
+        progress:
+          a.status === "COMPLETED" || a.status === "VERIFIED"
+            ? 100
+            : a.status === "IN_PROGRESS" || a.status === "PENDING_REVIEW"
+              ? 50
+              : 0,
+        status:
+          a.status === "COMPLETED" || a.status === "VERIFIED"
+            ? "Completed"
+            : a.status === "IN_PROGRESS" || a.status === "PENDING_REVIEW"
+              ? "In Progress"
+              : "Pending",
+      })),
+      funding: fundingRows.map((f) => ({
+        id: f.id,
+        donor: f.donor.organizationName ?? f.donor.name,
+        pledgedAmount: Number(f.amount),
+        receivedAmount: f.status === "CONFIRMED" ? Number(f.amount) : 0,
+        status: f.status === "CONFIRMED" ? "Verified" : "Pending",
+        date: fmtDay(f.receivedDate ?? f.createdAt),
+        agreementDoc: f.paymentProofName ?? "No proof uploaded",
+      })),
+      expenses: expenseRows.map((e) => ({
+        id: e.id,
+        code: e.referenceNo,
+        title: e.title,
+        category: e.category,
+        amount: Number(e.amount),
+        date: fmtDay(e.expenseDate),
+        submittedBy: e.createdBy.name ?? e.createdBy.email,
+        status: e.status === "APPROVED" ? "Approved" : "Pending",
+      })),
+      team: row.members.map((m) => ({
+        id: m.user.id,
+        name: m.user.name ?? m.user.email,
+        role: m.role ?? "Team member",
+        email: m.user.email,
+        phone: m.user.phone ?? "",
+      })),
+      documents: documentRows.map((d) => ({
+        id: d.id,
+        title: d.name,
+        category: d.type.replaceAll("_", " "),
+        fileName: fileLabel(d.fileUrl),
+        size: "Stored file",
+        date: fmtDay(d.createdAt),
+      })),
+    };
+
+    const fieldEvidence: ProjectEvidenceDoc[] = evidenceRows.map((e) => {
+      const activity = e.activity ?? e.activityUpdate?.activity ?? null;
+      return {
+        id: e.id,
+        title: e.title,
+        fileName: fileLabel(e.fileUrl),
+        fileType: evidenceFileType(e.fileUrl, e.type),
+        fileSize: "",
+        url: e.fileUrl,
+        projectName,
+        activityCode: activity?.code ?? "Project",
+        activityTitle: activity?.title ?? "Project wide",
+        uploadedBy: e.uploadedBy.name ?? e.uploadedBy.email,
+        uploadedDate: fmtDay(e.createdAt),
+        status:
+          e.status === "VERIFIED"
+            ? "Confirmed"
+            : e.status === "REJECTED"
+              ? "Rejected"
+              : "Pending Review",
+        description: e.description ?? e.title,
+      };
+    });
+
+    return { ok: true, data: { project, fieldEvidence } };
+  } catch (e) {
+    console.error("getManagerProjectDetail", e);
+    return { ok: false, error: "Could not load this project. Please try again." };
+  }
+}
+
 export async function createManagerProjectAction(
   input: CreateProjectInput
 ): Promise<{ ok: true; data: ManagerProjectsPageData } | { ok: false; error: string }> {
@@ -342,10 +646,44 @@ export async function updateManagerProjectAction(
 
   const existing = await prisma.project.findFirst({
     where: { id: input.id, organizationId },
-    select: { id: true, code: true },
+    select: { id: true, code: true, budget: true, allocatedBudget: true },
   });
   if (!existing) {
     return { ok: false, error: "Project not found in your organization." };
+  }
+
+  const [approvedExpenseAgg, activityAgg] = await Promise.all([
+    prisma.expense.aggregate({
+      where: { projectId: existing.id, status: "APPROVED" },
+      _sum: { amount: true },
+    }),
+    prisma.activity.aggregate({
+      where: { projectId: existing.id },
+      _sum: { allocatedBudget: true },
+    }),
+  ]);
+  const approvedSpend = Number(approvedExpenseAgg._sum.amount ?? 0);
+  const allocatedBudget = Number(existing.allocatedBudget);
+  const activityBudgetSum = Number(activityAgg._sum.allocatedBudget ?? 0);
+  const previousBudget = Number(existing.budget);
+
+  if (budget < approvedSpend) {
+    return {
+      ok: false,
+      error: `Project budget cannot be reduced below already approved expenses (NPR ${approvedSpend.toLocaleString("en-IN")}).`,
+    };
+  }
+  if (budget < allocatedBudget) {
+    return {
+      ok: false,
+      error: `Project budget cannot be less than confirmed funding already allocated to this project (NPR ${allocatedBudget.toLocaleString("en-IN")}).`,
+    };
+  }
+  if (budget < activityBudgetSum) {
+    return {
+      ok: false,
+      error: `Project budget cannot be less than activity budgets already allocated (NPR ${activityBudgetSum.toLocaleString("en-IN")}).`,
+    };
   }
 
   await prisma.$transaction(async (tx) => {
@@ -364,10 +702,15 @@ export async function updateManagerProjectAction(
     await tx.auditLog.create({
       data: {
         userId: manager.id,
-        action: "Project updated",
+        action: previousBudget !== budget ? "Project budget updated" : "Project updated",
         module: "PROJECT",
         recordId: existing.id,
-        details: `${existing.code} · ${name}`,
+        details: JSON.stringify({
+          projectCode: existing.code,
+          projectName: name,
+          previousBudget,
+          newBudget: budget,
+        }),
       },
     });
   });

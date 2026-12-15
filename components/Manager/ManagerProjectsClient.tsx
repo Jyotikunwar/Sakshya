@@ -27,6 +27,7 @@ import {
   Loader2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
 import { markManagerNotificationsReadAction } from "@/app/actions/manager/dashboard";
 import {
   createManagerProjectAction,
@@ -803,67 +804,35 @@ export default function ManagerProjectsClient({
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
         {/* 4 Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Total Projects
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {totalProjects}
-              </span>
-              <span className="text-xs text-slate-400">Active organization portfolio</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <FolderKanban className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">
-                Ongoing
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {ongoingProjects}
-              </span>
-              <span className="text-xs text-emerald-600 font-medium">Active in execution</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <CheckCircle2 className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-blue-700 uppercase tracking-wide">
-                Completed
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {completedProjects}
-              </span>
-              <span className="text-xs text-blue-600 font-medium">Goals verified &amp; closed</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 border border-blue-100">
-              <CheckCircle2 className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-rose-700 uppercase tracking-wide">
-                Delayed
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {delayedProjects}
-              </span>
-              <span className="text-xs text-rose-600 font-medium">
-                Awaiting attention &amp; resources
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-              <Clock className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Total Projects"
+            value={totalProjects}
+            note="Active organization portfolio"
+            icon={<FolderKanban className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Ongoing"
+            value={ongoingProjects}
+            note="Active in execution"
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Completed"
+            value={completedProjects}
+            note="Goals verified & closed"
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Delayed"
+            value={delayedProjects}
+            note="Awaiting attention & resources"
+            icon={<Clock className="h-5 w-5" />}
+            tone="rose"
+            danger={delayedProjects > 0}
+          />
         </div>
 
         {/* Toolbar */}

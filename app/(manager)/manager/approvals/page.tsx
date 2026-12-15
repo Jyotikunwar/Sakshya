@@ -19,6 +19,8 @@ import {
   ArrowRight,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import StatCard from "@/components/StatCard";
+import { npr } from "@/lib/format";
 
 export type ApprovalType =
   | "Expense Approval"
@@ -170,8 +172,6 @@ const statusStyles: Record<ApprovalStatus, { badge: string; dot: string }> = {
   Rejected: { badge: "bg-rose-50 text-rose-700 border-rose-200/60", dot: "bg-rose-500" },
 };
 
-const npr = (v: number) => `NPR ${v.toLocaleString("en-IN")}`;
-
 export default function ApprovalsPage() {
   const statusFilterId = useId();
   const typeFilterId = useId();
@@ -282,56 +282,38 @@ export default function ApprovalsPage() {
         onSearch={setSearchQuery}
       />
 
-      <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Top 4 Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Card 1: Pending Approvals */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/20 p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">Pending Approvals</span>
-              <span className="text-2xl sm:text-3xl font-bold text-amber-900 tracking-tight">{pendingCount}</span>
-              <span className="text-xs text-amber-700 font-medium">Awaiting your authorization</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 border border-amber-200">
-              <Clock className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 2: Approved Requests */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Approved Items</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{approvedCount}</span>
-              <span className="text-xs text-emerald-600 font-medium">Clearance granted</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <CheckCircle2 className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 3: Rejected */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Rejected Items</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{rejectedCount}</span>
-              <span className="text-xs text-rose-500 font-medium">Returned with notes</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-              <XCircle className="h-5 w-5" />
-            </span>
-          </div>
-
-          {/* Card 4: Total Requests */}
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-sm">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Submissions</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{totalCount}</span>
-              <span className="text-xs text-slate-400">All-time decision trail</span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Layers className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Pending Approvals"
+            value={pendingCount}
+            note="Awaiting your authorization"
+            icon={<Clock className="h-5 w-5" />}
+            tone="amber"
+            highlight={pendingCount > 0}
+          />
+          <StatCard
+            label="Approved Items"
+            value={approvedCount}
+            note="Clearance granted"
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Rejected Items"
+            value={rejectedCount}
+            note="Returned with notes"
+            icon={<XCircle className="h-5 w-5" />}
+            tone="rose"
+          />
+          <StatCard
+            label="Total Submissions"
+            value={totalCount}
+            note="All-time decision trail"
+            icon={<Layers className="h-5 w-5" />}
+            tone="blue"
+          />
         </div>
 
         {/* Action Toolbar & Filters */}

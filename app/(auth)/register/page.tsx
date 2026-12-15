@@ -13,12 +13,16 @@
 // - add bot protection (for example a CAPTCHA) and rate limiting on this endpoint
 // - if the email is already registered, do not say so on screen; send that person an email instead
 
-import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { Suspense, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AlertCircle, Building2, Eye, EyeOff, Loader2, UserCheck } from "lucide-react";
 import DonorSignUpBox from "@/components/auth/DonorSignUpBox";
 import { registerOrganizationManagerAction } from "@/lib/auth-actions";
+import {
+  getDistrictsForProvince,
+  NEPAL_PROVINCES,
+} from "@/lib/nepal-locations";
 
 /* ------------------------------------------------------------------ */
 /* Options and rules                                                   */
@@ -32,7 +36,7 @@ const ORG_TYPES = [
   "Other",
 ];
 
-const PROVINCES = ["Koshi", "Madhesh", "Bagmati", "Gandaki", "Lumbini", "Karnali", "Sudurpashchim"];
+const PROVINCES = NEPAL_PROVINCES;
 
 const MAX_UPLOAD_MB = 10;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -167,8 +171,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /* Page                                                                */
 /* ------------------------------------------------------------------ */
 
-export default function RegisterPage() {
+type RegisterMode = "donor" | "organization";
+
+function RegisterCard() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialParam = searchParams.get("type");
+  const initialMode: RegisterMode =
+    initialParam === "organization" || initialParam === "org" ? "organization" : "donor";
+
+  const [mode, setMode] = useState<RegisterMode>(initialMode);
   const formRef = useRef<HTMLFormElement>(null);
 
   const [values, setValues] = useState<Values>({
@@ -263,23 +275,63 @@ export default function RegisterPage() {
   return (
     <div className="w-full max-w-2xl">
       <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
-        <DonorSignUpBox />
-
-        <div className="relative my-6 flex items-center justify-center">
-          <span className="h-px w-full bg-slate-200" />
-          <span className="absolute bg-white px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Or register an organization
-          </span>
+        {/* Account Type Switcher: Donor (Google OAuth + Email) vs Organization (Full Org Form, No Google) */}
+        <div
+          role="tablist"
+          aria-label="Registration account type"
+          className="mb-6 grid grid-cols-2 gap-2 rounded-xl border border-slate-200/90 bg-slate-50 p-1.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "donor"}
+            onClick={() => setMode("donor")}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition cursor-pointer sm:text-sm ${
+              mode === "donor"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-white hover:text-slate-900"
+            }`}
+          >
+            <UserCheck className="h-4 w-4 shrink-0" />
+            <span>Donor</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "organization"}
+            onClick={() => setMode("organization")}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition cursor-pointer sm:text-sm ${
+              mode === "organization"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-white hover:text-slate-900"
+            }`}
+          >
+            <Building2 className="h-4 w-4 shrink-0" />
+            <span>Organization</span>
+          </button>
         </div>
 
-        <h1 id="org-register-form" className="text-xl font-bold text-slate-900 scroll-mt-6">
-          Register your organization
-        </h1>
-        <p className="mt-1 text-sm text-slate-500">
-          All organization details, contact number, registration/document number, certificate, and
-          manager password are required. Your organization will be reviewed by a Platform Admin
-          before you can sign in.
-        </p>
+        {mode === "donor" ? (
+          <div>
+            <DonorSignUpBox />
+
+            <p className="mt-6 border-t border-slate-100 pt-5 text-center text-xs text-slate-500">
+              Already have an account?{" "}
+              <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700">
+                Sign in
+              </Link>
+            </p>
+          </div>
+        ) : (
+          <div>
+            <h1 id="org-register-form" className="text-xl font-bold text-slate-900 scroll-mt-6">
+              Register your organization
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              All organization details, contact number, registration/document number, certificate, and
+              manager password are required. Your organization will be reviewed by a Platform Admin
+              before you can sign in.
+            </p>
 
         {(errorCount > 0 || submitError) && (
           <div
@@ -357,7 +409,22 @@ export default function RegisterPage() {
                 <select
                   {...fp("province")}
                   value={values.province}
-                  onChange={(e) => set("province", e.target.value)}
+                  onChange={(e) => {
+                    const nextProvince = e.target.value;
+                    const validDistricts = getDistrictsForProvince(nextProvince);
+                    setValues((prev) => ({
+                      ...prev,
+                      province: nextProvince,
+                      district: validDistricts.includes(prev.district) ? prev.district : "",
+                    }));
+                    if (errors.province || errors.district) {
+                      setErrors((prev) => ({
+                        ...prev,
+                        province: undefined,
+                        district: undefined,
+                      }));
+                    }
+                  }}
                   className={`${inputCls} cursor-pointer ${border("province")}`}
                 >
                   <option value="">Choose a province</option>
@@ -369,14 +436,33 @@ export default function RegisterPage() {
                 </select>
               </Field>
 
-              <Field name="district" label="District" required error={errors.district}>
-                <input
+              <Field
+                name="district"
+                label="District"
+                required
+                hint={!values.province ? "Select a province to load its districts." : undefined}
+                error={errors.district}
+              >
+                <select
                   {...fp("district")}
-                  type="text"
                   value={values.district}
+                  disabled={!values.province}
                   onChange={(e) => set("district", e.target.value)}
-                  className={`${inputCls} ${border("district")}`}
-                />
+                  className={`${inputCls} ${
+                    values.province
+                      ? "cursor-pointer"
+                      : "cursor-not-allowed bg-slate-50 text-slate-400"
+                  } ${border("district")}`}
+                >
+                  <option value="">
+                    {values.province ? "Choose a district" : "Select a province first"}
+                  </option>
+                  {getDistrictsForProvince(values.province).map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
               </Field>
             </div>
           </Section>
@@ -486,15 +572,7 @@ export default function RegisterPage() {
                 className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600 focus:ring-blue-200"
               />
               <span>
-                I confirm that the details above are correct, and I agree to the{" "}
-                <Link href="/terms" className="font-semibold text-blue-600 hover:text-blue-700">
-                  Terms of Use
-                </Link>{" "}
-                and the{" "}
-                <Link href="/privacy" className="font-semibold text-blue-600 hover:text-blue-700">
-                  Privacy Policy
-                </Link>
-                .
+                I confirm that the details above are correct, and I agree to the platform Terms of Use and Privacy Policy.
               </span>
             </label>
             {errors.agree && (
@@ -520,7 +598,25 @@ export default function RegisterPage() {
             Sign in
           </Link>
         </p>
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="w-full max-w-2xl rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+          <div className="h-11 w-full animate-pulse rounded-xl bg-slate-100" />
+          <div className="mt-6 h-6 w-48 animate-pulse rounded bg-slate-200" />
+          <div className="mt-3 h-10 w-full animate-pulse rounded-xl bg-slate-100" />
+        </div>
+      }
+    >
+      <RegisterCard />
+    </Suspense>
   );
 }

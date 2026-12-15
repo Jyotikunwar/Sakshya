@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
+import StatCard from "@/components/StatCard";
 
 export function PageHeader({
   title,
@@ -75,20 +76,14 @@ export function SummaryCard({
   tint?: "amber";
 }) {
   return (
-    <div
-      className={`flex items-start justify-between gap-3 rounded-2xl border p-5 shadow-xs transition hover:shadow-md ${
-        tint === "amber" ? "border-amber-300 bg-amber-50/60" : "border-slate-200/80 bg-white"
-      }`}
-    >
-      <div className="min-w-0">
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-        <p className="mt-1 truncate text-2xl font-bold tracking-tight text-slate-900">{value}</p>
-        <p className="mt-0.5 text-xs text-slate-500">{note}</p>
-      </div>
-      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}>
-        {icon}
-      </span>
-    </div>
+    <StatCard
+      label={label}
+      value={value}
+      note={note}
+      icon={icon}
+      tone={tone}
+      highlight={tint === "amber"}
+    />
   );
 }
 

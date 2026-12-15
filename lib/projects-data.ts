@@ -451,4 +451,4 @@ export const initialProjects: Project[] = [
   },
 ];
 
-export const npr = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
+export { npr } from "@/lib/format";

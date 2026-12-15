@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useState } from "react";
 import { Wallet, Landmark, TrendingUp, PiggyBank, Clock } from "lucide-react";
+import StatCard from "@/components/StatCard";
+import { npr as formatNPR } from "@/lib/format";
 import { getFinanceExpensesData } from "@/app/actions/finance/expenses";
 import type {
   FinanceExpense,
@@ -21,6 +23,9 @@ type TableRow = {
   approved: number;
   pending: number;
   isShared: boolean;
+  unitLabel?: string | null;
+  budgetedCostPerUnit?: number | null;
+  actualCostPerUnit?: number | null;
 };
 
 type BudgetRow = {
@@ -45,10 +50,6 @@ const formatDate = (iso: string) =>
   });
 
 const fmt = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
-const formatNPR = (n: number) =>
-  `${n < 0 ? "-" : ""}NPR ${Math.abs(n).toLocaleString("en-IN", {
-    maximumFractionDigits: Math.abs(n) < 100 ? 2 : 0,
-  })}`;
 
 const pctOf = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0);
 const pct = (n: number, d: number) => pctOf(n, d).toFixed(1);
@@ -320,10 +321,10 @@ export default function BudgetVsExpensePage() {
   }, []);
 
   if (loading) {
-    return <main className="p-8 text-sm text-slate-500">Loading budget vs expenses…</main>;
+    return <main className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8 text-sm text-slate-500">Loading budget vs expenses…</main>;
   }
   if (loadError) {
-    return <main className="p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
+    return <main className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
   }
 
   const projects =
@@ -383,9 +384,12 @@ export default function BudgetVsExpensePage() {
         title: a.title,
         projectName: p.name,
         planned: a.allocatedBudget,
-        approved: sumAmount(list.filter(isApproved)),
+        approved: a.approvedExpenses,
         pending: sumNew(list.filter(isPending)),
         isShared: false,
+        unitLabel: a.unitLabel ?? null,
+        budgetedCostPerUnit: a.budgetedCostPerUnit ?? null,
+        actualCostPerUnit: a.actualCostPerUnit ?? null,
       };
     });
     const sharedList = scoped.filter((e) => e.projectId === p.id && e.activityId === null);
@@ -422,7 +426,7 @@ export default function BudgetVsExpensePage() {
         </p>
       </header>
 
-      <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <label htmlFor={projectFilterId} className="text-xs font-semibold text-slate-500">
             Project:
@@ -443,87 +447,35 @@ export default function BudgetVsExpensePage() {
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Allocated Budget
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {formatNPR(allocatedBudgetTotal)}
-              </span>
-              <span className="text-xs text-slate-400">
-                {projects.length} project{projects.length === 1 ? "" : "s"}
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
-              <Wallet className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Confirmed Funding
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {formatNPR(confirmedScope)}
-              </span>
-              <span className="text-xs text-slate-400">
-                Unallocated: {formatNPR(Math.max(0, confirmedScope - allocatedBudgetTotal))}
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600 border border-violet-100">
-              <Landmark className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Approved Expenses
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {formatNPR(approvedTotal)}
-              </span>
-              <span className="text-xs text-emerald-600 font-medium">
-                {pct(approvedTotal, allocatedBudgetTotal)}% of allocated budget
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <TrendingUp className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex min-w-0 flex-col gap-3">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Remaining
-              </span>
-              <div>
-                <span className="text-[11px] font-semibold text-slate-600">Remaining allocated budget</span>
-                <p
-                  className={`text-lg font-bold tracking-tight ${
-                    remainingBudget < 0 ? "text-rose-600" : "text-slate-900"
-                  }`}
-                >
-                  {formatNPR(remainingBudget)}
-                </p>
-              </div>
-              <div>
-                <span className="text-[11px] font-semibold text-slate-600">Confirmed funding minus spending</span>
-                <p
-                  className={`text-lg font-bold tracking-tight ${
-                    remainingFunding < 0 ? "text-rose-600" : "text-slate-900"
-                  }`}
-                >
-                  {formatNPR(remainingFunding)}
-                </p>
-              </div>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-600 border border-slate-200">
-              <PiggyBank className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Allocated Budget"
+            value={formatNPR(allocatedBudgetTotal)}
+            note={`${projects.length} project${projects.length === 1 ? "" : "s"}`}
+            icon={<Wallet className="h-5 w-5" />}
+            tone="blue"
+          />
+          <StatCard
+            label="Confirmed Funding"
+            value={formatNPR(confirmedScope)}
+            note={`Unallocated: ${formatNPR(Math.max(0, confirmedScope - allocatedBudgetTotal))}`}
+            icon={<Landmark className="h-5 w-5" />}
+            tone="violet"
+          />
+          <StatCard
+            label="Approved Expenses"
+            value={formatNPR(approvedTotal)}
+            note={`${pct(approvedTotal, allocatedBudgetTotal)}% of allocated budget`}
+            icon={<TrendingUp className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Remaining Funding"
+            value={formatNPR(remainingFunding)}
+            note={`Allocated budget left: ${formatNPR(remainingBudget)}`}
+            icon={<PiggyBank className="h-5 w-5" />}
+            tone={remainingFunding < 0 ? "rose" : "slate"}
+            danger={remainingFunding < 0}
+          />
         </div>
 
         {pendingList.length > 0 && (
@@ -634,6 +586,7 @@ export default function BudgetVsExpensePage() {
                   <th className="px-6 py-3.5 text-right">Approved</th>
                   <th className="px-6 py-3.5 text-right">Pending</th>
                   <th className="px-6 py-3.5 text-right">Remaining</th>
+                  <th className="px-6 py-3.5 text-right">Unit Cost (Budg / Act)</th>
                   <th className="px-6 py-3.5">Used</th>
                   <th className="px-6 py-3.5">Status</th>
                 </tr>
@@ -641,7 +594,7 @@ export default function BudgetVsExpensePage() {
               <tbody className="divide-y divide-slate-100">
                 {tableRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
+                    <td colSpan={8} className="px-6 py-12 text-center text-slate-500">
                       No activities for this project yet.
                     </td>
                   </tr>
@@ -679,6 +632,20 @@ export default function BudgetVsExpensePage() {
                         </td>
                         <td className={`px-6 py-4 text-right text-xs whitespace-nowrap ${over ? "font-semibold text-rose-600" : "text-slate-700"}`}>
                           {over ? `Over by ${formatNPR(r.approved - Math.max(r.planned, 0))}` : formatNPR(remaining)}
+                        </td>
+                        <td className="px-6 py-4 text-right text-[11px] whitespace-nowrap text-slate-600">
+                          {r.isShared ? (
+                            <span className="text-slate-400">—</span>
+                          ) : (
+                            <div>
+                              <div>
+                                Budg: {r.budgetedCostPerUnit != null ? formatNPR(r.budgetedCostPerUnit) : "N/A"}
+                              </div>
+                              <div className="font-semibold text-slate-900">
+                                Act: {r.actualCostPerUnit != null ? `${formatNPR(r.actualCostPerUnit)}${r.unitLabel ? ` / ${r.unitLabel}` : ""}` : "N/A"}
+                              </div>
+                            </div>
+                          )}
                         </td>
                         <td className="px-6 py-4">
                           {!hasBudget ? (

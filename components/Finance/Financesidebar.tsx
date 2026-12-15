@@ -55,7 +55,7 @@ const menuGroups: MenuGroup[] = [
 ];
 
 export default function FinanceSidebar({
-  rejectedCount = 2,
+  rejectedCount = 0,
 }: {
   rejectedCount?: number;
 }) {

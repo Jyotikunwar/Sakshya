@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
+import StatCard from "@/components/StatCard";
+import { npr as formatNPR } from "@/lib/format";
 import {
   Clock,
   CheckCircle2,
@@ -37,9 +39,6 @@ const formatDate = (iso: string) =>
 
 const daysBetween = (fromIso: string, toIso: string) =>
   Math.round((parseISO(toIso).getTime() - parseISO(fromIso).getTime()) / 86_400_000);
-
-const formatNPR = (n: number) =>
-  `NPR ${n.toLocaleString("en-IN", { maximumFractionDigits: n < 100 ? 2 : 0 })}`;
 
 const sumAmount = (list: DonorFunding[]) => list.reduce((s, f) => s + f.amount, 0);
 
@@ -511,82 +510,43 @@ export default function DonorConfirmationsClient({
         </p>
       </header>
 
-      <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Waiting for My Confirmation
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {pending.length}
-              </span>
-              <span
-                className={`text-xs ${
-                  pending.length > 0 ? "text-amber-600 font-medium" : "text-slate-400"
-                }`}
-              >
-                {pending.length > 0 ? formatNPR(sumAmount(pending)) : "Nothing is waiting"}
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-              <Clock className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Confirmed
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {confirmed.length}
-              </span>
-              <span className="text-xs text-emerald-600 font-medium">
-                {formatNPR(sumAmount(confirmed))} counted as funding
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-              <CheckCircle2 className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Disputed
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {disputed.length}
-              </span>
-              <span className="text-xs text-rose-500 font-medium">
-                {disputed.length > 0
-                  ? `${formatNPR(sumAmount(disputed))} waiting for correction`
-                  : "None"}
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-              <AlertCircle className="h-5 w-5" />
-            </span>
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                Total Recorded
-              </span>
-              <span className="text-2xl font-bold text-slate-900 tracking-tight">
-                {funding.length}
-              </span>
-              <span className="text-xs text-slate-400">
-                {formatNPR(sumAmount(funding))} recorded for you
-              </span>
-            </div>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-600 border border-slate-200">
-              <ListChecks className="h-5 w-5" />
-            </span>
-          </div>
+          <StatCard
+            label="Waiting for My Confirmation"
+            value={pending.length}
+            note={pending.length > 0 ? formatNPR(sumAmount(pending)) : "Nothing is waiting"}
+            icon={<Clock className="h-5 w-5" />}
+            tone="amber"
+            highlight={pending.length > 0}
+          />
+          <StatCard
+            label="Confirmed"
+            value={confirmed.length}
+            note={`${formatNPR(sumAmount(confirmed))} counted as funding`}
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            tone="emerald"
+          />
+          <StatCard
+            label="Disputed"
+            value={disputed.length}
+            note={
+              disputed.length > 0
+                ? `${formatNPR(sumAmount(disputed))} waiting for correction`
+                : "None"
+            }
+            icon={<AlertCircle className="h-5 w-5" />}
+            tone="rose"
+            danger={disputed.length > 0}
+          />
+          <StatCard
+            label="Total Recorded"
+            value={funding.length}
+            note={`${formatNPR(sumAmount(funding))} recorded for you`}
+            icon={<ListChecks className="h-5 w-5" />}
+            tone="slate"
+          />
         </div>
 
         {/* Toolbar */}

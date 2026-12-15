@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { getCurrentDonor } from "@/lib/donor-auth";
 import { computeProjectProgress } from "@/lib/target-metrics";
+import { computeCostPerResult } from "@/lib/budget-metrics";
 import {
   ExpenseStatus,
   FundingStatus,
@@ -29,6 +30,7 @@ export type DonorDashboardProject = {
   confirmedAllDonors: number; // aggregate project total only
   approvedSpending: number;
   progress: number; // 0-100, VERIFIED results only
+  cost?: { amount: number; unit: string } | null;
 };
 
 export type DonorDashboardFunding = {
@@ -157,10 +159,14 @@ export async function getDonorDashboardData(): Promise<DonorDashboardData> {
           startDate: true,
           endDate: true,
           budget: true,
+          mainTargetId: true,
           organization: { select: { name: true } },
           targets: {
             where: { status: { not: TargetStatus.CANCELLED } },
+            orderBy: { createdAt: "asc" },
             select: {
+              id: true,
+              unit: true,
               weight: true,
               targetValue: true,
               updates: {
@@ -215,16 +221,27 @@ export async function getDonorDashboardData(): Promise<DonorDashboardData> {
   }
 
   const projects: DonorDashboardProject[] = projectRows.map((p) => {
-    const progress = computeProjectProgress(
-      p.targets.map((t) => ({
-        weight: t.weight,
-        targetValue: Number(t.targetValue),
-        verifiedActual: t.updates.reduce(
-          (sum, u) => sum + Number(u.actualValue),
-          0
-        ),
-      }))
-    );
+    const targetViews = p.targets.map((t) => ({
+      id: t.id,
+      unit: t.unit,
+      weight: t.weight,
+      targetValue: Number(t.targetValue),
+      verifiedActual: t.updates.reduce(
+        (sum, u) => sum + Number(u.actualValue),
+        0
+      ),
+    }));
+    const progress = computeProjectProgress(targetViews);
+    const approvedSpending = spentByProj.get(p.id) ?? 0;
+    const mainTarget =
+      (p.mainTargetId
+        ? targetViews.find((t) => t.id === p.mainTargetId)
+        : undefined) ??
+      targetViews[0] ??
+      null;
+    const costAmount = mainTarget
+      ? computeCostPerResult(approvedSpending, mainTarget.verifiedActual)
+      : null;
 
     return {
       id: p.id,
@@ -235,8 +252,12 @@ export async function getDonorDashboardData(): Promise<DonorDashboardData> {
       end: p.endDate.toISOString().slice(0, 10),
       budget: Number(p.budget),
       confirmedAllDonors: confirmedByProj.get(p.id) ?? 0,
-      approvedSpending: spentByProj.get(p.id) ?? 0,
+      approvedSpending,
       progress,
+      cost:
+        costAmount !== null && mainTarget
+          ? { amount: costAmount, unit: mainTarget.unit }
+          : null,
     };
   });
 

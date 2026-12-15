@@ -1,7 +1,9 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import StatCard from "@/components/StatCard";
+import { npr as formatNPR } from "@/lib/format";
 import {
   FileBarChart,
   Wallet,
@@ -14,7 +16,15 @@ import {
   Filter,
   FileText,
   ArrowUpRight,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
+import {
+  getFinanceReportsData,
+  type FinanceReportExpense,
+  type FinanceReportProject,
+  type FinanceReportSharedCost,
+} from "@/app/actions/finance/reports";
 
 type ReportType =
   | "Financial Summary"
@@ -22,147 +32,6 @@ type ReportType =
   | "Funding Report"
   | "Expense Report"
   | "Shared Cost Report";
-
-type Project = {
-  name: string;
-  budget: number;
-  confirmedFunding: number;
-  approvedExpenses: number;
-  recordedFunding: number;
-  awaitingFunding: number;
-  disputedFunding: number;
-  sharedCosts: number;
-};
-
-const projects: Project[] = [
-  {
-    name: "Rural Student Digital Literacy",
-    budget: 1600000,
-    confirmedFunding: 1400000,
-    approvedExpenses: 385000,
-    recordedFunding: 1650000,
-    awaitingFunding: 250000,
-    disputedFunding: 0,
-    sharedCosts: 45000,
-  },
-  {
-    name: "Community Health & Nutrition Camp",
-    budget: 1600000,
-    confirmedFunding: 1200000,
-    approvedExpenses: 0,
-    recordedFunding: 1200000,
-    awaitingFunding: 0,
-    disputedFunding: 0,
-    sharedCosts: 12000,
-  },
-  {
-    name: "Community Climate Resilient Farming",
-    budget: 1200000,
-    confirmedFunding: 1000000,
-    approvedExpenses: 0,
-    recordedFunding: 1200000,
-    awaitingFunding: 0,
-    disputedFunding: 200000,
-    sharedCosts: 15000,
-  },
-  {
-    name: "Karnali Safe Drinking Water Initiative",
-    budget: 800000,
-    confirmedFunding: 800000,
-    approvedExpenses: 410000,
-    recordedFunding: 800000,
-    awaitingFunding: 0,
-    disputedFunding: 0,
-    sharedCosts: 12000,
-  },
-];
-
-type Expense = {
-  id: string;
-  project: string;
-  category: string;
-  amount: number;
-  date: string;
-  status: "Approved" | "Pending" | "Rejected";
-};
-
-const expenses: Expense[] = [
-  {
-    id: "EXP-101",
-    project: "Rural Student Digital Literacy",
-    category: "Equipment",
-    amount: 200000,
-    date: "2026-02-05",
-    status: "Approved",
-  },
-  {
-    id: "EXP-102",
-    project: "Rural Student Digital Literacy",
-    category: "Training",
-    amount: 185000,
-    date: "2026-02-10",
-    status: "Approved",
-  },
-  {
-    id: "EXP-103",
-    project: "Rural Student Digital Literacy",
-    category: "Equipment",
-    amount: 185000,
-    date: "2026-02-18",
-    status: "Pending",
-  },
-  {
-    id: "EXP-104",
-    project: "Community Health & Nutrition Camp",
-    category: "Training",
-    amount: 45000,
-    date: "2026-02-20",
-    status: "Pending",
-  },
-  {
-    id: "EXP-105",
-    project: "Karnali Safe Drinking Water Initiative",
-    category: "Equipment",
-    amount: 410000,
-    date: "2026-02-15",
-    status: "Approved",
-  },
-];
-
-const sharedCostRecords = [
-  {
-    id: "SHC-001",
-    project: "Community Climate Resilient Farming",
-    category: "Office Internet",
-    amount: 15000,
-    date: "2026-02-01",
-    status: "Approved",
-  },
-  {
-    id: "SHC-002",
-    project: "Rural Student Digital Literacy",
-    category: "Field Transportation",
-    amount: 45000,
-    date: "2026-02-04",
-    status: "Approved",
-  },
-  {
-    id: "SHC-003",
-    project: "Community Health & Nutrition Camp",
-    category: "Office Electricity",
-    amount: 12000,
-    date: "2026-02-06",
-    status: "Approved",
-  },
-  {
-    id: "SHC-004",
-    project: "Rural Student Digital Literacy",
-    category: "Shared Water Expense",
-    amount: 12000,
-    date: "2026-02-12",
-    status: "Pending",
-  },
-];
 
 const reportTypes: ReportType[] = [
   "Financial Summary",
@@ -172,10 +41,6 @@ const reportTypes: ReportType[] = [
   "Shared Cost Report",
 ];
 
-function formatNPR(amount: number) {
-  return `NPR ${amount.toLocaleString("en-IN")}`;
-}
-
 function formatDate(date: string) {
   return new Date(date + "T00:00:00").toLocaleDateString("en-GB", {
     day: "2-digit",
@@ -184,34 +49,15 @@ function formatDate(date: string) {
   });
 }
 
-function SummaryCard({
-  title,
-  value,
-  description,
-  icon,
-  iconClass,
-}: {
-  title: string;
-  value: string;
-  description: string;
-  icon: React.ReactNode;
-  iconClass: string;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-sm text-slate-500">{title}</p>
-          <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
-        </div>
-        <div className={`rounded-lg p-2.5 ${iconClass}`}>{icon}</div>
-      </div>
-      <p className="mt-3 text-xs text-slate-500">{description}</p>
-    </div>
-  );
-}
-
 export default function FinancialReportsPage() {
+  const [projects, setProjects] = useState<FinanceReportProject[]>([]);
+  const [expenses, setExpenses] = useState<FinanceReportExpense[]>([]);
+  const [sharedCostRecords, setSharedCostRecords] = useState<
+    FinanceReportSharedCost[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [reportType, setReportType] =
     useState<ReportType>("Financial Summary");
 
@@ -221,13 +67,32 @@ export default function FinancialReportsPage() {
   const [search, setSearch] = useState("");
   const [generated, setGenerated] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    getFinanceReportsData().then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setProjects(result.data.projects);
+        setExpenses(result.data.expenses);
+        setSharedCostRecords(result.data.sharedCosts);
+        setLoadError(null);
+      } else {
+        setLoadError(result.error);
+      }
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const filteredProjects = useMemo(() => {
     return projects.filter(
       (project) =>
         projectFilter === "All Projects" ||
         project.name === projectFilter
     );
-  }, [projectFilter]);
+  }, [projects, projectFilter]);
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((expense) => {
@@ -253,7 +118,7 @@ export default function FinancialReportsPage() {
         matchesEnd
       );
     });
-  }, [projectFilter, search, startDate, endDate]);
+  }, [expenses, projectFilter, search, startDate, endDate]);
 
   const filteredSharedCosts = useMemo(() => {
     return sharedCostRecords.filter((record) => {
@@ -279,7 +144,7 @@ export default function FinancialReportsPage() {
         matchesEnd
       );
     });
-  }, [projectFilter, search, startDate, endDate]);
+  }, [sharedCostRecords, projectFilter, search, startDate, endDate]);
 
   const totals = useMemo(() => {
     const budget = filteredProjects.reduce(
@@ -359,6 +224,9 @@ export default function FinancialReportsPage() {
         project.budget - project.approvedExpenses,
       remainingConfirmed:
         project.confirmedFunding - project.approvedExpenses,
+      unitLabel: project.unitLabel ?? null,
+      budgetedCostPerUnit: project.budgetedCostPerUnit ?? null,
+      actualCostPerUnit: project.actualCostPerUnit ?? null,
     }));
   }, [
     reportType,
@@ -425,13 +293,38 @@ export default function FinancialReportsPage() {
     .reduce((sum, record) => sum + record.amount, 0);
 
   const chartMax = Math.max(
-    ...filteredProjects.map((project => project.budget)),
+    ...filteredProjects.map((project) => project.budget),
     1
   );
 
+  if (loading) {
+    return (
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
+          <Loader2 className="animate-spin" size={18} />
+          Loading financial reports...
+        </div>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          <AlertCircle className="mt-0.5 shrink-0" size={18} />
+          <div>
+            <p className="font-semibold">Could not load financial reports</p>
+            <p className="mt-1">{loadError}</p>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
+    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+      <div className="w-full space-y-6">
         {/* Header */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
@@ -454,36 +347,34 @@ export default function FinancialReportsPage() {
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
-            title="Total Project Budget"
+          <StatCard
+            label="Total Project Budget"
             value={formatNPR(totals.budget)}
-            description={`${filteredProjects.length} projects`}
+            note={`${filteredProjects.length} projects`}
             icon={<FileBarChart size={20} />}
-            iconClass="bg-blue-50 text-blue-600"
+            tone="blue"
           />
-
-          <SummaryCard
-            title="Confirmed Funding"
+          <StatCard
+            label="Confirmed Funding"
             value={formatNPR(totals.confirmedFunding)}
-            description="Donor-confirmed funding"
+            note="Donor-confirmed funding"
             icon={<Wallet size={20} />}
-            iconClass="bg-green-50 text-green-600"
+            tone="emerald"
           />
-
-          <SummaryCard
-            title="Approved Expenses"
+          <StatCard
+            label="Approved Expenses"
             value={formatNPR(totals.approvedExpenses)}
-            description="PM-approved spending"
+            note="PM-approved spending"
             icon={<Receipt size={20} />}
-            iconClass="bg-purple-50 text-purple-600"
+            tone="purple"
           />
-
-          <SummaryCard
-            title="Remaining Confirmed Funds"
+          <StatCard
+            label="Remaining Confirmed Funds"
             value={formatNPR(totals.remainingConfirmed)}
-            description="Confirmed funding minus approved expenses"
+            note="Confirmed funding minus approved expenses"
             icon={<TrendingUp size={20} />}
-            iconClass="bg-amber-50 text-amber-600"
+            tone={totals.remainingConfirmed < 0 ? "rose" : "amber"}
+            danger={totals.remainingConfirmed < 0}
           />
         </div>
 
@@ -699,6 +590,7 @@ export default function FinancialReportsPage() {
                       <th className="px-5 py-3 font-medium">Confirmed Funding</th>
                       <th className="px-5 py-3 font-medium">Approved Expenses</th>
                       <th className="px-5 py-3 font-medium">Remaining Budget</th>
+                      <th className="px-5 py-3 font-medium">Cost / Unit</th>
                     </>
                   )}
                 </tr>
@@ -754,6 +646,18 @@ export default function FinancialReportsPage() {
                           <td className="px-5 py-4 font-medium text-slate-900">
                             {formatNPR(Number(item.remainingBudget))}
                           </td>
+                          <td className="px-5 py-4 text-xs">
+                            <div className="font-semibold text-slate-900">
+                              {item.actualCostPerUnit != null
+                                ? `${formatNPR(Number(item.actualCostPerUnit))}${item.unitLabel ? ` / ${String(item.unitLabel)}` : ""}`
+                                : "N/A"}
+                            </div>
+                            {item.budgetedCostPerUnit != null && (
+                              <div className="text-[11px] text-slate-400">
+                                Budg: {formatNPR(Number(item.budgetedCostPerUnit))}
+                              </div>
+                            )}
+                          </td>
                         </>
                       )}
                     </tr>
@@ -763,7 +667,7 @@ export default function FinancialReportsPage() {
                 {reportRows.length === 0 && (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={reportType === "Expense Report" || reportType === "Shared Cost Report" ? 6 : 7}
                       className="px-5 py-10 text-center text-slate-500"
                     >
                       No report records found.
@@ -810,6 +714,6 @@ export default function FinancialReportsPage() {
           </p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

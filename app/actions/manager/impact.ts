@@ -2,6 +2,10 @@
 
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  computeBudgetedCostPerUnit,
+  computeCostPerResult,
+} from "@/lib/budget-metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (type-only exports are fine in a "use server" file)           */
@@ -47,6 +51,7 @@ export type ImpactIndicatorRow = {
   lastUpdated: string;
   verifiedBy: string | null;
   costPerResult: number | null; // NPR, only for the project's main target
+  budgetedCostPerUnit?: number | null; // Planned project budget / target units
   evidence: EvidenceItem[];
 };
 
@@ -130,8 +135,14 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
   const organizationId = me.organizationId;
 
   try {
-    const [targets, projects, expenseTotals, pendingUpdates, beneficiarySums] =
-      await Promise.all([
+    const [
+      targets,
+      projects,
+      expenseTotals,
+      sharedCostTotals,
+      pendingUpdates,
+      beneficiarySums,
+    ] = await Promise.all([
         // Each Target is one "indicator" row on the page.
         prisma.target.findMany({
           where: {
@@ -148,7 +159,7 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
             targetValue: true,
             updatedAt: true,
             project: {
-              select: { id: true, name: true, sector: true, mainTargetId: true },
+              select: { id: true, name: true, sector: true, budget: true, mainTargetId: true },
             },
             // Verified actuals (+ their photos/documents)
             updates: {
@@ -186,6 +197,13 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
           _sum: { amount: true },
         }),
 
+        // Approved shared costs per project
+        prisma.sharedCost.groupBy({
+          by: ["projectId"],
+          where: { status: "APPROVED", project: { organizationId } },
+          _sum: { amount: true },
+        }),
+
         // Field-staff submissions still waiting for PM review
         prisma.activityUpdate.findMany({
           where: {
@@ -218,9 +236,12 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
 
     const expensesByProject = new Map<string, number>();
     let totalExpenses = 0;
-    for (const row of expenseTotals) {
+    for (const row of [...expenseTotals, ...sharedCostTotals]) {
       const amount = Number(row._sum.amount ?? 0);
-      expensesByProject.set(row.projectId, amount);
+      expensesByProject.set(
+        row.projectId,
+        (expensesByProject.get(row.projectId) ?? 0) + amount
+      );
       totalExpenses += amount;
     }
 
@@ -255,10 +276,15 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
 
       const latest = t.updates[0];
       const projectExpenses = expensesByProject.get(t.project.id) ?? 0;
+      const projectBudget = Number(t.project.budget ?? 0);
       // Cost per result only makes sense for the project's main target.
       const costPerResult =
-        t.project.mainTargetId === t.id && verifiedActual > 0 && projectExpenses > 0
-          ? Math.round(projectExpenses / verifiedActual)
+        t.project.mainTargetId === t.id
+          ? computeCostPerResult(projectExpenses, verifiedActual)
+          : null;
+      const budgetedCostPerUnit =
+        t.project.mainTargetId === t.id
+          ? computeBudgetedCostPerUnit(projectBudget, target)
           : null;
 
       return {
@@ -278,6 +304,7 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
         lastUpdated: formatDate(latest?.verifiedAt ?? latest?.updateDate ?? t.updatedAt),
         verifiedBy: latest?.verifiedBy?.name ?? null,
         costPerResult,
+        budgetedCostPerUnit,
         evidence: t.updates.flatMap((u) =>
           u.evidence.map((e) => ({
             id: e.id,
