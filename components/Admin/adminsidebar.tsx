@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ElementType } from "react";
 import { logoutAction } from "@/lib/auth-actions";
+import { ResponsiveSidebarAside } from "@/components/shared/PortalSidebarContext";
 import {
   LayoutDashboard,
   Building2,
@@ -53,8 +54,8 @@ export default function AdminSidebar() {
   }
 
   return (
-    <aside className="sticky top-0 flex h-screen w-72 shrink-0 flex-col self-start border-r border-slate-800/80 bg-slate-900 p-6">
-      <div className="mb-6 flex items-center gap-3">
+    <ResponsiveSidebarAside>
+      <div className="mb-6 flex items-center gap-3 pr-8 lg:pr-0">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 font-bold text-base text-white shadow-xs">
           S
         </span>
@@ -112,6 +113,6 @@ export default function AdminSidebar() {
           Logout
         </button>
       </div>
-    </aside>
+    </ResponsiveSidebarAside>
   );
 }

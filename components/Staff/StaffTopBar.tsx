@@ -1,6 +1,7 @@
 "use client";
 
 import { logoutAction } from "@/lib/auth-actions";
+import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -170,15 +171,18 @@ export default function StaffTopBar({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 w-full flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 py-3.5 shadow-xs backdrop-blur-md sm:px-8 print:hidden">
+    <header className="sticky top-0 z-30 flex min-h-16 w-full flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 py-3 shadow-xs backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
       {/* Title & Subtitle */}
-      <div className="flex flex-col">
-        <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-snug">
-          {title}
-        </h1>
-        {subtitle && (
-          <p className="text-xs text-slate-500 font-normal">{subtitle}</p>
-        )}
+      <div className="flex min-w-0 items-center gap-3">
+        <MobileMenuButton />
+        <div className="flex min-w-0 flex-col">
+          <h1 className="truncate text-lg font-bold tracking-tight text-slate-900 leading-snug">
+            {title}
+          </h1>
+          {subtitle && (
+            <p className="truncate text-xs text-slate-500 font-normal sm:whitespace-normal">{subtitle}</p>
+          )}
+        </div>
       </div>
 
       {/* Right Section: Search + Notifications + Profile */}
@@ -255,7 +259,7 @@ export default function StaffTopBar({
           </button>
 
           {openNotifications && (
-            <div className="absolute right-0 mt-2 w-88 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl z-50">
+            <div className="absolute right-0 mt-2 w-88 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl z-50">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 px-1">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-slate-900">

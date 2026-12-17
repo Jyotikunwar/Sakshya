@@ -747,7 +747,7 @@ export default function ActivitiesPage() {
 
         {/* 3. Search and Filters Row */}
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="relative flex-1 min-w-[260px]">
+          <div className="relative w-full lg:flex-1 lg:min-w-[240px]">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="text"

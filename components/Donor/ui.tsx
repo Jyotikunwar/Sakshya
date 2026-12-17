@@ -10,6 +10,7 @@ import {
 import { X } from "lucide-react";
 import StatCard from "@/components/StatCard";
 import TopBarControls from "@/components/shared/TopBarControls";
+import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
 
 export function PageHeader({
   title,
@@ -31,10 +32,13 @@ export function PageHeader({
   rightAction?: ReactNode;
 }) {
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 py-3.5 shadow-xs backdrop-blur-md sm:px-8 print:hidden">
-      <div className="min-w-0">
-        <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-snug">{title}</h1>
-        <p className="max-w-xl text-xs font-normal text-slate-500">{subtitle}</p>
+    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 py-3 shadow-xs backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
+      <div className="flex min-w-0 items-center gap-3">
+        <MobileMenuButton />
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-bold tracking-tight text-slate-900 leading-snug">{title}</h1>
+          <p className="max-w-xl truncate text-xs font-normal text-slate-500 sm:whitespace-normal">{subtitle}</p>
+        </div>
       </div>
       <TopBarControls
         role="DONOR"

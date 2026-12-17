@@ -607,7 +607,7 @@ export default function ImpactMonitoringPage() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 mt-4 text-center">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-center">
                       <div className="rounded-lg bg-white p-2 border border-slate-100">
                         <span className="text-[10px] font-bold text-emerald-700 block truncate">
                           Children

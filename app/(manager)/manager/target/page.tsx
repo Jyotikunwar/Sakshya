@@ -1467,7 +1467,7 @@ export default function TargetVsActualPage() {
                               <StatusBadge status={shown} />
                             </div>
 
-                            <dl className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-xs">
+                            <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-xs">
                               <div>
                                 <dt className="text-[11px] text-slate-400">Target</dt>
                                 <dd className="font-semibold text-slate-900">
