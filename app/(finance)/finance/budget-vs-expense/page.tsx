@@ -659,15 +659,15 @@ export default function BudgetVsExpensePage() {
 
         {/* 2. Top Filter Bar + Unallocated Tip */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-xs">
-          <div className="flex items-center gap-3">
-            <label htmlFor={projectFilterId} className="text-xs font-semibold text-slate-600">
+          <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto">
+            <label htmlFor={projectFilterId} className="shrink-0 text-xs font-semibold text-slate-600">
               Project:
             </label>
             <select
               id={projectFilterId}
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
-              className={`${selectCls} max-w-[320px] truncate`}
+              className={`${selectCls} min-w-0 flex-1 max-w-full sm:max-w-[320px] truncate`}
             >
               <option value="All">All Projects</option>
               {allProjects.map((p) => (

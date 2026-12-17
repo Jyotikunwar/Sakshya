@@ -375,7 +375,7 @@ export default function ProjectDetailsClient({
             onClose={() => !isClosing && setShowCloseModal(false)}
           >
             <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div>
                   <span className="text-slate-500">Confirmed</span>
                   <p className="font-bold text-slate-900">{npr(closureInfo.confirmedFunding)}</p>

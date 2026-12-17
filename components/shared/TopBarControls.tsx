@@ -320,7 +320,7 @@ export default function TopBarControls({
             }}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
-            className="w-44 rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs text-slate-700 placeholder:text-slate-400 transition-all focus:w-56 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-56 sm:focus:w-72"
+            className="w-36 rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs text-slate-700 placeholder:text-slate-400 transition-all focus:w-48 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-56 sm:focus:w-72"
           />
           {search && (
             <button
@@ -335,7 +335,7 @@ export default function TopBarControls({
 
           {/* Quick-Jump Search Dropdown */}
           {openSearch && matchedSearch.length > 0 && (
-            <div className="absolute right-0 top-11 z-50 w-72 overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl ring-1 ring-black/5">
+            <div className="absolute right-0 top-11 z-50 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl ring-1 ring-black/5">
               <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Quick Navigation
               </p>
@@ -392,7 +392,7 @@ export default function TopBarControls({
         </button>
 
         {openNotifications && (
-          <div className="absolute right-0 top-12 z-50 w-80 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
+          <div className="absolute right-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
               <div>
                 <h4 className="text-xs font-bold text-slate-900">

@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Search, X, Bell, ChevronDown, LogOut, ArrowRight, Settings } from "lucide-react";
 import { logoutAction } from "@/lib/auth-actions";
+import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
 
 const SETTINGS_STORAGE_KEY = "sakshya_user_settings_v1";
 
@@ -197,17 +198,20 @@ export default function ManagerTopBar({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 py-3.5 shadow-xs backdrop-blur-md sm:px-8 print:hidden">
+    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 py-3 shadow-xs backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
       {/* 1. Page Title */}
-      <div className="flex flex-col shrink-0">
-        <h1 className="text-lg font-bold text-slate-900 tracking-tight leading-snug">
-          {title}
-        </h1>
-        {subtitle && (
-          <p className="text-xs text-slate-500 font-normal">
-            {subtitle}
-          </p>
-        )}
+      <div className="flex min-w-0 items-center gap-3">
+        <MobileMenuButton />
+        <div className="flex min-w-0 flex-col">
+          <h1 className="truncate text-lg font-bold text-slate-900 tracking-tight leading-snug">
+            {title}
+          </h1>
+          {subtitle && (
+            <p className="truncate text-xs text-slate-500 font-normal sm:whitespace-normal">
+              {subtitle}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* 2. Search Bar */}
@@ -298,7 +302,7 @@ export default function ManagerTopBar({
 
           {/* Notifications Dropdown Panel */}
           {openNotifications && (
-            <div className="absolute right-0 top-11 z-50 w-80 sm:w-88 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
+            <div className="absolute right-0 top-11 z-50 w-80 max-w-[calc(100vw-2rem)] sm:w-88 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
               <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
                 <span className="text-xs font-semibold text-slate-800">Notifications</span>
                 {unreadCount > 0 && (

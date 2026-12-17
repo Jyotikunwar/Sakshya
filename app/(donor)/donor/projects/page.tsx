@@ -612,7 +612,7 @@ export default function DonorProjectsPage() {
                 {detail.isSupported ? "3. Project Timeline" : "2. Project Timeline"}
               </h4>
 
-              <dl className="grid grid-cols-3 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
+              <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
                 <div>
                   <dt className="text-[10px] font-semibold uppercase text-slate-400">Start</dt>
                   <dd className="font-semibold text-slate-900">{fmtDate(detail.startDate)}</dd>

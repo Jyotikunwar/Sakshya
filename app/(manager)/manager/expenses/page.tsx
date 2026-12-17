@@ -364,7 +364,7 @@ function ManagerExpensesContent() {
                 <section className="rounded-2xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
                 {/* Filter Bar */}
                 <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4 sm:px-6">
-                  <div className="relative flex-1 min-w-[200px]">
+                  <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[200px]">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type="search"

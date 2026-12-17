@@ -692,7 +692,7 @@ export default function SharedCostsPage() {
                   <label className="mb-1.5 block text-sm font-medium text-slate-700">
                     Allocation Method
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {(["Equal", "Proportional", "Manual"] as FinanceAllocationMethod[]).map(
                       (m) => (
                         <button
