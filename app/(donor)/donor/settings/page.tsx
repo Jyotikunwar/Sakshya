@@ -128,7 +128,8 @@ export default function DonorSettingsPage() {
 
   // Load saved choices once the page is in the browser
   useEffect(() => {
-    setPrefs(loadPrefs());
+    const id = requestAnimationFrame(() => setPrefs(loadPrefs()));
+    return () => cancelAnimationFrame(id);
   }, []);
 
   function setField<K extends keyof Prefs>(key: K, value: Prefs[K]) {
@@ -415,7 +416,7 @@ export default function DonorSettingsPage() {
                 <li>Names or details of beneficiaries</li>
                 <li>Individual member contributions</li>
                 <li>Expenses that are pending, rejected or withdrawn</li>
-                <li>Other organizations' data</li>
+                <li>Other organizations&apos; data</li>
               </ul>
             </div>
           </div>

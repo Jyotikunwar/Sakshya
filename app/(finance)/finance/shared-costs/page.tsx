@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
 import { npr as formatNPR } from "@/lib/format";
 import {
@@ -327,27 +328,25 @@ export default function SharedCostsPage() {
   };
 
   return (
-    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-      <div className="w-full space-y-6">
-        {/* Header */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">
-              Shared Costs
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Record shared overhead costs (salary, rent, electricity, internet) across projects or activities for PM approval.
-            </p>
-          </div>
-
+    <>
+      <FinanceTopBar
+        title="Shared Costs"
+        subtitle="Record shared overhead costs (salary, rent, electricity, internet) across projects or activities for PM approval."
+        searchPlaceholder="Search shared costs, categories, or pages..."
+        onSearch={setSearch}
+        rightAction={
           <button
+            type="button"
             onClick={() => setShowForm(true)}
-            className="flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-700"
+            className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
           >
-            <Plus size={18} />
+            <Plus size={15} />
             Add Shared Expense
           </button>
-        </div>
+        }
+      />
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="w-full space-y-6">
 
         {loading && (
           <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
@@ -946,6 +945,7 @@ export default function SharedCostsPage() {
         </div>
       )}
     </main>
+    </>
   );
 }
 

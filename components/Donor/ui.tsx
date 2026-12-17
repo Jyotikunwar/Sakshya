@@ -9,42 +9,42 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import StatCard from "@/components/StatCard";
+import TopBarControls from "@/components/shared/TopBarControls";
 
 export function PageHeader({
   title,
   subtitle,
-  organizationName = "Donor Portal",
+  organizationName,
   roleLabel = "Donor",
+  showSearch = true,
+  searchPlaceholder = "Search funded projects, results, or pages...",
+  onSearch,
+  rightAction,
 }: {
   title: string;
   subtitle: string;
   organizationName?: string;
   roleLabel?: string;
+  showSearch?: boolean;
+  searchPlaceholder?: string;
+  onSearch?: (query: string) => void;
+  rightAction?: ReactNode;
 }) {
-  const initials =
-    organizationName
-      .split(" ")
-      .filter(Boolean)
-      .map((w) => w.charAt(0))
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "DP";
-
   return (
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8 print:hidden">
-      <div>
+    <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 py-4 shadow-xs backdrop-blur-md sm:px-8 print:hidden">
+      <div className="min-w-0">
         <h2 className="text-lg font-bold tracking-tight text-slate-900">{title}</h2>
         <p className="max-w-xl text-xs text-slate-500">{subtitle}</p>
       </div>
-      <div className="flex shrink-0 items-center gap-2.5">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-900 to-blue-700 text-xs font-bold text-white">
-          {initials}
-        </span>
-        <div className="hidden leading-tight sm:block">
-          <p className="text-xs font-bold text-slate-900">{organizationName}</p>
-          <p className="text-[11px] text-slate-500">{roleLabel}</p>
-        </div>
-      </div>
+      <TopBarControls
+        role="DONOR"
+        showSearch={showSearch}
+        searchPlaceholder={searchPlaceholder}
+        onSearch={onSearch}
+        userName={organizationName && organizationName !== "Donor Portal" ? organizationName : undefined}
+        userRole={roleLabel}
+        rightSlot={rightAction}
+      />
     </header>
   );
 }

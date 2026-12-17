@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  getMyTopBarState,
+  markAllMyNotificationsReadAction,
+  markMyNotificationReadAction,
+} from "@/app/actions/topbar";
+
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Search, X, Bell, ChevronDown, LogOut, ArrowRight, Settings } from "lucide-react";
@@ -108,11 +114,61 @@ export default function ManagerTopBar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const [dbNoticesLoaded, setDbNoticesLoaded] = useState(false);
+  const [openSearchDropdown, setOpenSearchDropdown] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (propNotices || dbNoticesLoaded) return;
+    let active = true;
+    void getMyTopBarState().then((res) => {
+      if (!active || !res) return;
+      setDbNoticesLoaded(true);
+      setInternalNotices(res.notices.map((n) => ({ id: n.id, text: n.text, time: n.time, read: n.read })));
+    });
+    return () => {
+      active = false;
+    };
+  }, [propNotices, dbNoticesLoaded]);
+
+  useEffect(() => {
+    function handleSearchOutside(e: MouseEvent) {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setOpenSearchDropdown(false);
+      }
+    }
+    document.addEventListener("mousedown", handleSearchOutside);
+    return () => document.removeEventListener("mousedown", handleSearchOutside);
+  }, []);
+
   const unreadCount = notices.filter((n) => !n.read).length;
+
+  const managerPages = [
+    { label: "Dashboard", sub: "Organization summary", href: "/manager/dashboard" },
+    { label: "Projects", sub: "Manage NGO projects", href: "/manager/projects" },
+    { label: "Activities", sub: "Tasks & staff assignments", href: "/manager/activities" },
+    { label: "Target vs Actual", sub: "Verified impact & goals", href: "/manager/target" },
+    { label: "Expenses & Budgets", sub: "Budgets & expense approval", href: "/manager/expenses" },
+    { label: "Funding", sub: "Donor contributions", href: "/manager/funding" },
+    { label: "Approvals", sub: "Pending staff & finance reviews", href: "/manager/approvals" },
+    { label: "Impact & Monitoring", sub: "Cost per result & KPIs", href: "/manager/impact" },
+    { label: "Team", sub: "Staff, finance & donor accounts", href: "/manager/team" },
+    { label: "Documents", sub: "Evidence & bills", href: "/manager/documents" },
+    { label: "Reports", sub: "Project & cost analysis", href: "/manager/reports" },
+    { label: "Settings", sub: "Profile & organization settings", href: "/manager/settings" },
+  ];
+
+  const q = search.trim().toLowerCase();
+  const matchingManagerPages = q
+    ? managerPages.filter(
+        (p) => p.label.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q)
+      )
+    : [];
 
   function handleSearchChange(val: string) {
     setSearch(val);
     onSearch?.(val);
+    setOpenSearchDropdown(Boolean(val.trim()));
   }
 
   function handleMarkAllRead() {
@@ -120,7 +176,14 @@ export default function ManagerTopBar({
       onMarkAllRead();
     } else {
       setInternalNotices((prev) => prev.map((n) => ({ ...n, read: true })));
+      void markAllMyNotificationsReadAction();
     }
+  }
+
+  function handleNoticeClick(id: string, read: boolean) {
+    if (propNotices || read) return;
+    setInternalNotices((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    void markMyNotificationReadAction(id);
   }
 
   function handleLogout() {
@@ -149,7 +212,7 @@ export default function ManagerTopBar({
 
       {/* 2. Search Bar */}
       {showSearch && (
-        <div className="relative hidden md:block w-72 lg:w-96 mx-4">
+        <div className="relative hidden md:block w-72 lg:w-96 mx-4" ref={searchBoxRef}>
           <div className="relative">
             <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
               <Search className="h-4 w-4" />
@@ -157,7 +220,13 @@ export default function ManagerTopBar({
             <input
               type="search"
               value={search}
+              onFocus={() => {
+                if (search.trim()) setOpenSearchDropdown(true);
+              }}
               onChange={(e) => handleSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setOpenSearchDropdown(false);
+              }}
               placeholder={searchPlaceholder}
               className="w-full rounded-xl border border-slate-200/90 bg-slate-50/80 py-2 pl-9 pr-7 text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none transition focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100"
             />
@@ -172,6 +241,31 @@ export default function ManagerTopBar({
               </button>
             )}
           </div>
+
+          {openSearchDropdown && matchingManagerPages.length > 0 && (
+            <div className="absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-xl ring-1 ring-black/5">
+              <div className="border-b border-slate-100 bg-slate-50/70 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Quick Navigation
+              </div>
+              <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto">
+                {matchingManagerPages.map((p) => (
+                  <li key={p.href}>
+                    <Link
+                      href={p.href}
+                      onClick={() => setOpenSearchDropdown(false)}
+                      className="flex items-center justify-between px-3.5 py-2 text-xs transition-colors hover:bg-slate-50"
+                    >
+                      <div>
+                        <p className="font-medium text-slate-900">{p.label}</p>
+                        <p className="text-[11px] text-slate-500">{p.sub}</p>
+                      </div>
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
@@ -227,7 +321,8 @@ export default function ManagerTopBar({
                   notices.map((n) => (
                     <li
                       key={n.id}
-                      className={`flex gap-3 px-4 py-3 text-xs transition-colors ${
+                      onClick={() => handleNoticeClick(n.id, n.read)}
+                      className={`flex cursor-pointer gap-3 px-4 py-3 text-xs transition-colors hover:bg-slate-50 ${
                         n.read ? "bg-white text-slate-600" : "bg-blue-50/40 text-slate-900 font-medium"
                       }`}
                     >

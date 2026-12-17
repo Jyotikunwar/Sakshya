@@ -1085,8 +1085,22 @@ export default function TeamManagementPage() {
   }, []);
 
   useEffect(() => {
-    void loadTeam();
-  }, [loadTeam]);
+    let active = true;
+    getTeamData().then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setTeam(res.data.members);
+        setProjects(res.data.projects);
+        setLoadError("");
+      } else {
+        setLoadError(res.error);
+      }
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState("");

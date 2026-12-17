@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { getMyFundings } from "@/app/actions/donor/confirmations";
 import DonorConfirmationsClient from "@/components/Donor/DonorConfirmationsClient";
+import { PageHeader } from "@/components/Donor/ui";
 
 async function DonorConfirmationsLoader() {
   await connection();
@@ -16,9 +17,11 @@ export default function FundingConfirmationsPage() {
     <Suspense
       fallback={
         <>
-          <header className="border-b border-slate-200/80 bg-white px-6 py-5 sm:px-8">
-            <h1 className="text-xl font-bold text-slate-900">Funding Confirmations</h1>
-          </header>
+          <PageHeader
+            title="Funding Confirmations"
+            subtitle="Loading funding confirmations..."
+            showSearch={false}
+          />
           <main className="p-6 sm:p-8">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {Array.from({ length: 4 }).map((_, idx) => (

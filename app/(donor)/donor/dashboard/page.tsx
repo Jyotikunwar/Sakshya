@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { PageHeader } from "@/components/Donor/ui";
 import StatCard from "@/components/StatCard";
 import { npr as formatNPR } from "@/lib/format";
 import {
@@ -147,10 +148,11 @@ export default function DonorDashboardPage() {
   if (!data) {
     return (
       <>
-        <header className="border-b border-slate-200/80 bg-white px-6 py-5 sm:px-8">
-          <h1 className="text-xl font-bold text-slate-900">Dashboard</h1>
-          <p className="text-sm text-slate-500">Loading your dashboard...</p>
-        </header>
+        <PageHeader
+          title="Dashboard"
+          subtitle="Loading your dashboard..."
+          showSearch={false}
+        />
         <main className="p-6 sm:p-8 text-sm text-slate-500">
           Loading funding and verified project progress...
         </main>
@@ -178,14 +180,10 @@ export default function DonorDashboardPage() {
 
   return (
     <>
-      <header className="border-b border-slate-200/80 bg-white px-6 py-5 sm:px-8">
-        <h1 className="text-xl font-bold text-slate-900">Dashboard</h1>
-        <p className="text-sm text-slate-500">
-          Welcome, {donor.name} ({donor.organization}). See how your funding is
-          used and what it achieved. You see approved spending, verified target
-          progress, and confirmed funding only.
-        </p>
-      </header>
+      <PageHeader
+        title="Dashboard"
+        subtitle={`Welcome, ${donor.name} (${donor.organization}). See how your funding is used and what it achieved. You see approved spending, verified target progress, and confirmed funding only.`}
+      />
 
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
         {pendingList.length > 0 && (

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { Wallet, Landmark, TrendingUp, PiggyBank, Clock } from "lucide-react";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
 import { npr as formatNPR } from "@/lib/format";
 import { getFinanceExpensesData } from "@/app/actions/finance/expenses";
@@ -419,12 +420,11 @@ export default function BudgetVsExpensePage() {
 
   return (
     <>
-      <header className="border-b border-slate-200/80 bg-white px-6 py-5 sm:px-8">
-        <h1 className="text-xl font-bold text-slate-900">Budget vs Expenses</h1>
-        <p className="text-sm text-slate-500">
-          Compare allocated project and activity budgets against approved spending. Only PM-approved expenses count as actual spending.
-        </p>
-      </header>
+      <FinanceTopBar
+        title="Budget vs Expenses"
+        subtitle="Compare allocated project and activity budgets against approved spending. Only PM-approved expenses count as actual spending."
+        searchPlaceholder="Search budgets, projects, or pages..."
+      />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">

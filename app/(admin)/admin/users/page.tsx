@@ -971,7 +971,7 @@ export default function UserManagementPage() {
         </section>
 
         <p className="text-xs text-slate-400">
-          Team accounts (Finance Officer, Field Staff, Donor) are created by each organization's Project Manager. Platform admin accounts are managed separately and do not appear in this list. Passwords are never shown. Numbers here are sample data.
+          Team accounts (Finance Officer, Field Staff, Donor) are created by each organization&apos;s Project Manager. Platform admin accounts are managed separately and do not appear in this list. Passwords are never shown. Numbers here are sample data.
         </p>
 
         {/* MODAL: Deactivate (reason is mandatory) */}
@@ -997,7 +997,7 @@ export default function UserManagementPage() {
               </div>
 
               <div className="rounded-xl border border-amber-200/70 bg-amber-50/70 p-3 text-[11px] text-amber-900">
-                The user will be signed out and will not be able to log in. Their organization's projects and records stay as they are.
+                The user will be signed out and will not be able to log in. Their organization&apos;s projects and records stay as they are.
               </div>
 
               <div>
@@ -1164,7 +1164,7 @@ export default function UserManagementPage() {
                 </p>
               </div>
               <p>
-                The invitation link will stop working and this user will be removed from the list. The organization's Project Manager can invite them again later.
+                The invitation link will stop working and this user will be removed from the list. The organization&apos;s Project Manager can invite them again later.
               </p>
             </div>
 
@@ -1199,7 +1199,7 @@ export default function UserManagementPage() {
           >
             <div className="mt-4 space-y-4">
               <div className="rounded-xl border border-blue-200/60 bg-blue-50/70 p-3 text-[11px] text-blue-900">
-                NGO team members are not added here. Each organization's Project Manager creates their own team accounts.
+                NGO team members are not added here. Each organization&apos;s Project Manager creates their own team accounts.
               </div>
 
               <div className="flex flex-col gap-1.5">

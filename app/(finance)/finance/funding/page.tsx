@@ -1,7 +1,8 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
 import { npr as formatNPR } from "@/lib/format";
 import {
@@ -178,22 +179,20 @@ export default function FinanceFundingPage() {
     .filter((record) => record.status === "Disputed")
     .reduce((total, record) => total + record.amount, 0);
 
-  const filteredRecords = useMemo(() => {
-    return fundingRecords.filter((record) => {
-      const searchText =
-        `${record.id} ${record.project} ${record.donor}`.toLowerCase();
+  const filteredRecords = fundingRecords.filter((record) => {
+    const searchText =
+      `${record.id} ${record.project} ${record.donor}`.toLowerCase();
 
-      const matchesSearch = searchText.includes(search.toLowerCase());
+    const matchesSearch = searchText.includes(search.toLowerCase());
 
-      const matchesStatus =
-        statusFilter === "All" || record.status === statusFilter;
+    const matchesStatus =
+      statusFilter === "All" || record.status === statusFilter;
 
-      const matchesProject =
-        projectFilter === "All" || record.project === projectFilter;
+    const matchesProject =
+      projectFilter === "All" || record.project === projectFilter;
 
-      return matchesSearch && matchesStatus && matchesProject;
-    });
-  }, [search, statusFilter, projectFilter]);
+    return matchesSearch && matchesStatus && matchesProject;
+  });
 
   const projectFunding = projectBudgets.map((project) => {
     const records = fundingRecords.filter(
@@ -226,24 +225,21 @@ export default function FinanceFundingPage() {
   });
 
   return (
-    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-      <div className="w-full space-y-6">
-        {/* Page Header */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Funding Overview
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Monitor project funding records and donor confirmation status.
-            </p>
-          </div>
-
-          <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
-            <Eye size={16} />
+    <>
+      <FinanceTopBar
+        title="Funding Overview"
+        subtitle="Monitor project funding records and donor confirmation status."
+        searchPlaceholder="Search funding, donors, or pages..."
+        onSearch={setSearch}
+        rightAction={
+          <div className="hidden w-fit items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 sm:inline-flex">
+            <Eye size={14} />
             View-only access
           </div>
-        </div>
+        }
+      />
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="w-full space-y-6">
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -614,6 +610,7 @@ export default function FinanceFundingPage() {
         </div>
       )}
     </main>
+    </>
   );
 }
 
