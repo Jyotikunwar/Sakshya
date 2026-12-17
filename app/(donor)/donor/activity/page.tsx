@@ -23,6 +23,7 @@ import {
 } from "@/app/actions/donor/activity";
 import StatCard from "@/components/StatCard";
 import { PageHeader } from "@/components/Donor/ui";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
@@ -167,9 +168,14 @@ export default function DonorActivityReviewsPage() {
 
   if (!data) {
     return (
-      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-        <p className="text-sm text-gray-500">Loading activity reviews...</p>
-      </main>
+      <>
+        <PageHeader
+          title="Activity Reviews"
+          subtitle="Review verified project activities and share your feedback."
+          showSearch={false}
+        />
+        <PortalPageSkeleton cards={4} rows={1} />
+      </>
     );
   }
 
@@ -467,12 +473,12 @@ export default function DonorActivityReviewsPage() {
           <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 p-5">
               <div>
-                <h2 className="text-lg font-bold text-gray-900">
+                <h2 className="text-base font-bold text-gray-900">
                   {getReview(selectedActivity.id)
                     ? "Edit Your Review"
                     : "Write a Review"}
                 </h2>
-                <p className="mt-1 text-sm text-gray-500">
+                <p className="mt-0.5 text-xs text-gray-500">
                   {selectedActivity.title}
                 </p>
               </div>

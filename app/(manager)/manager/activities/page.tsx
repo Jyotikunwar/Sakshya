@@ -35,6 +35,7 @@ import {
 import Link from "next/link";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import {
   getActivityPageData,
   createActivity,
@@ -579,7 +580,15 @@ export default function ActivitiesPage() {
   }
 
   if (loading) {
-    return <main className="p-8 text-sm text-slate-500">Loading activities…</main>;
+    return (
+      <>
+        <ManagerTopBar
+          title="Activities"
+          subtitle="Manage project activities and staff assignments."
+        />
+        <PortalPageSkeleton />
+      </>
+    );
   }
   if (loadError) {
     return <main className="p-8 text-sm font-semibold text-rose-600">{loadError}</main>;
@@ -597,8 +606,8 @@ export default function ActivitiesPage() {
         {/* Top Header Row with PM Badge and + Add Activity Button */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">Activities</h2>
-            <p className="text-xs font-semibold text-slate-500 mt-0.5">
+            <h2 className="text-base font-bold text-slate-900 tracking-tight">Activities</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
               Manage project activities and staff assignments.
             </p>
           </div>

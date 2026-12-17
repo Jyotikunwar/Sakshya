@@ -35,6 +35,7 @@ export default async function ProjectDetailsPage(
     <ProjectDetailsClient
       project={result.data.project}
       fieldEvidence={result.data.fieldEvidence}
+      closureInfo={result.data.closureInfo}
     />
   );
 }

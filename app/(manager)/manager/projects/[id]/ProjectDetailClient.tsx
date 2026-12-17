@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { Modal } from "@/components/shared/Modal";
+import {
+  closeProjectAction,
+  type ClosureSettlementChoice,
+} from "@/app/actions/manager/expenses";
 import {
   ArrowLeft,
   Calendar,
@@ -32,7 +38,10 @@ import {
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import { npr, type Project, type ProjectStatus } from "@/lib/projects-data";
-import type { ProjectEvidenceDoc } from "@/app/actions/manager/project";
+import type {
+  ProjectClosureDetail,
+  ProjectEvidenceDoc,
+} from "@/app/actions/manager/project";
 
 type ProjectTab =
   | "overview"
@@ -64,11 +73,22 @@ const statusStyles: Record<ProjectStatus, { badge: string; bar: string; dot: str
 export default function ProjectDetailsClient({
   project,
   fieldEvidence,
+  closureInfo,
 }: {
   project: Project;
   fieldEvidence: ProjectEvidenceDoc[];
+  closureInfo: ProjectClosureDetail;
 }) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<ProjectTab>("overview");
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [settlementMethod, setSettlementMethod] = useState<ClosureSettlementChoice>(
+    closureInfo.remainingBalance > 0 ? "RETURN_TO_DONOR" : "NO_BALANCE"
+  );
+  const [agreementRef, setAgreementRef] = useState("");
+  const [decisionNotes, setDecisionNotes] = useState("");
+  const [closureError, setClosureError] = useState("");
+  const [isClosing, startCloseTransition] = useTransition();
   const [previewDoc, setPreviewDoc] = useState<{
     title: string;
     fileName: string;
@@ -279,8 +299,183 @@ export default function ProjectDetailsClient({
                   </div>
                 </div>
               </div>
+
+              {/* Single-Step Project Closure & Settlement */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+                    Project Closure
+                  </h3>
+                  {closureInfo.closedRecord ? (
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                      Closed
+                    </span>
+                  ) : null}
+                </div>
+
+                <dl className="space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <dt className="text-slate-500">Confirmed Funding</dt>
+                    <dd className="font-semibold text-slate-900">{npr(closureInfo.confirmedFunding)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-slate-500">Approved Spending</dt>
+                    <dd className="font-semibold text-slate-900">{npr(closureInfo.approvedSpending)}</dd>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-100 pt-2">
+                    <dt className="text-slate-600 font-semibold">Remaining Balance</dt>
+                    <dd className="font-bold text-slate-900">{npr(closureInfo.remainingBalance)}</dd>
+                  </div>
+                </dl>
+
+                {closureInfo.closedRecord ? (
+                  <div className="mt-4 rounded-xl border border-emerald-200/70 bg-emerald-50/50 p-3 text-xs text-emerald-950 space-y-1">
+                    <p className="font-semibold">
+                      Settlement: {closureInfo.closedRecord.settlementMethod.replaceAll("_", " ")}
+                    </p>
+                    {closureInfo.closedRecord.agreementRef ? (
+                      <p className="text-emerald-800">
+                        Agreement Ref: {closureInfo.closedRecord.agreementRef}
+                      </p>
+                    ) : null}
+                    <p className="text-emerald-900">{closureInfo.closedRecord.decisionNotes}</p>
+                    <p className="text-[11px] text-emerald-700 pt-1">
+                      Closed on {closureInfo.closedRecord.closedAt} by {closureInfo.closedRecord.closedByName}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 space-y-2.5">
+                    {closureInfo.pendingCount > 0 ? (
+                      <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+                        {closureInfo.pendingCount} pending expense/shared cost record(s) must be resolved before closing.
+                      </p>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={closureInfo.pendingCount > 0}
+                      onClick={() => {
+                        setClosureError("");
+                        setShowCloseModal(true);
+                      }}
+                      className="w-full cursor-pointer rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Close Project & Settle Funds
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
+        )}
+
+        {showCloseModal && (
+          <Modal
+            title={`Close ${project.code} · ${project.name}`}
+            subtitle="Single-step closure. Requires zero pending expenses and documented settlement notes."
+            onClose={() => !isClosing && setShowCloseModal(false)}
+          >
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <span className="text-slate-500">Confirmed</span>
+                  <p className="font-bold text-slate-900">{npr(closureInfo.confirmedFunding)}</p>
+                </div>
+                <div>
+                  <span className="text-slate-500">Spent</span>
+                  <p className="font-bold text-slate-900">{npr(closureInfo.approvedSpending)}</p>
+                </div>
+                <div>
+                  <span className="text-slate-500">Remaining</span>
+                  <p className="font-bold text-slate-900">{npr(closureInfo.remainingBalance)}</p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Remaining Fund Settlement Method
+                </label>
+                <select
+                  value={settlementMethod}
+                  onChange={(e) => setSettlementMethod(e.target.value as ClosureSettlementChoice)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-blue-600"
+                >
+                  <option value="RETURN_TO_DONOR">Return remaining funds to donor</option>
+                  <option value="CARRY_FORWARD">Carry forward per donor agreement</option>
+                  <option value="REALLOCATE_WITH_APPROVAL">Reallocate with written donor approval</option>
+                  <option value="NO_BALANCE">No remaining confirmed balance</option>
+                </select>
+              </div>
+
+              {settlementMethod === "REALLOCATE_WITH_APPROVAL" && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Donor Agreement Reference *
+                  </label>
+                  <input
+                    type="text"
+                    value={agreementRef}
+                    onChange={(e) => setAgreementRef(e.target.value)}
+                    placeholder="e.g. DON-ADD-2026-04"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Settlement Notes *
+                </label>
+                <textarea
+                  rows={3}
+                  value={decisionNotes}
+                  onChange={(e) => setDecisionNotes(e.target.value)}
+                  placeholder="Document how remaining balances were settled or confirmed with the donor..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600"
+                />
+              </div>
+
+              {closureError ? (
+                <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-medium text-rose-700">
+                  {closureError}
+                </p>
+              ) : null}
+
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  disabled={isClosing}
+                  onClick={() => setShowCloseModal(false)}
+                  className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isClosing}
+                  onClick={() => {
+                    setClosureError("");
+                    startCloseTransition(async () => {
+                      const res = await closeProjectAction({
+                        projectId: project.id,
+                        settlementMethod,
+                        agreementRef,
+                        decisionNotes,
+                      });
+                      if (!res.ok) {
+                        setClosureError(res.error);
+                        return;
+                      }
+                      setShowCloseModal(false);
+                      router.refresh();
+                    });
+                  }}
+                  className="cursor-pointer rounded-xl bg-slate-900 px-4 py-2 font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {isClosing ? "Closing..." : "Confirm & Close Project"}
+                </button>
+              </div>
+            </div>
+          </Modal>
         )}
 
         {/* TAB 2: GOALS & TARGETS */}

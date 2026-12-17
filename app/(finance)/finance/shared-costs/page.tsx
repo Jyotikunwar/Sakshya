@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr as formatNPR } from "@/lib/format";
 import {
   Plus,
@@ -348,12 +349,7 @@ export default function SharedCostsPage() {
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         <div className="w-full space-y-6">
 
-        {loading && (
-          <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
-            <Loader2 className="animate-spin" size={18} />
-            Loading shared costs...
-          </div>
-        )}
+        {loading && <PortalPageSkeleton cards={4} rows={1} />}
 
         {!loading && loadError && (
           <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
@@ -558,10 +554,10 @@ export default function SharedCostsPage() {
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 p-5">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
+                <h2 className="text-base font-bold text-slate-900">
                   Add Shared Expense
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-500">
                   Distribute common costs across projects or activities for PM approval.
                 </p>
               </div>

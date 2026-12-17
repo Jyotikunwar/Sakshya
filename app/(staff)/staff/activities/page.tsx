@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import {
   getStaffActivities,
   submitWorkUpdate,
@@ -574,9 +575,13 @@ function StaffActivitiesContent() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
-        Loading field activities...
-      </div>
+      <>
+        <StaffTopBar
+          title="My Activities & Field Submissions"
+          subtitle="Track assigned activities, submit results, and upload field evidence."
+        />
+        <PortalPageSkeleton />
+      </>
     );
   }
   if (loadError) {
@@ -2653,16 +2658,7 @@ function StaffActivitiesContent() {
 
 export default function StaffActivitiesPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-slate-50">
-          <div className="flex items-center gap-3 text-slate-500 text-sm font-medium">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
-            <span>Loading field activities...</span>
-          </div>
-        </div>
-      }
-    >
+    <Suspense fallback={<PortalPageSkeleton />}>
       <StaffActivitiesContent />
     </Suspense>
   );

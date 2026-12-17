@@ -5,9 +5,10 @@
 // Two lists:
 //  - supported: projects this donor has funding in (any entry that is not withdrawn).
 //               Full details: approved spending, verified targets, cost per result, my funding.
-//  - explore:   other projects the donor can look at (Planned or Ongoing, from approved
-//               organizations). Only general information. No spending, targets or cost,
-//               because those belong to the donors who fund the project.
+//  - explore:   other projects from approved organizations.
+//               Basic information only: name, organization, sector, location, status,
+//               description, and start/end dates. No budget, spending, targets,
+//               progress, or cost per result.
 //
 // Rules:
 // - Read only. A donor cannot change anything here.
@@ -47,10 +48,10 @@ export type DonorProject = {
   location: string;
   status: DonorProjectStatus;
   summary: string;
-  budget: number;
+  budget: number | null;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
-  progress: number; // 0 to 100, from verified target updates
+  progress: number | null; // 0 to 100 for supported projects, null for explore
   timePassed: number | null; // 0 to 100, null when the project has not started
   isSupported: boolean;
   myConfirmedFunding: number;
@@ -100,7 +101,7 @@ const SECTOR_LABEL: Record<ProjectSector, string> = {
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
-const projectSelect = {
+const exploreProjectSelect = {
   id: true,
   name: true,
   sector: true,
@@ -110,11 +111,15 @@ const projectSelect = {
   municipality: true,
   district: true,
   province: true,
-  budget: true,
   startDate: true,
   endDate: true,
-  mainTargetId: true,
   organization: { select: { name: true } },
+} as const;
+
+const projectSelect = {
+  ...exploreProjectSelect,
+  budget: true,
+  mainTargetId: true,
   targets: {
     where: { status: { not: TargetStatus.CANCELLED } },
     orderBy: { createdAt: "asc" },
@@ -132,9 +137,10 @@ const projectSelect = {
   },
 } as const;
 
+type ExploreProjectRow = Prisma.ProjectGetPayload<{ select: typeof exploreProjectSelect }>;
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
 
-function locationOf(p: ProjectRow) {
+function locationOf(p: Pick<ExploreProjectRow, "location" | "municipality" | "district" | "province">) {
   const own = p.location?.trim();
   if (own) return own;
   const parts = [p.municipality, p.district, p.province].filter(
@@ -177,7 +183,6 @@ type Money = { confirmed: number; waiting: number; spent: number };
 
 function toView(
   p: ProjectRow,
-  supported: boolean,
   money: Money,
   now: number
 ): DonorProject {
@@ -185,7 +190,7 @@ function toView(
   const progress = progressOf(targets);
 
   let cost: DonorProject["cost"] = null;
-  if (supported && p.mainTargetId) {
+  if (p.mainTargetId) {
     const main = targets.find((t) => t.id === p.mainTargetId);
     if (main && main.actual > 0 && money.spent > 0) {
       cost = {
@@ -209,20 +214,41 @@ function toView(
     endDate: isoDate(p.endDate),
     progress,
     timePassed: timePassedOf(p.startDate, p.endDate, now),
-    isSupported: supported,
-    myConfirmedFunding: supported ? money.confirmed : 0,
-    myWaitingFunding: supported ? money.waiting : 0,
-    approvedSpending: supported ? money.spent : null,
+    isSupported: true,
+    myConfirmedFunding: money.confirmed,
+    myWaitingFunding: money.waiting,
+    approvedSpending: money.spent,
     cost,
-    targets: supported
-      ? targets.map(({ id, title, actual, target, unit }) => ({
-          id,
-          title,
-          actual,
-          target,
-          unit,
-        }))
-      : [],
+    targets: targets.map(({ id, title, actual, target, unit }) => ({
+      id,
+      title,
+      actual,
+      target,
+      unit,
+    })),
+  };
+}
+
+function toExploreView(p: ExploreProjectRow, now: number): DonorProject {
+  return {
+    id: p.id,
+    name: p.name,
+    organizationName: p.organization.name,
+    sector: SECTOR_LABEL[p.sector],
+    location: locationOf(p),
+    status: STATUS_LABEL[p.status],
+    summary: p.description?.trim() ?? "",
+    budget: null,
+    startDate: isoDate(p.startDate),
+    endDate: isoDate(p.endDate),
+    progress: null,
+    timePassed: timePassedOf(p.startDate, p.endDate, now),
+    isSupported: false,
+    myConfirmedFunding: 0,
+    myWaitingFunding: 0,
+    approvedSpending: null,
+    cost: null,
+    targets: [],
   };
 }
 
@@ -273,12 +299,12 @@ export async function getDonorProjects(): Promise<DonorProjectsData> {
       prisma.project.findMany({
         where: {
           ...(supportedIds.length > 0 ? { id: { notIn: supportedIds } } : {}),
-          status: { in: [ProjectStatus.PLANNED, ProjectStatus.ONGOING] },
+          status: { not: ProjectStatus.CANCELLED },
           organization: { status: OrganizationStatus.APPROVED },
         },
         orderBy: { createdAt: "desc" },
         take: EXPLORE_LIMIT,
-        select: projectSelect,
+        select: exploreProjectSelect,
       }),
       supportedIds.length === 0
         ? Promise.resolve([])
@@ -322,10 +348,8 @@ export async function getDonorProjects(): Promise<DonorProjectsData> {
     donor: { name: donor.name, organizationName: donor.organizationName },
     supported: supportedRows.map((p) => {
       const mine = myMoney.get(p.id) ?? { confirmed: 0, waiting: 0 };
-      return toView(p, true, { ...mine, spent: spent.get(p.id) ?? 0 }, now);
+      return toView(p, { ...mine, spent: spent.get(p.id) ?? 0 }, now);
     }),
-    explore: exploreRows.map((p) =>
-      toView(p, false, { confirmed: 0, waiting: 0, spent: 0 }, now)
-    ),
+    explore: exploreRows.map((p) => toExploreView(p, now)),
   };
 }

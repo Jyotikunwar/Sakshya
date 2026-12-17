@@ -19,7 +19,7 @@ export default function FundingConfirmationsPage() {
         <>
           <PageHeader
             title="Funding Confirmations"
-            subtitle="Loading funding confirmations..."
+            subtitle="Confirm or review funding recorded for your organization."
             showSearch={false}
           />
           <main className="p-6 sm:p-8">

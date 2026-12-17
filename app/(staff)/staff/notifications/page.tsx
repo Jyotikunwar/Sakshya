@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
+import { InlineTableSkeleton } from "@/components/shared/PageSkeleton";
 import {
   deleteStaffNotification,
   getStaffNotifications,
@@ -279,9 +280,8 @@ export default function StaffNotificationsPage() {
         {/* Notifications List */}
         <div className="space-y-3">
           {loading ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-slate-500">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent mx-auto mb-2" />
-              <p className="text-xs font-medium">Loading notifications...</p>
+            <div className="rounded-2xl border border-slate-200 bg-white">
+              <InlineTableSkeleton lines={4} />
             </div>
           ) : filteredNotifs.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-slate-500">

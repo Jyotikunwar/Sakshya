@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import FinanceTopBar from "@/components/Finance/FinanceTopBar";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import {
   UserRound,
   ShieldCheck,
@@ -222,12 +223,14 @@ export default function FinanceManagerSettingsPage() {
 
   if (loading) {
     return (
-      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-        <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
-          <Loader2 className="animate-spin" size={18} />
-          Loading settings...
-        </div>
-      </main>
+      <>
+        <FinanceTopBar
+          title="Settings"
+          subtitle="Manage your profile, account security, notifications and organization access."
+          showSearch={false}
+        />
+        <PortalPageSkeleton cards={2} rows={2} />
+      </>
     );
   }
 

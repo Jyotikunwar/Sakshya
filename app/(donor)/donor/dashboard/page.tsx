@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/Donor/ui";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr as formatNPR } from "@/lib/format";
 import {
   Landmark,
@@ -150,12 +151,10 @@ export default function DonorDashboardPage() {
       <>
         <PageHeader
           title="Dashboard"
-          subtitle="Loading your dashboard..."
+          subtitle="Confirmed funding, approved spending, and verified project impact."
           showSearch={false}
         />
-        <main className="p-6 sm:p-8 text-sm text-slate-500">
-          Loading funding and verified project progress...
-        </main>
+        <PortalPageSkeleton />
       </>
     );
   }

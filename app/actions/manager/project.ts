@@ -250,9 +250,25 @@ export type ProjectEvidenceDoc = {
   description: string;
 };
 
+export type ProjectClosureDetail = {
+  confirmedFunding: number;
+  approvedSpending: number;
+  remainingBalance: number;
+  pendingCount: number;
+  closedRecord: {
+    id: string;
+    settlementMethod: string;
+    agreementRef: string | null;
+    decisionNotes: string;
+    closedAt: string;
+    closedByName: string;
+  } | null;
+};
+
 export type ManagerProjectDetail = {
   project: Project;
   fieldEvidence: ProjectEvidenceDoc[];
+  closureInfo: ProjectClosureDetail;
 };
 
 export type ProjectDetailResult =
@@ -339,7 +355,7 @@ export async function getManagerProjectDetail(
       return { ok: false, error: "This project was not found in your organization." };
     }
 
-    const [fundingRows, expenseRows, documentRows, evidenceRows] = await Promise.all([
+    const [fundingRows, expenseRows, sharedCostRows, documentRows, evidenceRows, closureRow] = await Promise.all([
       prisma.fundingRecord.findMany({
         where: { projectId: row.id },
         orderBy: { createdAt: "desc" },
@@ -349,6 +365,10 @@ export async function getManagerProjectDetail(
         where: { projectId: row.id, status: { not: "WITHDRAWN" } },
         orderBy: { expenseDate: "desc" },
         include: { createdBy: { select: { name: true, email: true } } },
+      }),
+      prisma.sharedCost.findMany({
+        where: { projectId: row.id, status: { in: ["APPROVED", "PENDING"] } },
+        select: { amount: true, status: true },
       }),
       prisma.projectDocument.findMany({
         where: { projectId: row.id },
@@ -371,6 +391,14 @@ export async function getManagerProjectDetail(
             select: { activity: { select: { code: true, title: true } } },
           },
           uploadedBy: { select: { name: true, email: true } },
+        },
+      }),
+      prisma.projectClosure.findFirst({
+        where: { projectId: row.id, status: "APPROVED" },
+        orderBy: { createdAt: "desc" },
+        include: {
+          approvedBy: { select: { name: true, email: true } },
+          initiatedBy: { select: { name: true, email: true } },
         },
       }),
     ]);
@@ -509,7 +537,47 @@ export async function getManagerProjectDetail(
       };
     });
 
-    return { ok: true, data: { project, fieldEvidence } };
+    const confirmedFundingTotal =
+      Math.round(
+        fundingRows
+          .filter((f) => f.status === "CONFIRMED")
+          .reduce((sum, f) => sum + Number(f.amount), 0) * 100
+      ) / 100;
+    const approvedSharedTotal =
+      Math.round(
+        sharedCostRows
+          .filter((s) => s.status === "APPROVED")
+          .reduce((sum, s) => sum + Number(s.amount), 0) * 100
+      ) / 100;
+    const approvedSpendingTotal =
+      Math.round((spent + approvedSharedTotal) * 100) / 100;
+    const pendingCountTotal =
+      expenseRows.filter((e) => e.status === "PENDING").length +
+      sharedCostRows.filter((s) => s.status === "PENDING").length;
+
+    const closureInfo: ProjectClosureDetail = {
+      confirmedFunding: confirmedFundingTotal,
+      approvedSpending: approvedSpendingTotal,
+      remainingBalance:
+        Math.round((confirmedFundingTotal - approvedSpendingTotal) * 100) / 100,
+      pendingCount: pendingCountTotal,
+      closedRecord: closureRow
+        ? {
+            id: closureRow.id,
+            settlementMethod: closureRow.settlementMethod,
+            agreementRef: closureRow.agreementRef,
+            decisionNotes: closureRow.decisionNotes,
+            closedAt: fmtDay(closureRow.closedAt ?? closureRow.createdAt),
+            closedByName:
+              closureRow.approvedBy?.name ??
+              closureRow.approvedBy?.email ??
+              closureRow.initiatedBy.name ??
+              closureRow.initiatedBy.email,
+          }
+        : null,
+    };
+
+    return { ok: true, data: { project, fieldEvidence, closureInfo } };
   } catch (e) {
     console.error("getManagerProjectDetail", e);
     return { ok: false, error: "Could not load this project. Please try again." };

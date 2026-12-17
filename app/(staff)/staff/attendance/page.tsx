@@ -332,10 +332,10 @@ export default function AttendancePage() {
             <section>
               <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-900">
+                  <h2 className="text-base font-bold text-slate-900">
                     Monthly Summary
                   </h2>
-                  <p className="mt-1 text-sm text-slate-500">
+                  <p className="mt-0.5 text-xs text-slate-500">
                     Your attendance for {data.monthLabel}.
                   </p>
                 </div>
@@ -392,10 +392,10 @@ export default function AttendancePage() {
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
               <div className="flex flex-col justify-between gap-3 border-b border-slate-100 p-6 sm:flex-row sm:items-center">
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-900">
+                  <h2 className="text-base font-bold text-slate-900">
                     Attendance History
                   </h2>
-                  <p className="mt-1 text-sm text-slate-500">
+                  <p className="mt-0.5 text-xs text-slate-500">
                     Your saved attendance for {data.monthLabel}.
                   </p>
                 </div>

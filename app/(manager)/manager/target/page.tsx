@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr } from "@/lib/format";
 import {
   getTargetPageData,
@@ -657,7 +658,15 @@ export default function TargetVsActualPage() {
 
   // Early returns come after every hook so the hook order never changes
   if (loading) {
-    return <main className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8 text-sm text-slate-500">Loading targets…</main>;
+    return (
+      <>
+        <ManagerTopBar
+          title="Target vs Actual"
+          subtitle="Track targets, staff updates and approved results."
+        />
+        <PortalPageSkeleton />
+      </>
+    );
   }
   if (loadError) {
     return <main className="flex w-full min-w-0 flex-col gap-6 p-6 sm:p-8 text-sm font-semibold text-rose-600">{loadError}</main>;

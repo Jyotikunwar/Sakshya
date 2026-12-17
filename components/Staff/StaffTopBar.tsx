@@ -170,14 +170,14 @@ export default function StaffTopBar({
   }
 
   return (
-    <header className="sticky top-0 z-20 flex h-20 w-full items-center justify-between border-b border-slate-200/80 bg-white/95 px-6 py-4 backdrop-blur-md">
+    <header className="sticky top-0 z-30 flex min-h-16 w-full flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 py-3.5 shadow-xs backdrop-blur-md sm:px-8 print:hidden">
       {/* Title & Subtitle */}
       <div className="flex flex-col">
-        <h1 className="text-xl font-bold tracking-tight text-slate-900 leading-tight">
+        <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-snug">
           {title}
         </h1>
         {subtitle && (
-          <p className="text-xs text-slate-500 font-medium">{subtitle}</p>
+          <p className="text-xs text-slate-500 font-normal">{subtitle}</p>
         )}
       </div>
 
