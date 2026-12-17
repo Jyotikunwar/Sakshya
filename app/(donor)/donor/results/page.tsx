@@ -32,6 +32,7 @@ import {
   ViewOnlyBanner,
   type PillTone,
 } from "@/components/Donor/ui";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 
 const statusTone: Record<DonorResultProjectStatus, PillTone> = {
   Planned: "blue",
@@ -144,9 +145,7 @@ export default function DonorResultsPage() {
           title="Results"
           subtitle="Track the verified targets and achievements of the projects you support."
         />
-        <main className="p-6 sm:p-8 text-sm text-slate-500">
-          Loading verified project results...
-        </main>
+        <PortalPageSkeleton />
       </>
     );
   }

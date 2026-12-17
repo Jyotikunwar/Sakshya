@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import StatCard from "@/components/StatCard";
 import FinanceTopBar from "@/components/Finance/FinanceTopBar";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr } from "@/lib/format";
 import {
   AlertCircle,
@@ -1038,7 +1039,16 @@ export default function FinanceExpensesPage() {
   }
 
   if (loading) {
-    return <main className="p-8 text-sm text-slate-500">Loading expenses…</main>;
+    return (
+      <>
+        <FinanceTopBar
+          title="Expenses"
+          subtitle="Record activity-wise expenses with bills, track approvals, and resubmit rejected entries."
+          showSearch={false}
+        />
+        <PortalPageSkeleton />
+      </>
+    );
   }
   if (loadError) {
     return <main className="p-8 text-sm font-semibold text-rose-600">{loadError}</main>;

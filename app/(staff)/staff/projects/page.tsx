@@ -65,7 +65,7 @@ export default function StaffProjectsPage() {
   if (!data) {
     return (
       <div className="flex flex-col min-h-screen bg-slate-50">
-        <StaffTopBar title="My Assigned Projects" subtitle="Loading your projects..." />
+        <StaffTopBar title="My Assigned Projects" subtitle="Assigned project profiles" />
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
           <div className="h-24 w-full animate-pulse rounded-2xl bg-slate-200/70" />
           <div className="h-72 w-full animate-pulse rounded-2xl bg-slate-200/70" />

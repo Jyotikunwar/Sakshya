@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Building2, Folder, MapPin, Receipt, RotateCcw, Search } from "lucide-react";
+import { ArrowRight, Building2, Calendar, Folder, MapPin, Receipt, RotateCcw, Search } from "lucide-react";
 import { npr } from "@/lib/format";
 
 import {
@@ -22,9 +22,10 @@ import {
   ViewOnlyBanner,
   type PillTone,
 } from "@/components/Donor/ui";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 
 type StatusFilter = "All" | DonorProjectStatus;
-type SortOption = "name" | "progress" | "budget";
+type SortOption = "name" | "progress" | "budget" | "startDesc" | "startAsc";
 type Tab = "mine" | "explore";
 
 const statusTone: Record<DonorProjectStatus, PillTone> = {
@@ -91,11 +92,11 @@ export default function DonorProjectsPage() {
   const sectors = useMemo(() => [...new Set(projects.map((p) => p.sector))].sort(), [projects]);
 
   // Summary cards always describe the projects the donor supports
-  const totalBudget = supported.reduce((t, p) => t + p.budget, 0);
+  const totalBudget = supported.reduce((t, p) => t + (p.budget ?? 0), 0);
   const spendingTotal = supported.reduce((t, p) => t + (p.approvedSpending ?? 0), 0);
   const myFundingTotal = supported.reduce((t, p) => t + p.myConfirmedFunding, 0);
   const averageProgress =
-    supported.length > 0 ? Math.round(supported.reduce((t, p) => t + p.progress, 0) / supported.length) : 0;
+    supported.length > 0 ? Math.round(supported.reduce((t, p) => t + (p.progress ?? 0), 0) / supported.length) : 0;
 
   // Search, filter and sort
   const q = query.trim().toLowerCase();
@@ -107,6 +108,7 @@ export default function DonorProjectsPage() {
       const matchesSearch =
         !q ||
         p.name.toLowerCase().includes(q) ||
+        p.summary.toLowerCase().includes(q) ||
         p.location.toLowerCase().includes(q) ||
         p.sector.toLowerCase().includes(q) ||
         p.organizationName.toLowerCase().includes(q);
@@ -116,9 +118,13 @@ export default function DonorProjectsPage() {
     return filtered.sort((a, b) => {
       switch (sortBy) {
         case "progress":
-          return b.progress - a.progress;
+          return (b.progress ?? 0) - (a.progress ?? 0);
         case "budget":
-          return b.budget - a.budget;
+          return (b.budget ?? 0) - (a.budget ?? 0);
+        case "startDesc":
+          return b.startDate.localeCompare(a.startDate);
+        case "startAsc":
+          return a.startDate.localeCompare(b.startDate);
         default:
           return a.name.localeCompare(b.name);
       }
@@ -156,9 +162,7 @@ export default function DonorProjectsPage() {
               </button>
             </div>
           ) : (
-            <p className="text-sm text-slate-500" role="status">
-              Loading projects...
-            </p>
+            <PortalPageSkeleton />
           )}
         </main>
       </>
@@ -280,11 +284,19 @@ export default function DonorProjectsPage() {
               label="Sort"
               value={sortBy}
               onChange={(value) => setSortBy(value as SortOption)}
-              options={[
-                { value: "name", label: "Name (A to Z)" },
-                { value: "progress", label: "Highest progress" },
-                { value: "budget", label: "Largest budget" },
-              ]}
+              options={
+                tab === "mine"
+                  ? [
+                      { value: "name", label: "Name (A to Z)" },
+                      { value: "progress", label: "Highest progress" },
+                      { value: "budget", label: "Largest budget" },
+                    ]
+                  : [
+                      { value: "name", label: "Name (A to Z)" },
+                      { value: "startDesc", label: "Start date (Newest)" },
+                      { value: "startAsc", label: "Start date (Oldest)" },
+                    ]
+              }
             />
 
             <div className="ml-auto flex items-center gap-2">
@@ -345,86 +357,97 @@ export default function DonorProjectsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h3 className="text-base font-bold leading-snug text-slate-900">{project.name}</h3>
+                      {!project.isSupported && (
+                        <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                          {project.organizationName}
+                        </p>
+                      )}
                       <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
                         <MapPin className="h-3 w-3 shrink-0" />
                         {project.location} · {project.sector}
                       </p>
-                      {!project.isSupported && (
-                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
-                          <Building2 className="h-3 w-3 shrink-0" />
-                          {project.organizationName}
-                        </p>
-                      )}
                     </div>
                     <Pill label={project.status} tone={statusTone[project.status]} />
                   </div>
 
-                  {/* Project Progress */}
-                  <div>
-                    <div className="mb-1 flex items-baseline justify-between text-xs">
-                      <span className="text-slate-500">Overall approved progress</span>
-                      <span className="font-bold text-slate-900">{project.progress}%</span>
-                    </div>
-                    <ProgressBar
-                      value={project.progress}
-                      tone={project.status === "Completed" ? "green" : "blue"}
-                      label={`${project.name} progress`}
-                    />
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      {project.timePassed === null
-                        ? "Not started yet"
-                        : `${project.timePassed}% of the project period has passed`}
-                    </p>
-                  </div>
-
-                  {/* Overview */}
+                  {/* Supported projects show progress, financials, and timeline; explore projects show basic info only */}
                   {project.isSupported ? (
-                    <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
+                    <>
                       <div>
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Project budget</dt>
-                        <dd className="font-semibold text-slate-900">{npr(project.budget)}</dd>
+                        <div className="mb-1 flex items-baseline justify-between text-xs">
+                          <span className="text-slate-500">Overall approved progress</span>
+                          <span className="font-bold text-slate-900">{project.progress ?? 0}%</span>
+                        </div>
+                        <ProgressBar
+                          value={project.progress ?? 0}
+                          tone={project.status === "Completed" ? "green" : "blue"}
+                          label={`${project.name} progress`}
+                        />
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          {project.timePassed === null
+                            ? "Not started yet"
+                            : `${project.timePassed}% of the project period has passed`}
+                        </p>
                       </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Approved spending</dt>
-                        <dd className="font-semibold text-slate-900">{npr(project.approvedSpending ?? 0)}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Budget used</dt>
-                        <dd className="font-semibold text-slate-900">
-                          {percentageOf(project.approvedSpending ?? 0, project.budget)}%
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Cost per result</dt>
-                        <dd className="font-semibold text-slate-900">
-                          {project.cost ? `${npr(project.cost.amount)} per ${project.cost.unit}` : "Not available yet"}
-                        </dd>
-                      </div>
-                      <div className="col-span-2 border-t border-slate-200/60 pt-2.5">
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Your confirmed funding</dt>
-                        <dd className="font-semibold text-slate-900">
-                          {npr(project.myConfirmedFunding)}
-                          {project.myWaitingFunding > 0 && (
-                            <span className="ml-2 font-medium text-amber-600">
-                              + {npr(project.myWaitingFunding)} waiting for your confirmation
-                            </span>
-                          )}
-                        </dd>
-                      </div>
-                    </dl>
+
+                      <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">Project budget</dt>
+                          <dd className="font-semibold text-slate-900">{npr(project.budget ?? 0)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">Approved spending</dt>
+                          <dd className="font-semibold text-slate-900">{npr(project.approvedSpending ?? 0)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">Budget used</dt>
+                          <dd className="font-semibold text-slate-900">
+                            {percentageOf(project.approvedSpending ?? 0, project.budget ?? 0)}%
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">Cost per result</dt>
+                          <dd className="font-semibold text-slate-900">
+                            {project.cost ? `${npr(project.cost.amount)} per ${project.cost.unit}` : "Not available yet"}
+                          </dd>
+                        </div>
+                        <div className="col-span-2 border-t border-slate-200/60 pt-2.5">
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">Your confirmed funding</dt>
+                          <dd className="font-semibold text-slate-900">
+                            {npr(project.myConfirmedFunding)}
+                            {project.myWaitingFunding > 0 && (
+                              <span className="ml-2 font-medium text-amber-600">
+                                + {npr(project.myWaitingFunding)} waiting for your confirmation
+                              </span>
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                    </>
                   ) : (
-                    <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Project budget</dt>
-                        <dd className="font-semibold text-slate-900">{npr(project.budget)}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase text-slate-400">Project period</dt>
-                        <dd className="font-semibold text-slate-900">
-                          {fmtDate(project.startDate)} to {fmtDate(project.endDate)}
-                        </dd>
-                      </div>
-                    </dl>
+                    <>
+                      <p className="line-clamp-3 text-xs leading-relaxed text-slate-600">
+                        {project.summary || "No project description provided."}
+                      </p>
+
+                      <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">Start date</dt>
+                          <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900">
+                            <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            {fmtDate(project.startDate)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase text-slate-400">End date</dt>
+                          <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-900">
+                            <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            {fmtDate(project.endDate)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </>
                   )}
                 </div>
 
@@ -443,7 +466,8 @@ export default function DonorProjectsPage() {
 
         <p className="text-xs text-slate-400">
           Spending includes only approved expenses. Results are based on verified target updates. Dates are shown in
-          AD. Spending, results and cost per result are shown only for projects you support.
+          AD. Budgets, spending, progress, results and cost per result are shown only for projects you support; other
+          projects show basic overview details only.
         </p>
       </main>
 
@@ -458,11 +482,20 @@ export default function DonorProjectsPage() {
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
               <Pill label={detail.status} tone={statusTone[detail.status]} />
-              <Pill label={detail.isSupported ? "You support this project" : "Not funded by you"} tone="blue" />
+              <Pill
+                label={detail.isSupported ? "You support this project" : "Basic overview only"}
+                tone="blue"
+              />
               <Pill label="View only" tone="blue" />
             </div>
 
-            {detail.summary && <p className="text-xs text-slate-600">{detail.summary}</p>}
+            {detail.summary ? (
+              <p className="text-xs leading-relaxed text-slate-600">{detail.summary}</p>
+            ) : (
+              !detail.isSupported && (
+                <p className="text-xs italic text-slate-400">No project description provided.</p>
+              )
+            )}
 
             {detail.isSupported ? (
               <>
@@ -475,7 +508,7 @@ export default function DonorProjectsPage() {
                   <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs sm:grid-cols-4">
                     <div>
                       <dt className="text-[10px] font-semibold uppercase text-slate-400">Project budget</dt>
-                      <dd className="font-bold text-slate-900">{npr(detail.budget)}</dd>
+                      <dd className="font-bold text-slate-900">{npr(detail.budget ?? 0)}</dd>
                     </div>
                     <div>
                       <dt className="text-[10px] font-semibold uppercase text-slate-400">Approved spending</dt>
@@ -484,7 +517,7 @@ export default function DonorProjectsPage() {
                     <div>
                       <dt className="text-[10px] font-semibold uppercase text-slate-400">Budget used</dt>
                       <dd className="font-bold text-slate-900">
-                        {percentageOf(detail.approvedSpending ?? 0, detail.budget)}%
+                        {percentageOf(detail.approvedSpending ?? 0, detail.budget ?? 0)}%
                       </dd>
                     </div>
                     <div>
@@ -508,9 +541,9 @@ export default function DonorProjectsPage() {
                     <div>
                       <div className="mb-1 flex justify-between">
                         <span className="text-slate-500">Overall approved progress</span>
-                        <span className="font-bold text-slate-900">{detail.progress}%</span>
+                        <span className="font-bold text-slate-900">{detail.progress ?? 0}%</span>
                       </div>
-                      <ProgressBar value={detail.progress} label={`${detail.name} progress`} />
+                      <ProgressBar value={detail.progress ?? 0} label={`${detail.name} progress`} />
                     </div>
 
                     {detail.targets.length === 0 ? (
@@ -554,29 +587,21 @@ export default function DonorProjectsPage() {
               <div>
                 <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">1. Overview</h4>
 
-                <div className="space-y-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
-                  <dl className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs">
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
-                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Organization</dt>
+                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Implemented by</dt>
                       <dd className="font-semibold text-slate-900">{detail.organizationName}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Project budget</dt>
-                      <dd className="font-semibold text-slate-900">{npr(detail.budget)}</dd>
+                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Sector</dt>
+                      <dd className="font-semibold text-slate-900">{detail.sector}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Location</dt>
+                      <dd className="font-semibold text-slate-900">{detail.location}</dd>
                     </div>
                   </dl>
-
-                  <div>
-                    <div className="mb-1 flex justify-between">
-                      <span className="text-slate-500">Overall approved progress</span>
-                      <span className="font-bold text-slate-900">{detail.progress}%</span>
-                    </div>
-                    <ProgressBar value={detail.progress} label={`${detail.name} progress`} />
-                  </div>
-
-                  <p className="text-[11px] text-slate-500">
-                    Spending, verified results and cost per result are shown only to donors who fund this project.
-                  </p>
                 </div>
               </div>
             )}

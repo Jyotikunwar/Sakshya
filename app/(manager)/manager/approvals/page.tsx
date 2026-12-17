@@ -1,294 +1,251 @@
 "use client";
 
-import { useId, useState } from "react";
+import Link from "next/link";
+import { useEffect, useState, useTransition } from "react";
 import {
-  CheckCircle2,
-  XCircle,
-  Clock,
-  AlertCircle,
-  Search,
-  RotateCcw,
-  Eye,
-  X,
-  Check,
-  FolderKanban,
-  FileText,
-  DollarSign,
-  Calendar,
-  Layers,
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Eye,
+  Layers,
+  RotateCcw,
+  Search,
+  XCircle,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
-import { npr } from "@/lib/format";
+import { Modal } from "@/components/shared/Modal";
+import { InlineTableSkeleton } from "@/components/shared/PageSkeleton";
+import {
+  getManagerApprovalsData,
+  type ApprovalKind,
+  type ApprovalStatus,
+  type ManagerApprovalItem,
+} from "@/app/actions/manager/approvals";
+import {
+  approveExpense,
+  approveSharedCost,
+  rejectExpense,
+  rejectSharedCost,
+} from "@/app/actions/manager/expenses";
+import { approveUpdate, rejectUpdate } from "@/app/actions/manager/target";
 
-export type ApprovalType =
-  | "Expense Approval"
-  | "Activity Report Approval"
-  | "Budget Revision Request"
-  | "Project Scope Change";
-
-export type ApprovalStatus = "Pending" | "Approved" | "Rejected";
-
-export type ApprovalRequest = {
-  id: string;
-  code: string;
-  type: ApprovalType;
-  title: string;
-  projectName: string;
-  projectCode: string;
-  submittedBy: string;
-  submittedRole: string;
-  submittedDate: string;
-  status: ApprovalStatus;
-  amount?: number;
-  details: string;
-  justification: string;
-  decisionNote?: string;
-  decisionDate?: string;
+const fmtDate = (iso: string) => {
+  const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kathmandu",
+  });
 };
 
-const initialApprovals: ApprovalRequest[] = [
-  {
-    id: "appr-1",
-    code: "REQ-2026-01",
-    type: "Expense Approval",
-    title: "12x Refurbished Desktop PCs & Network Switch Procurement",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    submittedBy: "Sita Sharma",
-    submittedRole: "Project Lead",
-    submittedDate: "12 Jan 2026",
-    status: "Approved",
-    amount: 320000,
-    details: "Bulk hardware procurement for setting up computer laboratories across 12 designated school wards in Nuwakot.",
-    justification: "Three competitive quotations gathered. Selected vendor matches technical specs and offers free delivery and 1-year replacement warranty.",
-    decisionNote: "Approved based on procurement committee minutes #4.",
-    decisionDate: "14 Jan 2026",
-  },
-  {
-    id: "appr-2",
-    code: "REQ-2026-02",
-    type: "Budget Revision Request",
-    title: "Reallocate Travel Savings to Additional Nutritious Food Kits",
-    projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    submittedBy: "Dr. Bishal Adhikari",
-    submittedRole: "Health Officer",
-    submittedDate: "18 Feb 2026",
-    status: "Pending",
-    amount: 85000,
-    details: "Transfer NPR 85,000 from local vehicle hire underspend into dietary supplement packages to reach 100 extra malnourished infants.",
-    justification: "Field camp participation exceeded projections by 25%. Adequate surplus available in fuel & rental budget line.",
-  },
-  {
-    id: "appr-3",
-    code: "REQ-2026-03",
-    type: "Activity Report Approval",
-    title: "Quarterly Field Verification & Water Quality Handover Report",
-    projectName: "Karnali Safe Drinking Water Initiative",
-    projectCode: "PRJ-004",
-    submittedBy: "Dipendra Shahi",
-    submittedRole: "Regional Engineer",
-    submittedDate: "20 Feb 2026",
-    status: "Approved",
-    details: "Final milestone activity report detailing bacteriological water tests, community tap-stand handover minutes, and signed maintenance agreements.",
-    justification: "Mandatory milestone report required prior to requesting final donor grant disbursement tranche.",
-    decisionNote: "Verified and validated with local water users committee.",
-    decisionDate: "22 Feb 2026",
-  },
-  {
-    id: "appr-4",
-    code: "REQ-2026-04",
-    type: "Project Scope Change",
-    title: "Extend Project Completion Timeline by 45 Days Due to Floods",
-    projectName: "Community Climate Resilient Farming",
-    projectCode: "PRJ-003",
-    submittedBy: "Sunita Chaudhary",
-    submittedRole: "Agronomist",
-    submittedDate: "05 Mar 2026",
-    status: "Pending",
-    details: "Request extension of the agroforestry seedling planting cycle from 15 May to 30 June due to monsoon riverbank water-logging.",
-    justification: "Heavy premature showers delayed sapling survival bed preparation. No extra cost involved.",
-  },
-  {
-    id: "appr-5",
-    code: "REQ-2026-05",
-    type: "Expense Approval",
-    title: "Emergency Diagnostic Medical Consumables Replenishment",
-    projectName: "Community Health & Nutrition Camp",
-    projectCode: "PRJ-002",
-    submittedBy: "Pooja Gurung",
-    submittedRole: "Logistics Coordinator",
-    submittedDate: "10 Mar 2026",
-    status: "Pending",
-    amount: 62000,
-    details: "Rapid procurement of glucose strips, lancets, and antiseptic solutions for Ward 4 health camp.",
-    justification: "Patient footfall higher than estimated by local health post.",
-  },
-  {
-    id: "appr-6",
-    code: "REQ-2026-06",
-    type: "Expense Approval",
-    title: "International Aviation Consultant Flight Booking",
-    projectName: "Community Climate Resilient Farming",
-    projectCode: "PRJ-003",
-    submittedBy: "Sunita Chaudhary",
-    submittedRole: "Agronomist",
-    submittedDate: "01 Apr 2026",
-    status: "Rejected",
-    amount: 28000,
-    details: "Airfare booking for external guest speaker without committee pre-approval.",
-    justification: "Speaker invited on short notice for seminar.",
-    decisionNote: "Flight tickets booked outside travel policy threshold and without prior requisition memo.",
-    decisionDate: "03 Apr 2026",
-  },
-  {
-    id: "appr-7",
-    code: "REQ-2026-07",
-    type: "Activity Report Approval",
-    title: "Teacher Pedagogy Workshop Batch 1 Training Completion Log",
-    projectName: "Rural Student Digital Literacy",
-    projectCode: "PRJ-001",
-    submittedBy: "Ramesh Thapa",
-    submittedRole: "Lead Educator",
-    submittedDate: "16 Apr 2026",
-    status: "Pending",
-    details: "Submission of daily participant attendance sheets, test scores, and feedback evaluations for 38 certified school teachers.",
-    justification: "Verification required to disburse trainer fee balance.",
-  },
-];
-
-const typeStyles: Record<ApprovalType, { badge: string }> = {
-  "Expense Approval": { badge: "bg-blue-50 text-blue-700 border-blue-200" },
-  "Activity Report Approval": { badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  "Budget Revision Request": { badge: "bg-purple-50 text-purple-700 border-purple-200" },
-  "Project Scope Change": { badge: "bg-amber-50 text-amber-700 border-amber-200" },
+const statusBadge: Record<ApprovalStatus, string> = {
+  Pending: "border-amber-200 bg-amber-50 text-amber-800",
+  Approved: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  Rejected: "border-rose-200 bg-rose-50 text-rose-800",
 };
 
-const statusStyles: Record<ApprovalStatus, { badge: string; dot: string }> = {
-  Approved: { badge: "bg-emerald-50 text-emerald-700 border-emerald-200/60", dot: "bg-emerald-500" },
-  Pending: { badge: "bg-amber-50 text-amber-700 border-amber-200/60", dot: "bg-amber-500" },
-  Rejected: { badge: "bg-rose-50 text-rose-700 border-rose-200/60", dot: "bg-rose-500" },
+const kindBadge: Record<ApprovalKind, string> = {
+  "Expense Approval": "bg-blue-50 text-blue-700 border-blue-200/70",
+  "Shared Cost Approval": "bg-indigo-50 text-indigo-700 border-indigo-200/70",
+  "Target Result Approval": "bg-emerald-50 text-emerald-700 border-emerald-200/70",
 };
 
 export default function ApprovalsPage() {
-  const statusFilterId = useId();
-  const typeFilterId = useId();
-  const projectFilterId = useId();
+  const [items, setItems] = useState<ManagerApprovalItem[]>([]);
+  const [currentUserId, setCurrentUserId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
 
-  const [requests, setRequests] = useState<ApprovalRequest[]>(initialApprovals);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<"All" | ApprovalStatus>("All");
-  const [selectedType, setSelectedType] = useState<"All" | ApprovalType>("All");
+  const [selectedKind, setSelectedKind] = useState<"All" | ApprovalKind>("All");
   const [selectedProject, setSelectedProject] = useState("All");
 
-  // Modals
-  const [reviewingRequest, setReviewingRequest] = useState<ApprovalRequest | null>(null);
-  const [decisionNotes, setDecisionNotes] = useState("");
+  const [reviewing, setReviewing] = useState<ManagerApprovalItem | null>(null);
+  const [viewing, setViewing] = useState<ManagerApprovalItem | null>(null);
+  const [decisionNote, setDecisionNote] = useState("");
+  const [overAck, setOverAck] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [isPending, startTransition] = useTransition();
 
-  // Counts
-  const totalCount = requests.length;
-  const pendingCount = requests.filter((r) => r.status === "Pending").length;
-  const approvedCount = requests.filter((r) => r.status === "Approved").length;
-  const rejectedCount = requests.filter((r) => r.status === "Rejected").length;
+  async function refresh() {
+    try {
+      const res = await getManagerApprovalsData();
+      if (!res.ok) {
+        setLoadError(res.error);
+        return;
+      }
+      setItems(res.data.items);
+      setCurrentUserId(res.data.currentUserId);
+      setLoadError("");
+    } catch {
+      setLoadError("Could not load approvals queue. Please refresh.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  const projectList = Array.from(new Set(requests.map((r) => r.projectName)));
-  const typeList: ApprovalType[] = [
-    "Expense Approval",
-    "Activity Report Approval",
-    "Budget Revision Request",
-    "Project Scope Change",
-  ];
+  useEffect(() => {
+    let active = true;
+    getManagerApprovalsData()
+      .then((res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setLoadError(res.error);
+          setLoading(false);
+          return;
+        }
+        setItems(res.data.items);
+        setCurrentUserId(res.data.currentUserId);
+        setLoadError("");
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError("Could not load approvals queue. Please refresh.");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  // Filtered List
-  const filteredRequests = requests.filter((req) => {
-    const matchesSearch =
-      searchQuery.trim() === "" ||
-      req.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      req.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      req.submittedBy.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      req.projectName.toLowerCase().includes(searchQuery.toLowerCase());
+  const projectNames = Array.from(new Set(items.map((i) => i.projectName))).sort();
 
-    const matchesStatus = selectedStatus === "All" || req.status === selectedStatus;
-    const matchesType = selectedType === "All" || req.type === selectedType;
-    const matchesProject = selectedProject === "All" || req.projectName === selectedProject;
-
-    return matchesSearch && matchesStatus && matchesType && matchesProject;
+  const filtered = items.filter((item) => {
+    if (selectedStatus !== "All" && item.status !== selectedStatus) return false;
+    if (selectedKind !== "All" && item.kind !== selectedKind) return false;
+    if (selectedProject !== "All" && item.projectName !== selectedProject) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return [item.code, item.title, item.submittedBy, item.projectName, item.projectCode]
+      .join(" ")
+      .toLowerCase()
+      .includes(q);
   });
 
-  // Action handlers
-  function handleDirectApprove(id: string) {
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              status: "Approved",
-              decisionNote: "Directly approved by Project Manager.",
-              decisionDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-            }
-          : r
-      )
-    );
+  const pendingCount = items.filter((i) => i.status === "Pending").length;
+  const approvedCount = items.filter((i) => i.status === "Approved").length;
+  const rejectedCount = items.filter((i) => i.status === "Rejected").length;
+
+  function openReview(item: ManagerApprovalItem) {
+    setViewing(null);
+    setReviewing(item);
+    setDecisionNote("");
+    setOverAck(false);
+    setActionError("");
   }
 
-  function handleReviewApprove() {
-    if (!reviewingRequest) return;
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === reviewingRequest.id
-          ? {
-              ...r,
-              status: "Approved",
-              decisionNote: decisionNotes.trim() || "Approved by Project Manager.",
-              decisionDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-            }
-          : r
-      )
-    );
-    setReviewingRequest(null);
-    setDecisionNotes("");
-  }
-
-  function handleReviewReject() {
-    if (!reviewingRequest) return;
-    if (!decisionNotes.trim()) {
-      alert("Please provide a reason for rejection.");
+  function handleApprove() {
+    if (!reviewing) return;
+    setActionError("");
+    if (reviewing.requiresOverrunAck && !overAck) {
+      setActionError("Acknowledge the budget/funding warning before approving.");
       return;
     }
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === reviewingRequest.id
-          ? {
-              ...r,
-              status: "Rejected",
-              decisionNote: decisionNotes.trim(),
-              decisionDate: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-            }
-          : r
-      )
-    );
-    setReviewingRequest(null);
-    setDecisionNotes("");
+
+    startTransition(async () => {
+      if (reviewing.kind === "Expense Approval") {
+        const res = await approveExpense(
+          reviewing.targetId,
+          overAck,
+          reviewing.version ?? ""
+        );
+        if (!res.ok) {
+          setActionError(res.error);
+          return;
+        }
+      } else if (reviewing.kind === "Shared Cost Approval") {
+        const res = await approveSharedCost(
+          reviewing.targetId,
+          overAck,
+          reviewing.version
+        );
+        if (!res.ok) {
+          setActionError(res.error);
+          return;
+        }
+      } else {
+        const res = await approveUpdate(reviewing.targetId, decisionNote || undefined);
+        if (!res.ok) {
+          setActionError(res.error);
+          return;
+        }
+      }
+      setToast(`${reviewing.code} approved.`);
+      setReviewing(null);
+      await refresh();
+    });
+  }
+
+  function handleReject() {
+    if (!reviewing) return;
+    setActionError("");
+    if (!decisionNote.trim()) {
+      setActionError("A rejection reason is required.");
+      return;
+    }
+
+    startTransition(async () => {
+      if (reviewing.kind === "Expense Approval") {
+        const res = await rejectExpense(reviewing.targetId, decisionNote);
+        if (!res.ok) {
+          setActionError(res.error);
+          return;
+        }
+      } else if (reviewing.kind === "Shared Cost Approval") {
+        const res = await rejectSharedCost(reviewing.targetId, decisionNote);
+        if (!res.ok) {
+          setActionError(res.error);
+          return;
+        }
+      } else {
+        const res = await rejectUpdate(reviewing.targetId, decisionNote);
+        if (!res.ok) {
+          setActionError(res.error);
+          return;
+        }
+      }
+      setToast(`${reviewing.code} rejected.`);
+      setReviewing(null);
+      await refresh();
+    });
   }
 
   return (
     <>
       <ManagerTopBar
         title="Approvals"
-        subtitle="Review and authorize pending expenses, activity reports, and change requests"
+        subtitle="Review Finance Officer expense submissions and Field Staff target results"
         searchPlaceholder="Search approval ID, title, submitter, project..."
         onSearch={setSearchQuery}
       />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-        {/* Top 4 Summary Cards */}
+        {toast && (
+          <div className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
+            <span>{toast}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="cursor-pointer font-bold hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Pending Approvals"
             value={pendingCount}
-            note="Awaiting your authorization"
+            note="Awaiting your review"
             icon={<Clock className="h-5 w-5" />}
             tone="amber"
             highlight={pendingCount > 0}
@@ -296,378 +253,375 @@ export default function ApprovalsPage() {
           <StatCard
             label="Approved Items"
             value={approvedCount}
-            note="Clearance granted"
+            note="Verified & approved"
             icon={<CheckCircle2 className="h-5 w-5" />}
             tone="emerald"
           />
           <StatCard
             label="Rejected Items"
             value={rejectedCount}
-            note="Returned with notes"
+            note="Returned for revision"
             icon={<XCircle className="h-5 w-5" />}
             tone="rose"
           />
           <StatCard
-            label="Total Submissions"
-            value={totalCount}
-            note="All-time decision trail"
+            label="Total Records"
+            value={items.length}
+            note="Live submissions from team"
             icon={<Layers className="h-5 w-5" />}
             tone="blue"
           />
         </div>
 
-        {/* Action Toolbar & Filters */}
-        <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
           <div className="flex flex-1 flex-wrap items-center gap-3">
-            {/* Search Input */}
             <div className="relative min-w-[220px] flex-1 max-w-sm">
-              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
-                type="text"
-                placeholder="Search requests, submitters, projects..."
+                type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 transition"
+                placeholder="Search code, title, submitter, project..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-900 outline-none focus:border-blue-600 focus:bg-white"
               />
             </div>
 
-            {/* Status Filter */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={statusFilterId} className="text-xs font-semibold text-slate-500">
-                Status:
-              </label>
-              <select
-                id={statusFilterId}
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value as "All" | ApprovalStatus)}
-                aria-label="Filter approvals by status"
-                className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-              >
-                <option value="All">All Statuses</option>
-                <option value="Pending">Pending (Needs Action)</option>
-                <option value="Approved">Approved</option>
-                <option value="Rejected">Rejected</option>
-              </select>
-            </div>
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value as "All" | ApprovalStatus)}
+              aria-label="Filter by status"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Pending">Pending</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+            </select>
 
-            {/* Type Filter */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={typeFilterId} className="text-xs font-semibold text-slate-500">
-                Type:
-              </label>
-              <select
-                id={typeFilterId}
-                value={selectedType}
-                onChange={(e) => setSelectedType(e.target.value as "All" | ApprovalType)}
-                aria-label="Filter approvals by request type"
-                className="max-w-[180px] truncate rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-              >
-                <option value="All">All Request Types</option>
-                {typeList.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              value={selectedKind}
+              onChange={(e) => setSelectedKind(e.target.value as "All" | ApprovalKind)}
+              aria-label="Filter by category"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+            >
+              <option value="All">All Types</option>
+              <option value="Expense Approval">Expense Approval</option>
+              <option value="Shared Cost Approval">Shared Cost Approval</option>
+              <option value="Target Result Approval">Target Result Approval</option>
+            </select>
 
-            {/* Project Filter */}
-            <div className="flex items-center gap-2">
-              <label htmlFor={projectFilterId} className="text-xs font-semibold text-slate-500">
-                Project:
-              </label>
-              <select
-                id={projectFilterId}
-                value={selectedProject}
-                onChange={(e) => setSelectedProject(e.target.value)}
-                aria-label="Filter approvals by project"
-                className="max-w-[180px] truncate rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
-              >
-                <option value="All">All Projects</option>
-                {projectList.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              value={selectedProject}
+              onChange={(e) => setSelectedProject(e.target.value)}
+              aria-label="Filter by project"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+            >
+              <option value="All">All Projects</option>
+              {projectNames.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
 
-            {/* Reset */}
-            {(searchQuery || selectedStatus !== "All" || selectedType !== "All" || selectedProject !== "All") && (
+            {(searchQuery ||
+              selectedStatus !== "All" ||
+              selectedKind !== "All" ||
+              selectedProject !== "All") && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery("");
                   setSelectedStatus("All");
-                  setSelectedType("All");
+                  setSelectedKind("All");
                   setSelectedProject("All");
                 }}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset
               </button>
             )}
           </div>
+
+          <Link
+            href="/manager/expenses"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Open Expenses & Budgets
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
 
-        {/* Requests Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-          <div className="border-b border-slate-200/80 px-6 py-4 flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900">
-              Approval Queue & Request Trail ({filteredRequests.length})
-            </h2>
-            <span className="text-xs text-slate-500">
-              Showing {filteredRequests.length} of {requests.length} submissions
-            </span>
+        {loading ? (
+          <div className="rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+            <InlineTableSkeleton lines={5} />
           </div>
+        ) : loadError ? (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-xs font-medium text-rose-800">
+            {loadError}
+          </div>
+        ) : (
+          <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <h2 className="text-base font-bold text-slate-900">
+                Approval Queue ({filtered.length})
+              </h2>
+              <span className="text-xs text-slate-500">
+                Live submissions from Finance & Field Staff
+              </span>
+            </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/75 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-3.5">Request Ref & Title</th>
-                  <th className="px-6 py-3.5">Category</th>
-                  <th className="px-6 py-3.5">Submitted By</th>
-                  <th className="px-6 py-3.5">Project</th>
-                  <th className="px-6 py-3.5">Amount / Value</th>
-                  <th className="px-6 py-3.5">Status</th>
-                  <th className="px-6 py-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRequests.length === 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
-                      <Clock className="mx-auto h-8 w-8 text-slate-300 mb-2" />
-                      <p className="font-medium text-slate-700">No requests found</p>
-                      <p className="text-xs text-slate-400 mt-1">Try adjusting your filters or search keywords.</p>
-                    </td>
+                    <th className="px-5 py-3">Ref & Title</th>
+                    <th className="px-4 py-3">Type</th>
+                    <th className="px-4 py-3">Submitted By</th>
+                    <th className="px-4 py-3">Project</th>
+                    <th className="px-4 py-3 text-right">Amount / Result</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
-                ) : (
-                  filteredRequests.map((req) => {
-                    const st = statusStyles[req.status];
-                    const tStyle = typeStyles[req.type];
-
-                    return (
-                      <tr key={req.id} className="hover:bg-slate-50/60 transition group">
-                        {/* Ref & Title */}
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col">
-                            <span className="text-xs font-bold text-blue-600">{req.code}</span>
-                            <span className="font-semibold text-slate-900 group-hover:text-blue-600 transition">
-                              {req.title}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-10 text-center text-slate-500">
+                        No submissions match your filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.map((item) => {
+                      const isOwn = item.submittedById === currentUserId;
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5">
+                            <span className="font-mono font-bold text-blue-600">
+                              {item.code}
                             </span>
-                            <span className="text-xs text-slate-400 mt-0.5">Submitted on {req.submittedDate}</span>
-                          </div>
-                        </td>
-
-                        {/* Request Type */}
-                        <td className="px-6 py-4">
-                          <span
-                            className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-semibold border ${tStyle.badge}`}
-                          >
-                            {req.type}
-                          </span>
-                        </td>
-
-                        {/* Submitted By */}
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 font-bold text-xs border border-slate-200">
-                              {req.submittedBy.charAt(0)}
+                            <p className="mt-0.5 font-semibold text-slate-900">{item.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {fmtDate(item.submittedDate)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span
+                              className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${kindBadge[item.kind]}`}
+                            >
+                              {item.kind}
                             </span>
-                            <div className="flex flex-col">
-                              <span className="text-xs font-semibold text-slate-900">{req.submittedBy}</span>
-                              <span className="text-[11px] text-slate-500">{req.submittedRole}</span>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Project */}
-                        <td className="px-6 py-4">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800">
-                            <FolderKanban className="h-3.5 w-3.5 text-slate-400" />
-                            {req.projectName}
-                          </span>
-                        </td>
-
-                        {/* Amount / Value */}
-                        <td className="px-6 py-4">
-                          {req.amount !== undefined ? (
-                            <span className="font-bold text-slate-900 text-sm">{npr(req.amount)}</span>
-                          ) : (
-                            <span className="text-xs text-slate-400 italic">Timeline / Scope</span>
-                          )}
-                        </td>
-
-                        {/* Status */}
-                        <td className="px-6 py-4">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border ${st.badge}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
-                            {req.status}
-                          </span>
-                        </td>
-
-                        {/* Actions */}
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* Direct Quick Approve if Pending */}
-                            {req.status === "Pending" && (
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <p className="font-semibold text-slate-900">{item.submittedBy}</p>
+                            <p className="text-[11px] text-slate-500">{item.submittedRole}</p>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <p className="font-medium text-slate-900">
+                              {item.projectCode} · {item.projectName}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900">
+                            {item.valueLabel ?? "—"}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusBadge[item.status]}`}
+                            >
+                              {item.status}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleDirectApprove(req.id)}
-                                title="Quick Approve"
-                                className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50 transition cursor-pointer"
+                                onClick={() => setViewing(item)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
-                                <CheckCircle2 className="h-4 w-4" />
+                                <Eye className="h-3.5 w-3.5" />
+                                View
                               </button>
-                            )}
-
-                            {/* Review & Decision Modal */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReviewingRequest(req);
-                                setDecisionNotes(req.decisionNote || "");
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-blue-600 transition shadow-2xs cursor-pointer"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                              {req.status === "Pending" ? "Review & Decide" : "Details"}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                              {item.status === "Pending" && (
+                                <button
+                                  type="button"
+                                  disabled={isOwn}
+                                  title={
+                                    isOwn
+                                      ? "You submitted this item yourself"
+                                      : "Review & Approve/Reject"
+                                  }
+                                  onClick={() => openReview(item)}
+                                  className="cursor-pointer rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  Review
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </main>
 
-      {/* MODAL: Review & Decision Modal */}
-      {reviewingRequest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+      {viewing && (
+        <Modal
+          title={`${viewing.code} · ${viewing.title}`}
+          subtitle={`${viewing.kind} · ${viewing.status}`}
+          onClose={() => setViewing(null)}
+          wide
+        >
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
               <div>
-                <span className="text-xs font-bold text-blue-600">{reviewingRequest.code}</span>
-                <h3 className="text-base font-bold text-slate-900">{reviewingRequest.title}</h3>
+                <span className="text-slate-500">Submitted By</span>
+                <p className="font-semibold text-slate-900">
+                  {viewing.submittedBy} ({viewing.submittedRole})
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setReviewingRequest(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              <div>
+                <span className="text-slate-500">Amount / Value</span>
+                <p className="font-bold text-slate-900">{viewing.valueLabel ?? "—"}</p>
+              </div>
+            </div>
+            <div>
+              <h4 className="font-semibold text-slate-700">Details</h4>
+              <p className="mt-1 text-slate-600">{viewing.details}</p>
+            </div>
+            <div>
+              <h4 className="font-semibold text-slate-700">Notes</h4>
+              <p className="mt-1 text-slate-600">{viewing.justification}</p>
+            </div>
+            {viewing.billUrl && (
+              <a
+                href={viewing.billUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
               >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-4 text-sm">
-              <div className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                <div>
-                  <span className="text-xs text-slate-400">Request Type:</span>
-                  <p className="font-bold text-slate-900">{reviewingRequest.type}</p>
-                </div>
-                {reviewingRequest.amount !== undefined && (
-                  <div className="text-right">
-                    <span className="text-xs text-slate-400">Financial Impact:</span>
-                    <p className="text-base font-extrabold text-blue-600">{npr(reviewingRequest.amount)}</p>
-                  </div>
-                )}
+                Open Supporting Bill <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+            {viewing.decisionNote && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800">
+                <strong>Decision Note:</strong> {viewing.decisionNote}
               </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <span className="text-slate-400">Project Designated</span>
-                  <p className="font-semibold text-slate-900 mt-0.5">{reviewingRequest.projectName}</p>
-                </div>
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <span className="text-slate-400">Submitted By</span>
-                  <p className="font-semibold text-slate-900 mt-0.5">
-                    {reviewingRequest.submittedBy} ({reviewingRequest.submittedRole})
-                  </p>
-                  <p className="text-slate-400 mt-0.5">{reviewingRequest.submittedDate}</p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-100 p-3.5">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Description of Request
-                </span>
-                <p className="text-slate-700 mt-1">{reviewingRequest.details}</p>
-              </div>
-
-              <div className="rounded-xl border border-slate-100 p-3.5">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Justification & Supporting Arguments
-                </span>
-                <p className="text-slate-700 mt-1">{reviewingRequest.justification}</p>
-              </div>
-
-              {/* Decision Section */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col gap-3">
-                <label className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                  Manager Decision Note / Reason
-                </label>
-                <textarea
-                  rows={2}
-                  value={decisionNotes}
-                  onChange={(e) => setDecisionNotes(e.target.value)}
-                  placeholder={
-                    reviewingRequest.status === "Pending"
-                      ? "Add approval note or state reason if rejecting..."
-                      : "Manager notes recorded."
-                  }
-                  readOnly={reviewingRequest.status !== "Pending"}
-                  className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                />
-
-                {reviewingRequest.decisionDate && (
-                  <p className="text-[11px] text-slate-400">
-                    Decision logged on {reviewingRequest.decisionDate}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-slate-100 p-4">
+            )}
+            <div className="flex justify-end border-t border-slate-100 pt-3">
               <button
                 type="button"
-                onClick={() => setReviewingRequest(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                onClick={() => setViewing(null)}
+                className="cursor-pointer rounded-xl bg-slate-900 px-4 py-2 font-bold text-white"
               >
                 Close
               </button>
-
-              {reviewingRequest.status === "Pending" && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleReviewReject}
-                    className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-                  >
-                    <XCircle className="h-4 w-4" />
-                    Reject Request
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleReviewApprove}
-                    className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Approve Request
-                  </button>
-                </div>
-              )}
             </div>
           </div>
-        </div>
+        </Modal>
+      )}
+
+      {reviewing && (
+        <Modal
+          title={`Review ${reviewing.code}`}
+          subtitle={`${reviewing.kind} · ${reviewing.projectCode} · ${reviewing.valueLabel ?? ""}`}
+          onClose={() => !isPending && setReviewing(null)}
+          wide
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-700">{reviewing.details}</p>
+
+            {reviewing.billUrl && (
+              <a
+                href={reviewing.billUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+              >
+                Open Supporting Bill <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+
+            {reviewing.kind === "Expense Approval" && !reviewing.billUrl && (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 font-medium text-rose-800">
+                This expense has no supporting bill attached and cannot be approved.
+              </p>
+            )}
+
+            {reviewing.requiresOverrunAck && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-900 space-y-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  <span>Exceeds project planned budget or confirmed funding</span>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={overAck}
+                    onChange={(e) => setOverAck(e.target.checked)}
+                    className="h-4 w-4 rounded border-rose-300"
+                  />
+                  I acknowledge this overrun and confirm approval.
+                </label>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Review Note / Rejection Reason (required when rejecting)
+              </label>
+              <textarea
+                rows={3}
+                value={decisionNote}
+                onChange={(e) => setDecisionNote(e.target.value)}
+                placeholder="Optional feedback when approving, required reason when rejecting..."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600"
+              />
+            </div>
+
+            {actionError && (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-medium text-rose-700">
+                {actionError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setReviewing(null)}
+                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={handleReject}
+                className="cursor-pointer rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                {isPending ? "Saving..." : "Reject"}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  (reviewing.kind === "Expense Approval" && !reviewing.billUrl) ||
+                  (Boolean(reviewing.requiresOverrunAck) && !overAck)
+                }
+                onClick={handleApprove}
+                className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isPending ? "Saving..." : "Approve"}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </>
   );

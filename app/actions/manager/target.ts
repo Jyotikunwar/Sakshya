@@ -909,6 +909,23 @@ export async function approveUpdate(
         );
       }
 
+      const [evCount, targetEvCount] = await Promise.all([
+        tx.evidence.count({
+          where: {
+            OR: [
+              { targetUpdateId: u.id },
+              ...(u.activityUpdateId ? [{ activityUpdateId: u.activityUpdateId }] : []),
+            ],
+          },
+        }),
+        tx.targetEvidence.count({ where: { targetUpdateId: u.id } }),
+      ]);
+      if (evCount + targetEvCount === 0) {
+        throw new ActionError(
+          "This submission has no supporting evidence attached, so it cannot be approved."
+        );
+      }
+
       const now = new Date();
       const changed = await tx.targetUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },

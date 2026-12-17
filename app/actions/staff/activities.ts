@@ -259,7 +259,39 @@ function parseSubmissionDate(raw: string): Date | null {
   const trimmed = raw.trim();
   if (!trimmed) return new Date();
   const parsed = new Date(`${trimmed}T00:00:00.000Z`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (parsed.getTime() > Date.now() + 24 * 60 * 60 * 1000) return null;
+  return parsed;
+}
+
+function hasValidImageMagicBytes(buf: Buffer, mime: string): boolean {
+  if (buf.length < 12) return false;
+  if (mime === "image/jpeg" || mime === "image/jpg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === "image/png") {
+    return (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    );
+  }
+  if (mime === "image/gif") {
+    return (
+      buf[0] === 0x47 &&
+      buf[1] === 0x49 &&
+      buf[2] === 0x46 &&
+      buf[3] === 0x38
+    );
+  }
+  if (mime === "image/webp") {
+    return (
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  return mime.startsWith("image/");
 }
 
 type StorageClient =
@@ -345,6 +377,9 @@ async function uploadEvidenceFiles(params: {
         ? "Photo"
         : "PDF Document"
     ) as StaffEvidenceType;
+    if (category === "Photo" && !f.type.startsWith("image/")) {
+      throw new ActionError(`${f.name}: a Field Photo must be an image file.`);
+    }
     const cleanedLocation = (m.location ?? "").trim();
     if (category === "Photo" && !cleanedLocation) {
       throw new ActionError(
@@ -354,6 +389,9 @@ async function uploadEvidenceFiles(params: {
     const safeName = f.name.replace(/[^\w.\- ]/g, "_").slice(0, 80);
     const path = `${params.folder}/${randomUUID()}-${safeName}`;
     const body = Buffer.from(await f.arrayBuffer());
+    if (f.type.startsWith("image/") && !hasValidImageMagicBytes(body, f.type)) {
+      throw new ActionError(`${f.name}: file contents do not match a valid image.`);
+    }
 
     let { error } = await params.storage.storage
       .from(BUCKET)
@@ -902,27 +940,22 @@ export async function submitWorkUpdate(
 
     const updateDate = parseSubmissionDate(submissionDateRaw);
     if (!updateDate) {
-      return { ok: false, error: "Enter a valid submission date." };
+      return { ok: false, error: "Enter a valid submission date (not in the future)." };
     }
 
     let increment: number | null = null;
     if (incrementRaw) {
       increment = Number(incrementRaw);
-      if (!Number.isFinite(increment) || increment <= 0) {
-        return { ok: false, error: "The actual value must be greater than 0." };
+      if (!Number.isFinite(increment) || increment <= 0 || increment > 1_000_000_000) {
+        return {
+          ok: false,
+          error: "The actual value must be greater than 0 and within allowed limits.",
+        };
       }
     }
 
-    if (files.length === 0 && increment === null) {
-      return {
-        ok: false,
-        error: "Add an actual value, or upload at least one supporting document.",
-      };
-    }
-    if (files.length > 0) {
-      const fileError = validateUploadFiles(files);
-      if (fileError) return { ok: false, error: fileError };
-    }
+    const fileError = validateUploadFiles(files);
+    if (fileError) return { ok: false, error: fileError };
 
     const activity = await prisma.activity.findFirst({
       where: {
@@ -975,11 +1008,38 @@ export async function submitWorkUpdate(
         activity.linkedTargetId ?? activity.primaryTargets[0]?.id ?? null;
     }
 
+    if (resolvedTargetId && increment === null) {
+      return {
+        ok: false,
+        error: "Enter the actual value achieved for this target.",
+      };
+    }
+
     if (increment !== null && !resolvedTargetId) {
       return {
         ok: false,
         error: "This activity has no linked target, so leave the number empty.",
       };
+    }
+
+    if (resolvedTargetId && increment !== null) {
+      const duplicate = await prisma.targetUpdate.findFirst({
+        where: {
+          targetId: resolvedTargetId,
+          updatedById: me.id,
+          status: "PENDING",
+          actualValue: increment,
+          updateDate,
+        },
+        select: { id: true },
+      });
+      if (duplicate) {
+        return {
+          ok: false,
+          error:
+            "You already submitted the same number for this date and it is waiting for review.",
+        };
+      }
     }
 
     const { rows: evidenceRows, paths } = await uploadEvidenceFiles({
@@ -1163,10 +1223,10 @@ export async function submitTargetProgress(
 
     if (!targetId) return { ok: false, error: "Choose a target." };
     const actualValue = Number(actualRaw);
-    if (!Number.isFinite(actualValue) || actualValue <= 0) {
+    if (!Number.isFinite(actualValue) || actualValue <= 0 || actualValue > 1_000_000_000) {
       return {
         ok: false,
-        error: "Actual achievement value must be greater than 0.",
+        error: "Actual achievement value must be greater than 0 and within allowed limits.",
       };
     }
     if (!note) {
@@ -1175,7 +1235,7 @@ export async function submitTargetProgress(
 
     const updateDate = parseSubmissionDate(submissionDateRaw);
     if (!updateDate) {
-      return { ok: false, error: "Enter a valid submission date." };
+      return { ok: false, error: "Enter a valid submission date (not in the future)." };
     }
 
     const fileError = validateUploadFiles(files);
@@ -1220,6 +1280,34 @@ export async function submitTargetProgress(
     const linkedActivityId =
       target.activityId ?? target.activities[0]?.id ?? null;
 
+    if (linkedActivityId) {
+      const act = await prisma.activity.findUnique({
+        where: { id: linkedActivityId },
+        select: { status: true },
+      });
+      if (act && (act.status === "COMPLETED" || act.status === "VERIFIED")) {
+        return { ok: false, error: "This activity is already completed." };
+      }
+    }
+
+    const duplicate = await prisma.targetUpdate.findFirst({
+      where: {
+        targetId: target.id,
+        updatedById: me.id,
+        status: "PENDING",
+        actualValue,
+        updateDate,
+      },
+      select: { id: true },
+    });
+    if (duplicate) {
+      return {
+        ok: false,
+        error:
+          "You already submitted the same number for this date and it is waiting for review.",
+      };
+    }
+
     const { rows: evidenceRows, paths } = await uploadEvidenceFiles({
       storage,
       adminClient,
@@ -1245,8 +1333,11 @@ export async function submitTargetProgress(
         });
         activityUpdateId = actUpd.id;
 
-        await tx.activity.update({
-          where: { id: linkedActivityId },
+        await tx.activity.updateMany({
+          where: {
+            id: linkedActivityId,
+            status: { notIn: ["COMPLETED", "VERIFIED"] },
+          },
           data: { status: "PENDING_REVIEW" },
         });
       }
@@ -1499,6 +1590,14 @@ export async function uploadActivityEvidence(
       let activityUpdateId: string;
 
       if (existingPendingUpdate) {
+        const stillPending = await tx.activityUpdate.count({
+          where: { id: existingPendingUpdate.id, status: "PENDING" },
+        });
+        if (stillPending !== 1) {
+          throw new ActionError(
+            "This submission was just reviewed. Upload the files as a new submission."
+          );
+        }
         activityUpdateId = existingPendingUpdate.id;
         if (
           existingPendingUpdate.targetUpdate &&
@@ -1661,6 +1760,23 @@ export async function deleteStaffEvidence(
         throw new ActionError(
           "Verified or already-reviewed evidence cannot be deleted."
         );
+      }
+
+      const links = [
+        ...(ev.targetUpdateId ? [{ targetUpdateId: ev.targetUpdateId }] : []),
+        ...(ev.activityUpdateId
+          ? [{ activityUpdateId: ev.activityUpdateId }]
+          : []),
+      ];
+      if (links.length > 0) {
+        const others = await tx.evidence.count({
+          where: { id: { not: ev.id }, OR: links },
+        });
+        if (others === 0) {
+          throw new ActionError(
+            "This is the only evidence file of a pending submission. Replace it instead of deleting it."
+          );
+        }
       }
 
       const deleted = await tx.evidence.deleteMany({

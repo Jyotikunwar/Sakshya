@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
+import { InlineTableSkeleton } from "@/components/shared/PageSkeleton";
 import { npr as formatNpr } from "@/lib/format";
 import { getImpactData } from "@/app/actions/manager/impact";
 import type {
@@ -394,14 +395,14 @@ export default function ImpactMonitoringPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+              <h2 className="text-base font-bold text-slate-900 tracking-tight">
                 Impact & Monitoring
               </h2>
               <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800 border border-blue-200">
                 <ShieldCheck className="h-3 w-3" /> PM
               </span>
             </div>
-            <p className="text-xs font-medium text-slate-500 mt-1">
+            <p className="text-xs text-slate-500 mt-0.5">
               Track verified project results, beneficiaries, and impact.
             </p>
           </div>
@@ -518,9 +519,13 @@ export default function ImpactMonitoringPage() {
                 </span>
 
                 {genderTotal === 0 ? (
-                  <p className="text-xs text-slate-400 italic">
-                    {isLoading ? "Loading..." : "No verified gender data yet."}
-                  </p>
+                  isLoading ? (
+                    <div className="h-4 w-44 animate-pulse rounded bg-slate-200" />
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">
+                      No verified gender data yet.
+                    </p>
+                  )
                 ) : (
                   <>
                     <div className="h-3.5 w-full rounded-full bg-slate-200 overflow-hidden flex shadow-inner">
@@ -575,9 +580,13 @@ export default function ImpactMonitoringPage() {
                 </span>
 
                 {ageTotal === 0 ? (
-                  <p className="text-xs text-slate-400 italic">
-                    {isLoading ? "Loading..." : "No verified age data yet."}
-                  </p>
+                  isLoading ? (
+                    <div className="h-4 w-44 animate-pulse rounded bg-slate-200" />
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">
+                      No verified age data yet.
+                    </p>
+                  )
                 ) : (
                   <>
                     <div className="h-3.5 w-full rounded-full bg-slate-200 overflow-hidden flex shadow-inner">
@@ -715,9 +724,7 @@ export default function ImpactMonitoringPage() {
           </div>
 
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 p-12 text-sm text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading indicators...
-            </div>
+            <InlineTableSkeleton lines={4} />
           ) : filteredIndicators.length === 0 ? (
             <div className="p-12 text-center text-slate-500">
               <Target className="mx-auto h-8 w-8 text-slate-300 mb-2" />
@@ -854,9 +861,13 @@ export default function ImpactMonitoringPage() {
           </div>
 
           {outcomes.length === 0 ? (
-            <p className="text-xs text-slate-400 italic">
-              {isLoading ? "Loading..." : "No verified results yet."}
-            </p>
+            isLoading ? (
+              <InlineTableSkeleton lines={3} />
+            ) : (
+              <p className="text-xs text-slate-400 italic">
+                No verified results yet.
+              </p>
+            )
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {outcomes.map((o) => (

@@ -162,7 +162,12 @@ export async function signInWithPasswordAction(input: {
       }
     }
 
-    await ensureAdminUser(email);
+    try {
+      await ensureAdminUser(email);
+    } catch (err) {
+      console.error("Admin login DB sync failed:", err);
+      return { error: "Unable to reach the database right now. Please try again." };
+    }
     const token = await createAdminSessionToken(email);
     const cookieStore = await cookies();
     cookieStore.set(ADMIN_COOKIE_NAME, token, {
@@ -193,7 +198,15 @@ export async function signInWithPasswordAction(input: {
     return { error: getAuthErrorMessage("InvalidCredentials") };
   }
 
-  const { user, accessError } = await syncAndGetAppUser();
+  let syncResult: Awaited<ReturnType<typeof syncAndGetAppUser>>;
+  try {
+    syncResult = await syncAndGetAppUser();
+  } catch (err) {
+    console.error("User sign-in DB sync failed:", err);
+    return { error: "Unable to reach the database right now. Please try again." };
+  }
+
+  const { user, accessError } = syncResult;
 
   if (accessError) {
     if (accessError !== "Configuration") {

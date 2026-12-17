@@ -10,7 +10,7 @@ export default function ManagerLayout({
   return (
     <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
       <RoleGuard allowedRoles={["PROJECT_MANAGER"]}>
-        <div className="flex min-h-screen bg-slate-50 text-slate-900 antialiased">
+        <div className="sakshya-portal flex min-h-screen bg-slate-50 text-slate-900 antialiased">
           <Suspense fallback={<aside className="hidden w-72 shrink-0 bg-slate-900 md:block" />}>
             <Sidebar />
           </Suspense>

@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr as formatNPR } from "@/lib/format";
 import {
   FileBarChart,
@@ -300,12 +301,14 @@ export default function FinancialReportsPage() {
 
   if (loading) {
     return (
-      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
-          <Loader2 className="animate-spin" size={18} />
-          Loading financial reports...
-        </div>
-      </main>
+      <>
+        <FinanceTopBar
+          title="Financial Reports"
+          subtitle="Review project finances and generate financial reports."
+          showSearch={false}
+        />
+        <PortalPageSkeleton />
+      </>
     );
   }
 
@@ -479,10 +482,10 @@ export default function FinancialReportsPage() {
         {/* Budget vs Expenses Chart */}
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="mb-5">
-            <h2 className="text-lg font-semibold text-slate-900">
+            <h2 className="text-base font-bold text-slate-900">
               Budget vs Expenses
             </h2>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500">
               Compare planned project budgets with approved spending.
             </p>
           </div>
@@ -543,10 +546,10 @@ export default function FinancialReportsPage() {
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">
+              <h2 className="text-base font-bold text-slate-900">
                 {generated ? "Generated Report" : reportType}
               </h2>
-              <p className="mt-1 text-sm text-slate-500">
+              <p className="mt-0.5 text-xs text-slate-500">
                 {generated
                   ? `Report generated on ${new Date().toLocaleDateString("en-GB")}`
                   : "Preview of the selected financial report."}

@@ -11,14 +11,11 @@ import {
   computeBudgetMetrics,
   computeBudgetedCostPerUnit,
   computeCostPerResult,
-  computeFundingOverview,
-  pct1,
   round2,
-  type FundingOverview,
 } from "@/lib/budget-metrics";
 
 /* ------------------------------------------------------------------ */
-/* Types (page.tsx imports these with `import type`)                   */
+/* Types                                                               */
 /* ------------------------------------------------------------------ */
 
 export type ExpenseStatus = "Pending" | "Approved" | "Rejected" | "Withdrawn";
@@ -37,7 +34,7 @@ export type ActivityBudgetInfo = {
   allocatedBudget: number;
   approvedDirectExpenses: number;
   approvedSharedCosts: number;
-  approvedExpenses: number; // approvedDirect + approvedShared
+  approvedExpenses: number;
   pendingExpenses: number;
   remainingBudget: number;
   utilizationPct: number;
@@ -50,22 +47,23 @@ export type ProjectInfo = {
   id: string;
   code: string;
   name: string;
-  budget: number; // planned project budget, NPR
-  allocatedBudget: number; // allocated from confirmed funding, NPR
-  confirmedFunding: number; // NPR, confirmed directly on project
+  budget: number; // 1. Planned Budget (PM sets & edits with audit reason)
+  confirmedFunding: number; // 2. Confirmed Funding (from Funding module, per project)
   approvedDirectExpenses: number;
   approvedSharedCosts: number;
-  approvedExpenses: number; // approvedDirect + approvedShared
+  approvedExpenses: number; // 3. Approved Spending (direct + shared)
   pendingExpenses: number;
-  remainingBudget: number; // allocatedBudget - approvedExpenses
+  remainingBudget: number; // budget - approvedExpenses
   remainingConfirmedFunding: number; // confirmedFunding - approvedExpenses
-  utilizationPct: number;
+  utilizationPct: number; // approvedExpenses / budget * 100
   isOverrun: boolean;
+  exceedsPlannedBudget: boolean;
+  exceedsConfirmedFunding: boolean;
   overrunAmount: number;
   allocatedToActivities: number;
-  unallocatedForActivities: number; // allocatedBudget - allocatedToActivities
-  startDate: string; // yyyy-mm-dd
-  endDate: string; // yyyy-mm-dd
+  unallocatedForActivities: number; // budget - allocatedToActivities
+  startDate: string;
+  endDate: string;
   status: string;
   costPerResult: {
     amount: number;
@@ -78,34 +76,6 @@ export type ProjectInfo = {
 export type ExpenseLink =
   | { kind: "activity"; id: string; code: string; name: string }
   | { kind: "shared"; category: string };
-
-export type Expense = {
-  id: string;
-  code: string;
-  title: string;
-  description?: string;
-  projectId: string;
-  activityId: string | null;
-  link: ExpenseLink;
-  category: string;
-  amount: number; // NPR
-  payee: string;
-  invoiceRef: string;
-  billFile: string;
-  billUrl: string | null;
-  recordedById: string;
-  recordedBy: string;
-  recordedByRole: string;
-  claimedBy?: string;
-  date: string; // yyyy-mm-dd
-  status: ExpenseStatus;
-  reviewedBy?: string;
-  reviewedOn?: string;
-  rejectionReason?: string;
-  notes?: string;
-  resubmittedFromCode?: string;
-  reversalOfCode?: string;
-};
 
 export type SharedCostActivityShare = {
   activityId: string;
@@ -123,22 +93,38 @@ export type SharedCostProjectShare = {
   activities: SharedCostActivityShare[];
 };
 
-export type SharedCostItem = {
-  id: string; // groupCode when multi-project, or SharedCost.id
+export type UnifiedExpenseRecord = {
+  id: string; // Expense.id or SharedCost groupKey
+  recordKind: "direct" | "shared";
   code: string;
   title: string;
+  description?: string;
+  projectId: string; // Primary projectId (or first project for multi-project shared cost)
+  projectCode: string;
+  projectName: string;
+  activityId: string | null;
+  link: ExpenseLink;
   category: string;
-  allocationMethod: "Equal" | "Proportional" | "Manual";
-  notes: string;
-  totalAmount: number;
-  costDate: string;
+  amount: number;
+  payee: string;
+  invoiceRef: string;
+  billFile: string;
+  billUrl: string | null;
+  recordedById: string;
+  recordedBy: string;
+  recordedByRole: string;
+  claimedBy?: string;
+  date: string; // yyyy-mm-dd
   status: ExpenseStatus;
-  createdById: string;
-  createdByName: string;
-  reviewedByName?: string;
+  version: string; // ISO updatedAt timestamp for optimistic concurrency check
+  reviewedBy?: string;
   reviewedOn?: string;
-  reviewNote?: string;
-  projectShares: SharedCostProjectShare[];
+  rejectionReason?: string;
+  notes?: string;
+  resubmittedFromCode?: string;
+  reversalOfCode?: string;
+  allocationMethod?: "Equal" | "Proportional" | "Manual";
+  projectShares?: SharedCostProjectShare[];
 };
 
 export type BudgetHistoryEntry = {
@@ -154,7 +140,7 @@ export type BudgetHistoryEntry = {
   newBudget?: number;
   reason?: string;
   actorName: string;
-  createdAt: string;
+  createdAt: string; // full ISO timestamp
 };
 
 export type ClosureSettlementChoice =
@@ -163,54 +149,41 @@ export type ClosureSettlementChoice =
   | "REALLOCATE_WITH_APPROVAL"
   | "NO_BALANCE";
 
-export type ClosureStatusLabel = "Pending Approval" | "Approved" | "Rejected";
-
-export type ProjectClosureRecord = {
-  id: string;
-  projectId: string;
-  projectCode: string;
-  projectName: string;
-  confirmedFunding: number;
-  approvedSpending: number;
-  remainingBalance: number;
-  pendingExpensesCount: number;
-  settlementMethod: ClosureSettlementChoice;
-  agreementRef: string;
-  decisionNotes: string;
-  status: ClosureStatusLabel;
-  reviewNote?: string;
-  initiatedByName: string;
-  approvedByName?: string;
-  closedAt?: string;
-  createdAt: string;
+export type ExpenseSummary = {
+  totalPlannedBudget: number;
+  totalConfirmedFunding: number;
+  totalApprovedSpending: number;
+  totalApprovedDirect: number;
+  totalApprovedShared: number;
+  totalPendingSpending: number;
+  remainingConfirmedFunding: number;
+  pendingCount: number;
 };
 
-export type CategoryReportRow = {
-  category: string;
-  amount: number;
-  count: number;
-  sharePct: number;
+export type ExpenseRecordsFilter = {
+  search?: string;
+  status?: "All" | ExpenseStatus;
+  kind?: "ALL" | "DIRECT" | "SHARED";
+  projectId?: string;
+  page?: number;
+  pageSize?: number;
 };
 
-export type MonthlyReportRow = {
-  monthKey: string;
-  monthLabel: string;
-  directExpenses: number;
-  sharedCosts: number;
-  total: number;
+export type ExpenseRecordsPageResult = {
+  items: UnifiedExpenseRecord[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 };
 
 export type ExpensePageData = {
   currentUser: { id: string; name: string };
-  fundingOverview: FundingOverview;
+  summary: ExpenseSummary;
   projects: ProjectInfo[];
   activities: ActivityBudgetInfo[];
-  expenses: Expense[];
-  sharedCosts: SharedCostItem[];
   budgetHistory: BudgetHistoryEntry[];
-  closures: ProjectClosureRecord[];
-  categoryBreakdown: CategoryReportRow[];
-  monthlyBreakdown: MonthlyReportRow[];
+  recordsPage: ExpenseRecordsPageResult;
 };
 
 export type ActionResult<T = null> =
@@ -218,7 +191,7 @@ export type ActionResult<T = null> =
   | { ok: false; error: string };
 
 /* ------------------------------------------------------------------ */
-/* Helpers (private to server module)                                  */
+/* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
 class ActionError extends Error {}
@@ -233,17 +206,17 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
-
-const monthLabel = (monthKey: string) => {
-  const d = new Date(`${monthKey}-01T00:00:00Z`);
-  return d.toLocaleDateString("en-GB", {
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-};
-
 const npr = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
+
+/** Integer-paisa summation to avoid JS floating-point drift when summing currency. */
+function addPaisa(map: Map<string, number>, key: string, amount: number) {
+  const paisa = Math.round(amount * 100);
+  map.set(key, (map.get(key) ?? 0) + paisa);
+}
+
+function fromPaisa(paisa: number | undefined): number {
+  return round2((paisa ?? 0) / 100);
+}
 
 function mapExpenseStatus(s: string): ExpenseStatus {
   if (s === "APPROVED") return "Approved";
@@ -257,12 +230,6 @@ function mapMethodLabel(raw: string): "Equal" | "Proportional" | "Manual" {
   if (upper === "EQUAL") return "Equal";
   if (upper === "PROPORTIONAL") return "Proportional";
   return "Manual";
-}
-
-function mapClosureStatus(s: string): ClosureStatusLabel {
-  if (s === "APPROVED") return "Approved";
-  if (s === "REJECTED") return "Rejected";
-  return "Pending Approval";
 }
 
 async function requireManagerAuth(): Promise<
@@ -309,10 +276,67 @@ function billFileName(url: string | null): string {
 }
 
 /* ------------------------------------------------------------------ */
-/* Read                                                                */
+/* Read (Summary + Budgets + Filtered/Paginated Expense Records)       */
 /* ------------------------------------------------------------------ */
 
-export async function getExpensePageData(): Promise<ActionResult<ExpensePageData>> {
+function filterAndPaginateRecords(
+  records: UnifiedExpenseRecord[],
+  filter?: ExpenseRecordsFilter
+): ExpenseRecordsPageResult {
+  const search = (filter?.search ?? "").trim().toLowerCase();
+  const statusFilter = filter?.status ?? "All";
+  const kindFilter = filter?.kind ?? "ALL";
+  const projectFilter = filter?.projectId ?? "ALL";
+  const pageSize = Math.min(Math.max(filter?.pageSize ?? 20, 5), 100);
+
+  const filtered = records.filter((r) => {
+    if (statusFilter !== "All" && r.status !== statusFilter) return false;
+    if (kindFilter === "DIRECT" && r.recordKind !== "direct") return false;
+    if (kindFilter === "SHARED" && r.recordKind !== "shared") return false;
+    if (projectFilter !== "ALL") {
+      if (r.recordKind === "direct") {
+        if (r.projectId !== projectFilter) return false;
+      } else if (!r.projectShares?.some((ps) => ps.projectId === projectFilter)) {
+        return false;
+      }
+    }
+    if (search) {
+      const hay = [
+        r.code,
+        r.title,
+        r.category,
+        r.payee,
+        r.invoiceRef,
+        r.projectCode,
+        r.projectName,
+        r.recordedBy,
+        r.link.kind === "activity" ? `${r.link.code} ${r.link.name}` : r.link.category,
+        ...(r.projectShares?.map((ps) => `${ps.projectCode} ${ps.projectName}`) ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  const totalCount = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const page = Math.min(Math.max(filter?.page ?? 1, 1), totalPages);
+  const start = (page - 1) * pageSize;
+
+  return {
+    items: filtered.slice(start, start + pageSize),
+    totalCount,
+    page,
+    pageSize,
+    totalPages,
+  };
+}
+
+export async function getExpensePageData(
+  filter?: ExpenseRecordsFilter
+): Promise<ActionResult<ExpensePageData>> {
   try {
     const auth = await requireManagerAuth();
     if (!auth.ok) return { ok: false, error: auth.error };
@@ -325,7 +349,6 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
       fundingRows,
       expenseRows,
       sharedCostRows,
-      closureRows,
       auditRows,
     ] = await Promise.all([
       prisma.project.findMany({
@@ -335,7 +358,6 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
           code: true,
           name: true,
           budget: true,
-          allocatedBudget: true,
           startDate: true,
           endDate: true,
           status: true,
@@ -401,8 +423,9 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
       }),
       prisma.expense.findMany({
         where: { project: scope },
-        orderBy: { expenseDate: "desc" },
+        orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
         include: {
+          project: { select: { id: true, code: true, name: true } },
           createdBy: { select: { id: true, name: true, email: true, role: true } },
           claimedBy: { select: { name: true, email: true } },
           reviewedBy: { select: { name: true, email: true } },
@@ -414,7 +437,7 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
         orderBy: [{ costDate: "desc" }, { createdAt: "desc" }],
         include: {
           project: { select: { id: true, code: true, name: true } },
-          createdBy: { select: { id: true, name: true, email: true } },
+          createdBy: { select: { id: true, name: true, email: true, role: true } },
           reviewedBy: { select: { name: true, email: true } },
           allocations: {
             include: {
@@ -423,140 +446,128 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
           },
         },
       }),
-      prisma.projectClosure.findMany({
-        where: { project: scope },
-        orderBy: { createdAt: "desc" },
-        include: {
-          project: { select: { code: true, name: true } },
-          initiatedBy: { select: { name: true, email: true } },
-          approvedBy: { select: { name: true, email: true } },
-        },
-      }),
       prisma.auditLog.findMany({
         where: {
-          module: { in: ["BUDGET", "PROJECT", "EXPENSE", "CLOSURE"] },
+          module: { in: ["BUDGET", "CLOSURE"] },
           ...(me.role === "SUPER_ADMIN"
             ? {}
             : { user: { organizationId: me.organizationId ?? "__none__" } }),
         },
         orderBy: { createdAt: "desc" },
-        take: 100,
+        take: 60,
         include: {
           user: { select: { name: true, email: true } },
         },
       }),
     ]);
 
-    const fundingByProject = new Map(
-      fundingRows.map((f) => [f.projectId, Number(f._sum.amount ?? 0)])
-    );
-    const totalConfirmedFunding = round2(
-      fundingRows.reduce((sum, f) => sum + Number(f._sum.amount ?? 0), 0)
-    );
-
-    const expenses: Expense[] = expenseRows.map((e) => ({
-      id: e.id,
-      code: e.referenceNo,
-      title: e.title,
-      description: e.description ?? undefined,
-      projectId: e.projectId,
-      activityId: e.activityId ?? null,
-      link: e.activity
-        ? {
-            kind: "activity",
-            id: e.activity.id,
-            code: e.activity.code,
-            name: e.activity.title,
-          }
-        : { kind: "shared", category: e.sharedCategory || e.category },
-      category: e.category,
-      amount: Number(e.amount),
-      payee: e.payee ?? "Not recorded",
-      invoiceRef: e.invoiceRef ?? "Not recorded",
-      billFile: billFileName(e.billUrl),
-      billUrl: e.billUrl,
-      recordedById: e.createdBy.id,
-      recordedBy: e.createdBy.name ?? e.createdBy.email,
-      recordedByRole: ROLE_LABEL[e.createdBy.role] ?? "Finance",
-      claimedBy: e.claimedBy ? e.claimedBy.name ?? e.claimedBy.email : undefined,
-      date: isoDay(e.expenseDate),
-      status: mapExpenseStatus(e.status),
-      reviewedBy: e.reviewedBy ? e.reviewedBy.name ?? e.reviewedBy.email : undefined,
-      reviewedOn: e.reviewedAt ? isoDay(e.reviewedAt) : undefined,
-      rejectionReason: e.status === "REJECTED" ? e.reviewNote ?? undefined : undefined,
-      notes: e.notes ?? undefined,
-      resubmittedFromCode: e.resubmittedFromCode ?? undefined,
-      reversalOfCode: e.reversalOfCode ?? undefined,
-    }));
-
-    const activityDirectApproved = new Map<string, number>();
-    const activityDirectPending = new Map<string, number>();
-    const projectDirectApproved = new Map<string, number>();
-    const projectDirectPending = new Map<string, number>();
-
-    for (const exp of expenses) {
-      if (exp.status === "Approved") {
-        projectDirectApproved.set(
-          exp.projectId,
-          (projectDirectApproved.get(exp.projectId) ?? 0) + exp.amount
-        );
-        if (exp.activityId) {
-          activityDirectApproved.set(
-            exp.activityId,
-            (activityDirectApproved.get(exp.activityId) ?? 0) + exp.amount
-          );
-        }
-      } else if (exp.status === "Pending" && exp.amount > 0) {
-        projectDirectPending.set(
-          exp.projectId,
-          (projectDirectPending.get(exp.projectId) ?? 0) + exp.amount
-        );
-        if (exp.activityId) {
-          activityDirectPending.set(
-            exp.activityId,
-            (activityDirectPending.get(exp.activityId) ?? 0) + exp.amount
-          );
-        }
-      }
+    const fundingByProjectPaisa = new Map<string, number>();
+    let totalConfirmedPaisa = 0;
+    for (const f of fundingRows) {
+      const p = Math.round(Number(f._sum.amount ?? 0) * 100);
+      fundingByProjectPaisa.set(f.projectId, p);
+      totalConfirmedPaisa += p;
     }
 
-    const projectSharedApproved = new Map<string, number>();
-    const projectSharedPending = new Map<string, number>();
-    const activitySharedApproved = new Map<string, number>();
-    const activitySharedPending = new Map<string, number>();
+    const activityDirectApprovedPaisa = new Map<string, number>();
+    const activityDirectPendingPaisa = new Map<string, number>();
+    const projectDirectApprovedPaisa = new Map<string, number>();
+    const projectDirectPendingPaisa = new Map<string, number>();
 
-    const sharedGroupMap = new Map<string, SharedCostItem>();
+    let totalApprovedDirectPaisa = 0;
+    let totalPendingDirectPaisa = 0;
+    let pendingDirectCount = 0;
+
+    const directRecords: UnifiedExpenseRecord[] = expenseRows.map((e) => {
+      const amt = Number(e.amount);
+      const status = mapExpenseStatus(e.status);
+      if (status === "Approved") {
+        totalApprovedDirectPaisa += Math.round(amt * 100);
+        addPaisa(projectDirectApprovedPaisa, e.projectId, amt);
+        if (e.activityId) addPaisa(activityDirectApprovedPaisa, e.activityId, amt);
+      } else if (status === "Pending") {
+        pendingDirectCount += 1;
+        if (amt > 0) {
+          totalPendingDirectPaisa += Math.round(amt * 100);
+          addPaisa(projectDirectPendingPaisa, e.projectId, amt);
+          if (e.activityId) addPaisa(activityDirectPendingPaisa, e.activityId, amt);
+        }
+      }
+
+      return {
+        id: e.id,
+        recordKind: "direct",
+        code: e.referenceNo,
+        title: e.title,
+        description: e.description ?? undefined,
+        projectId: e.projectId,
+        projectCode: e.project.code,
+        projectName: e.project.name,
+        activityId: e.activityId ?? null,
+        link: e.activity
+          ? {
+              kind: "activity",
+              id: e.activity.id,
+              code: e.activity.code,
+              name: e.activity.title,
+            }
+          : { kind: "shared", category: e.sharedCategory || e.category },
+        category: e.category,
+        amount: amt,
+        payee: e.payee ?? "Not recorded",
+        invoiceRef: e.invoiceRef ?? "Not recorded",
+        billFile: billFileName(e.billUrl),
+        billUrl: e.billUrl,
+        recordedById: e.createdBy.id,
+        recordedBy: e.createdBy.name ?? e.createdBy.email,
+        recordedByRole: ROLE_LABEL[e.createdBy.role] ?? "Finance",
+        claimedBy: e.claimedBy ? e.claimedBy.name ?? e.claimedBy.email : undefined,
+        date: isoDay(e.expenseDate),
+        status,
+        version: e.updatedAt.toISOString(),
+        reviewedBy: e.reviewedBy ? e.reviewedBy.name ?? e.reviewedBy.email : undefined,
+        reviewedOn: e.reviewedAt ? isoDay(e.reviewedAt) : undefined,
+        rejectionReason: e.status === "REJECTED" ? e.reviewNote ?? undefined : undefined,
+        notes: e.notes ?? undefined,
+        resubmittedFromCode: e.resubmittedFromCode ?? undefined,
+        reversalOfCode: e.reversalOfCode ?? undefined,
+      };
+    });
+
+    const projectSharedApprovedPaisa = new Map<string, number>();
+    const projectSharedPendingPaisa = new Map<string, number>();
+    const activitySharedApprovedPaisa = new Map<string, number>();
+    const activitySharedPendingPaisa = new Map<string, number>();
+
+    let totalApprovedSharedPaisa = 0;
+    let totalPendingSharedPaisa = 0;
+
+    type SharedGroupBucket = {
+      record: UnifiedExpenseRecord;
+      totalPaisa: number;
+      maxUpdatedMs: number;
+    };
+    const sharedGroups = new Map<string, SharedGroupBucket>();
 
     for (const sc of sharedCostRows) {
       const amt = Number(sc.amount);
       const status = mapExpenseStatus(sc.status);
 
       if (status === "Approved") {
-        projectSharedApproved.set(
-          sc.projectId,
-          (projectSharedApproved.get(sc.projectId) ?? 0) + amt
-        );
+        totalApprovedSharedPaisa += Math.round(amt * 100);
+        addPaisa(projectSharedApprovedPaisa, sc.projectId, amt);
         for (const alloc of sc.allocations) {
-          activitySharedApproved.set(
-            alloc.activityId,
-            (activitySharedApproved.get(alloc.activityId) ?? 0) + Number(alloc.amount)
-          );
+          addPaisa(activitySharedApprovedPaisa, alloc.activityId, Number(alloc.amount));
         }
       } else if (status === "Pending" && amt > 0) {
-        projectSharedPending.set(
-          sc.projectId,
-          (projectSharedPending.get(sc.projectId) ?? 0) + amt
-        );
+        totalPendingSharedPaisa += Math.round(amt * 100);
+        addPaisa(projectSharedPendingPaisa, sc.projectId, amt);
         for (const alloc of sc.allocations) {
-          activitySharedPending.set(
-            alloc.activityId,
-            (activitySharedPending.get(alloc.activityId) ?? 0) + Number(alloc.amount)
-          );
+          addPaisa(activitySharedPendingPaisa, alloc.activityId, Number(alloc.amount));
         }
       }
 
       const key = sc.groupCode || sc.id;
-      const existing = sharedGroupMap.get(key);
       const projectShare: SharedCostProjectShare = {
         sharedCostId: sc.id,
         projectId: sc.project.id,
@@ -574,47 +585,87 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
           })),
       };
 
+      const existing = sharedGroups.get(key);
+      const updatedMs = sc.updatedAt.getTime();
       if (!existing) {
-        sharedGroupMap.set(key, {
-          id: key,
-          code: sc.groupCode || `SHC-${sc.id.slice(-6).toUpperCase()}`,
-          title: sc.title,
-          category: sc.category || "General",
-          allocationMethod: mapMethodLabel(sc.allocationMethod || "MANUAL"),
-          notes: sc.description ?? "",
-          totalAmount: amt,
-          costDate: isoDay(sc.costDate),
-          status,
-          createdById: sc.createdBy.id,
-          createdByName: sc.createdBy.name ?? sc.createdBy.email,
-          reviewedByName: sc.reviewedBy
-            ? sc.reviewedBy.name ?? sc.reviewedBy.email
-            : undefined,
-          reviewedOn: sc.reviewedAt ? isoDay(sc.reviewedAt) : undefined,
-          reviewNote: sc.reviewNote ?? undefined,
-          projectShares: [projectShare],
+        sharedGroups.set(key, {
+          totalPaisa: Math.round(amt * 100),
+          maxUpdatedMs: updatedMs,
+          record: {
+            id: key,
+            recordKind: "shared",
+            code: sc.groupCode || `SHC-${sc.id.slice(-6).toUpperCase()}`,
+            title: sc.title,
+            description: sc.description ?? undefined,
+            projectId: sc.project.id,
+            projectCode: sc.project.code,
+            projectName: sc.project.name,
+            activityId: null,
+            link: { kind: "shared", category: sc.category || "General" },
+            category: sc.category || "General",
+            amount: amt,
+            payee: "Shared Cost Allocation",
+            invoiceRef: sc.groupCode || "Shared Cost",
+            billFile: "Shared cost schedule",
+            billUrl: null,
+            recordedById: sc.createdBy.id,
+            recordedBy: sc.createdBy.name ?? sc.createdBy.email,
+            recordedByRole: ROLE_LABEL[sc.createdBy.role] ?? "Finance",
+            date: isoDay(sc.costDate),
+            status,
+            version: sc.updatedAt.toISOString(),
+            reviewedBy: sc.reviewedBy
+              ? sc.reviewedBy.name ?? sc.reviewedBy.email
+              : undefined,
+            reviewedOn: sc.reviewedAt ? isoDay(sc.reviewedAt) : undefined,
+            rejectionReason:
+              sc.status === "REJECTED" ? sc.reviewNote ?? undefined : undefined,
+            notes: sc.description ?? undefined,
+            allocationMethod: mapMethodLabel(sc.allocationMethod || "MANUAL"),
+            projectShares: [projectShare],
+          },
         });
       } else {
-        existing.totalAmount = round2(existing.totalAmount + amt);
-        existing.projectShares.push(projectShare);
+        existing.totalPaisa += Math.round(amt * 100);
+        existing.record.amount = fromPaisa(existing.totalPaisa);
+        existing.record.projectShares?.push(projectShare);
+        if (updatedMs > existing.maxUpdatedMs) {
+          existing.maxUpdatedMs = updatedMs;
+          existing.record.version = new Date(updatedMs).toISOString();
+        }
+        if ((existing.record.projectShares?.length ?? 0) > 1) {
+          existing.record.projectName = `${existing.record.projectShares!.length} projects`;
+        }
       }
     }
 
-    const sharedCosts = Array.from(sharedGroupMap.values());
+    const sharedRecords = Array.from(sharedGroups.values()).map((b) => b.record);
+    const pendingSharedCount = sharedRecords.filter((s) => s.status === "Pending").length;
 
-    const activitySumByProject = new Map<string, number>();
+    const statusRank: Record<ExpenseStatus, number> = {
+      Pending: 0,
+      Approved: 1,
+      Rejected: 2,
+      Withdrawn: 3,
+    };
+    const unifiedRecords = [...directRecords, ...sharedRecords].sort(
+      (a, b) =>
+        statusRank[a.status] - statusRank[b.status] ||
+        b.version.localeCompare(a.version) ||
+        b.date.localeCompare(a.date) ||
+        b.code.localeCompare(a.code)
+    );
+
+    const activitySumByProjectPaisa = new Map<string, number>();
     const activities: ActivityBudgetInfo[] = activityRows.map((a) => {
       const alloc = Number(a.allocatedBudget);
-      activitySumByProject.set(
-        a.projectId,
-        (activitySumByProject.get(a.projectId) ?? 0) + alloc
-      );
-      const directApp = round2(activityDirectApproved.get(a.id) ?? 0);
-      const sharedApp = round2(activitySharedApproved.get(a.id) ?? 0);
+      addPaisa(activitySumByProjectPaisa, a.projectId, alloc);
+      const directApp = fromPaisa(activityDirectApprovedPaisa.get(a.id));
+      const sharedApp = fromPaisa(activitySharedApprovedPaisa.get(a.id));
       const totalApp = round2(directApp + sharedApp);
       const totalPend = round2(
-        (activityDirectPending.get(a.id) ?? 0) +
-          (activitySharedPending.get(a.id) ?? 0)
+        fromPaisa(activityDirectPendingPaisa.get(a.id)) +
+          fromPaisa(activitySharedPendingPaisa.get(a.id))
       );
 
       const metrics = computeBudgetMetrics({
@@ -662,23 +713,28 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
       };
     });
 
+    let totalPlannedPaisa = 0;
     const projects: ProjectInfo[] = projectRows.map((p) => {
-      const alloc = Number(p.allocatedBudget);
-      const actSum = round2(activitySumByProject.get(p.id) ?? 0);
-      const directApp = round2(projectDirectApproved.get(p.id) ?? 0);
-      const sharedApp = round2(projectSharedApproved.get(p.id) ?? 0);
+      const planned = Number(p.budget);
+      totalPlannedPaisa += Math.round(planned * 100);
+      const actSum = fromPaisa(activitySumByProjectPaisa.get(p.id));
+      const directApp = fromPaisa(projectDirectApprovedPaisa.get(p.id));
+      const sharedApp = fromPaisa(projectSharedApprovedPaisa.get(p.id));
       const totalApp = round2(directApp + sharedApp);
       const totalPend = round2(
-        (projectDirectPending.get(p.id) ?? 0) +
-          (projectSharedPending.get(p.id) ?? 0)
+        fromPaisa(projectDirectPendingPaisa.get(p.id)) +
+          fromPaisa(projectSharedPendingPaisa.get(p.id))
       );
-      const confirmed = round2(fundingByProject.get(p.id) ?? 0);
+      const confirmed = fromPaisa(fundingByProjectPaisa.get(p.id));
 
       const metrics = computeBudgetMetrics({
-        allocatedBudget: alloc,
+        allocatedBudget: planned,
         approvedExpenses: totalApp,
         pendingExpenses: totalPend,
       });
+
+      const exceedsPlannedBudget = planned > 0 && totalApp > planned;
+      const exceedsConfirmedFunding = totalApp > confirmed;
 
       const mainTarget =
         (p.mainTargetId
@@ -708,20 +764,26 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
         id: p.id,
         code: p.code,
         name: p.name,
-        budget: Number(p.budget),
-        allocatedBudget: metrics.allocatedBudget,
+        budget: round2(planned),
         confirmedFunding: confirmed,
         approvedDirectExpenses: directApp,
         approvedSharedCosts: sharedApp,
-        approvedExpenses: metrics.approvedExpenses,
-        pendingExpenses: metrics.pendingExpenses,
+        approvedExpenses: totalApp,
+        pendingExpenses: totalPend,
         remainingBudget: metrics.remainingBudget,
         remainingConfirmedFunding: round2(confirmed - totalApp),
         utilizationPct: metrics.utilizationPct,
-        isOverrun: metrics.isOverrun,
-        overrunAmount: metrics.overrunAmount,
+        isOverrun: exceedsPlannedBudget || exceedsConfirmedFunding,
+        exceedsPlannedBudget,
+        exceedsConfirmedFunding,
+        overrunAmount: round2(
+          Math.max(
+            exceedsPlannedBudget ? totalApp - planned : 0,
+            exceedsConfirmedFunding ? totalApp - confirmed : 0
+          )
+        ),
         allocatedToActivities: actSum,
-        unallocatedForActivities: round2(metrics.allocatedBudget - actSum),
+        unallocatedForActivities: round2(planned - actSum),
         startDate: isoDay(p.startDate),
         endDate: isoDay(p.endDate),
         status: p.status,
@@ -729,87 +791,25 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
       };
     });
 
-    const fundingOverview = computeFundingOverview({
+    const totalConfirmedFunding = fromPaisa(totalConfirmedPaisa);
+    const totalApprovedDirect = fromPaisa(totalApprovedDirectPaisa);
+    const totalApprovedShared = fromPaisa(totalApprovedSharedPaisa);
+    const totalApprovedSpending = round2(totalApprovedDirect + totalApprovedShared);
+
+    const summary: ExpenseSummary = {
+      totalPlannedBudget: fromPaisa(totalPlannedPaisa),
       totalConfirmedFunding,
-      projects: projects.map((p) => ({
-        plannedBudget: p.budget,
-        allocatedBudget: p.allocatedBudget,
-      })),
-      expenses: expenses.map((e) => ({ status: e.status, amount: e.amount })),
-      sharedCosts: sharedCostRows.map((s) => ({
-        status: mapExpenseStatus(s.status),
-        amount: Number(s.amount),
-      })),
-    });
+      totalApprovedSpending,
+      totalApprovedDirect,
+      totalApprovedShared,
+      totalPendingSpending: round2(
+        fromPaisa(totalPendingDirectPaisa) + fromPaisa(totalPendingSharedPaisa)
+      ),
+      remainingConfirmedFunding: round2(totalConfirmedFunding - totalApprovedSpending),
+      pendingCount: pendingDirectCount + pendingSharedCount,
+    };
 
-    // Category breakdown (Approved Direct Expenses + Approved Shared Costs)
-    const catMap = new Map<string, { amount: number; count: number }>();
-    for (const e of expenses) {
-      if (e.status !== "Approved") continue;
-      const cur = catMap.get(e.category) ?? { amount: 0, count: 0 };
-      catMap.set(e.category, {
-        amount: round2(cur.amount + e.amount),
-        count: cur.count + 1,
-      });
-    }
-    for (const sc of sharedCostRows) {
-      if (sc.status !== "APPROVED") continue;
-      const cat = `Shared: ${sc.category || "General"}`;
-      const cur = catMap.get(cat) ?? { amount: 0, count: 0 };
-      catMap.set(cat, {
-        amount: round2(cur.amount + Number(sc.amount)),
-        count: cur.count + 1,
-      });
-    }
-    const categoryTotal = Array.from(catMap.values()).reduce(
-      (s, c) => s + c.amount,
-      0
-    );
-    const categoryBreakdown: CategoryReportRow[] = Array.from(catMap.entries())
-      .map(([category, v]) => ({
-        category,
-        amount: v.amount,
-        count: v.count,
-        sharePct: pct1(v.amount, categoryTotal),
-      }))
-      .sort((a, b) => b.amount - a.amount);
-
-    // Monthly breakdown
-    const monthMap = new Map<string, { direct: number; shared: number }>();
-    for (const e of expenses) {
-      if (e.status !== "Approved") continue;
-      const mk = e.date.slice(0, 7);
-      const cur = monthMap.get(mk) ?? { direct: 0, shared: 0 };
-      cur.direct = round2(cur.direct + e.amount);
-      monthMap.set(mk, cur);
-    }
-    for (const sc of sharedCostRows) {
-      if (sc.status !== "APPROVED") continue;
-      const mk = isoDay(sc.costDate).slice(0, 7);
-      const cur = monthMap.get(mk) ?? { direct: 0, shared: 0 };
-      cur.shared = round2(cur.shared + Number(sc.amount));
-      monthMap.set(mk, cur);
-    }
-    const monthlyBreakdown: MonthlyReportRow[] = Array.from(monthMap.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([monthKey, v]) => ({
-        monthKey,
-        monthLabel: monthLabel(monthKey),
-        directExpenses: v.direct,
-        sharedCosts: v.shared,
-        total: round2(v.direct + v.shared),
-      }));
-
-    // Budget Audit History
-    const budgetHistory: BudgetHistoryEntry[] = [];
-    for (const a of auditRows) {
-      if (
-        a.module !== "BUDGET" &&
-        a.module !== "CLOSURE" &&
-        !a.action.toLowerCase().includes("budget")
-      ) {
-        continue;
-      }
+    const budgetHistory: BudgetHistoryEntry[] = auditRows.map((a) => {
       let parsed: Record<string, unknown> = {};
       if (a.details) {
         try {
@@ -818,7 +818,7 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
           parsed = { reason: a.details };
         }
       }
-      budgetHistory.push({
+      return {
         id: a.id,
         action: a.action,
         module: a.module,
@@ -832,11 +832,8 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
         activityTitle:
           typeof parsed.activityTitle === "string" ? parsed.activityTitle : undefined,
         previousBudget:
-          typeof parsed.previousBudget === "number"
-            ? parsed.previousBudget
-            : undefined,
-        newBudget:
-          typeof parsed.newBudget === "number" ? parsed.newBudget : undefined,
+          typeof parsed.previousBudget === "number" ? parsed.previousBudget : undefined,
+        newBudget: typeof parsed.newBudget === "number" ? parsed.newBudget : undefined,
         reason:
           typeof parsed.reason === "string"
             ? parsed.reason
@@ -846,45 +843,19 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
             ? parsed.decisionNotes
             : undefined,
         actorName: a.user ? a.user.name ?? a.user.email : "System",
-        createdAt: isoDay(a.createdAt),
-      });
-    }
-
-    const closures: ProjectClosureRecord[] = closureRows.map((c) => ({
-      id: c.id,
-      projectId: c.projectId,
-      projectCode: c.project.code,
-      projectName: c.project.name,
-      confirmedFunding: Number(c.confirmedFunding),
-      approvedSpending: Number(c.approvedSpending),
-      remainingBalance: Number(c.remainingBalance),
-      pendingExpensesCount: c.pendingExpensesCount,
-      settlementMethod: c.settlementMethod,
-      agreementRef: c.agreementRef ?? "",
-      decisionNotes: c.decisionNotes,
-      status: mapClosureStatus(c.status),
-      reviewNote: c.reviewNote ?? undefined,
-      initiatedByName: c.initiatedBy.name ?? c.initiatedBy.email,
-      approvedByName: c.approvedBy
-        ? c.approvedBy.name ?? c.approvedBy.email
-        : undefined,
-      closedAt: c.closedAt ? isoDay(c.closedAt) : undefined,
-      createdAt: isoDay(c.createdAt),
-    }));
+        createdAt: a.createdAt.toISOString(),
+      };
+    });
 
     return {
       ok: true,
       data: {
         currentUser: { id: me.id, name: me.name ?? me.email },
-        fundingOverview,
+        summary,
         projects,
         activities,
-        expenses,
-        sharedCosts,
         budgetHistory,
-        closures,
-        categoryBreakdown,
-        monthlyBreakdown,
+        recordsPage: filterAndPaginateRecords(unifiedRecords, filter),
       },
     };
   } catch (e) {
@@ -894,220 +865,72 @@ export async function getExpensePageData(): Promise<ActionResult<ExpensePageData
 }
 
 /* ------------------------------------------------------------------ */
-/* Project Budget Allocation & Adjustment                              */
+/* Project Planned Budget Update (Option C)                            */
 /* ------------------------------------------------------------------ */
 
-export async function allocateProjectBudget(
+export async function updateProjectPlannedBudget(
   projectId: string,
-  amountInput: number,
-  note?: string
-): Promise<ActionResult<{ projectName: string; allocatedBudget: number }>> {
-  try {
-    const auth = await requireManagerAuth();
-    if (!auth.ok) return { ok: false, error: auth.error };
-    const me = auth.user;
-    const scope = projectScope(me);
-
-    const amount = round2(Number(amountInput));
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return { ok: false, error: "Budget allocation must be greater than 0 NPR." };
-    }
-
-    const out = await prisma.$transaction(async (tx) => {
-      const [project, allProjects, confirmedAgg] = await Promise.all([
-        tx.project.findFirst({
-          where: { id: projectId, ...scope, status: { not: "CANCELLED" } },
-          select: { id: true, code: true, name: true, budget: true, allocatedBudget: true },
-        }),
-        tx.project.findMany({
-          where: { ...scope, status: { not: "CANCELLED" } },
-          select: { id: true, budget: true, allocatedBudget: true },
-        }),
-        tx.fundingRecord.aggregate({
-          where: { status: "CONFIRMED", project: scope },
-          _sum: { amount: true },
-        }),
-      ]);
-
-      if (!project) throw new ActionError("Project not found.");
-      const prevAllocated = Number(project.allocatedBudget);
-      if (prevAllocated > 0) {
-        throw new ActionError(
-          `${project.name} already has an allocated budget (${npr(prevAllocated)}). Use Edit Budget instead.`
-        );
-      }
-
-      const plannedProjectBudget = Number(project.budget);
-      if (plannedProjectBudget > 0 && amount > plannedProjectBudget) {
-        throw new ActionError(
-          `Allocation (${npr(amount)}) cannot exceed ${project.name}'s planned budget (${npr(plannedProjectBudget)}).`
-        );
-      }
-
-      const totalConfirmed = Number(confirmedAgg._sum.amount ?? 0);
-      const currentOrgAllocated = allProjects.reduce(
-        (sum, p) => sum + Number(p.allocatedBudget),
-        0
-      );
-      const totalOrgApprovedBudget = allProjects.reduce(
-        (sum, p) => sum + Number(p.budget),
-        0
-      );
-
-      if (round2(currentOrgAllocated + amount) > round2(totalConfirmed)) {
-        const available = round2(Math.max(0, totalConfirmed - currentOrgAllocated));
-        throw new ActionError(
-          `Allocation exceeds unallocated confirmed funding (${npr(available)} available).`
-        );
-      }
-      if (
-        totalOrgApprovedBudget > 0 &&
-        round2(currentOrgAllocated + amount) > round2(totalOrgApprovedBudget)
-      ) {
-        throw new ActionError(
-          `Total project allocations cannot exceed the organization's planned budget cap (${npr(totalOrgApprovedBudget)}).`
-        );
-      }
-
-      await tx.project.update({
-        where: { id: project.id },
-        data: { allocatedBudget: amount },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          userId: me.id,
-          action: "ALLOCATE_PROJECT_BUDGET",
-          module: "BUDGET",
-          recordId: project.id,
-          details: JSON.stringify({
-            projectCode: project.code,
-            projectName: project.name,
-            previousBudget: prevAllocated,
-            newBudget: amount,
-            note: note?.trim() || null,
-          }),
-        },
-      });
-
-      return { projectName: project.name, allocatedBudget: amount };
-    });
-
-    revalidateFinanceFlowPaths();
-    return { ok: true, data: out };
-  } catch (e) {
-    console.error("allocateProjectBudget", e);
-    return { ok: false, error: errMsg(e) };
-  }
-}
-
-export async function adjustProjectBudget(
-  projectId: string,
-  newAmountInput: number,
+  newBudgetInput: number,
   reason: string
-): Promise<ActionResult<{ projectName: string; allocatedBudget: number }>> {
+): Promise<ActionResult<{ projectName: string; budget: number }>> {
   try {
     const auth = await requireManagerAuth();
     if (!auth.ok) return { ok: false, error: auth.error };
     const me = auth.user;
     const scope = projectScope(me);
 
-    const newAmount = round2(Number(newAmountInput));
-    if (!Number.isFinite(newAmount) || newAmount < 0) {
-      return { ok: false, error: "Adjusted budget cannot be negative." };
+    const newBudget = round2(Number(newBudgetInput));
+    if (!Number.isFinite(newBudget) || newBudget <= 0) {
+      return { ok: false, error: "Planned budget must be greater than 0 NPR." };
     }
     const cleanedReason = reason.trim();
     if (!cleanedReason) {
-      return { ok: false, error: "A reason is required to edit a project budget." };
+      return { ok: false, error: "A reason is required to change a project budget." };
     }
 
     const out = await prisma.$transaction(async (tx) => {
-      const [
-        project,
-        allProjects,
-        confirmedAgg,
-        activityAgg,
-        approvedExpenseAgg,
-        approvedSharedAgg,
-      ] = await Promise.all([
-        tx.project.findFirst({
-          where: { id: projectId, ...scope, status: { not: "CANCELLED" } },
-          select: { id: true, code: true, name: true, budget: true, allocatedBudget: true },
-        }),
-        tx.project.findMany({
-          where: { ...scope, status: { not: "CANCELLED" } },
-          select: { id: true, budget: true, allocatedBudget: true },
-        }),
-        tx.fundingRecord.aggregate({
-          where: { status: "CONFIRMED", project: scope },
-          _sum: { amount: true },
-        }),
-        tx.activity.aggregate({
-          where: { projectId },
-          _sum: { allocatedBudget: true },
-        }),
-        tx.expense.aggregate({
-          where: { projectId, status: "APPROVED" },
-          _sum: { amount: true },
-        }),
-        tx.sharedCost.aggregate({
-          where: { projectId, status: "APPROVED" },
-          _sum: { amount: true },
-        }),
-      ]);
+      const [project, activityAgg, approvedExpenseAgg, approvedSharedAgg] =
+        await Promise.all([
+          tx.project.findFirst({
+            where: { id: projectId, ...scope, status: { not: "CANCELLED" } },
+            select: { id: true, code: true, name: true, budget: true },
+          }),
+          tx.activity.aggregate({
+            where: { projectId },
+            _sum: { allocatedBudget: true },
+          }),
+          tx.expense.aggregate({
+            where: { projectId, status: "APPROVED" },
+            _sum: { amount: true },
+          }),
+          tx.sharedCost.aggregate({
+            where: { projectId, status: "APPROVED" },
+            _sum: { amount: true },
+          }),
+        ]);
 
       if (!project) throw new ActionError("Project not found.");
-      const prevAllocated = Number(project.allocatedBudget);
+      const prevBudget = Number(project.budget);
       const activitySum = round2(Number(activityAgg._sum.allocatedBudget ?? 0));
       const approvedProjectSpend = round2(
         Number(approvedExpenseAgg._sum.amount ?? 0) +
           Number(approvedSharedAgg._sum.amount ?? 0)
       );
-      if (newAmount < approvedProjectSpend) {
-        throw new ActionError(
-          `Cannot reduce project budget below already approved spending (${npr(approvedProjectSpend)}).`
-        );
-      }
-      if (newAmount < activitySum) {
-        throw new ActionError(
-          `Cannot reduce project budget below the ${npr(activitySum)} already allocated to its activities.`
-        );
-      }
 
-      const plannedProjectBudget = Number(project.budget);
-      if (plannedProjectBudget > 0 && newAmount > plannedProjectBudget) {
+      if (newBudget < approvedProjectSpend) {
         throw new ActionError(
-          `Adjusted budget (${npr(newAmount)}) cannot exceed ${project.name}'s planned budget (${npr(plannedProjectBudget)}).`
+          `Cannot reduce planned budget below already approved spending (${npr(approvedProjectSpend)}).`
         );
       }
-
-      const totalConfirmed = Number(confirmedAgg._sum.amount ?? 0);
-      const otherOrgAllocated = allProjects
-        .filter((p) => p.id !== project.id)
-        .reduce((sum, p) => sum + Number(p.allocatedBudget), 0);
-      const totalOrgApprovedBudget = allProjects.reduce(
-        (sum, p) => sum + Number(p.budget),
-        0
-      );
-
-      if (round2(otherOrgAllocated + newAmount) > round2(totalConfirmed)) {
-        const maxAllowed = round2(Math.max(0, totalConfirmed - otherOrgAllocated));
+      if (newBudget < activitySum) {
         throw new ActionError(
-          `Total project allocations cannot exceed confirmed funding. Maximum for this project is ${npr(maxAllowed)}.`
-        );
-      }
-      if (
-        totalOrgApprovedBudget > 0 &&
-        round2(otherOrgAllocated + newAmount) > round2(totalOrgApprovedBudget)
-      ) {
-        throw new ActionError(
-          `Total project allocations cannot exceed the organization's planned budget cap (${npr(totalOrgApprovedBudget)}).`
+          `Cannot reduce planned budget below the ${npr(activitySum)} allocated to its activities.`
         );
       }
 
       await tx.project.update({
         where: { id: project.id },
-        data: { allocatedBudget: newAmount },
+        data: { budget: newBudget, allocatedBudget: newBudget },
       });
 
       await tx.auditLog.create({
@@ -1119,123 +942,29 @@ export async function adjustProjectBudget(
           details: JSON.stringify({
             projectCode: project.code,
             projectName: project.name,
-            previousBudget: prevAllocated,
-            newBudget: newAmount,
+            previousBudget: prevBudget,
+            newBudget,
             reason: cleanedReason,
           }),
         },
       });
 
-      return { projectName: project.name, allocatedBudget: newAmount };
+      return { projectName: project.name, budget: newBudget };
     });
 
     revalidateFinanceFlowPaths();
     return { ok: true, data: out };
   } catch (e) {
-    console.error("adjustProjectBudget", e);
+    console.error("updateProjectPlannedBudget", e);
     return { ok: false, error: errMsg(e) };
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Activity Budget Allocation & Adjustment                             */
+/* Activity Budget Set & Adjustment (capped by Project Planned Budget) */
 /* ------------------------------------------------------------------ */
 
-export async function allocateActivityBudget(
-  activityId: string,
-  amountInput: number,
-  note?: string
-): Promise<ActionResult<{ activityTitle: string; allocatedBudget: number }>> {
-  try {
-    const auth = await requireManagerAuth();
-    if (!auth.ok) return { ok: false, error: auth.error };
-    const me = auth.user;
-    const scope = projectScope(me);
-
-    const amount = round2(Number(amountInput));
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return { ok: false, error: "Activity budget must be greater than 0 NPR." };
-    }
-
-    const out = await prisma.$transaction(async (tx) => {
-      const activity = await tx.activity.findFirst({
-        where: {
-          id: activityId,
-          project: { ...scope, status: { not: "CANCELLED" } },
-        },
-        select: {
-          id: true,
-          code: true,
-          title: true,
-          projectId: true,
-          allocatedBudget: true,
-          project: { select: { code: true, name: true, allocatedBudget: true } },
-        },
-      });
-      if (!activity) throw new ActionError("Activity not found.");
-
-      const prevAllocated = Number(activity.allocatedBudget);
-      if (prevAllocated > 0) {
-        throw new ActionError(
-          `${activity.code} already has an allocated budget (${npr(prevAllocated)}). Use Adjust instead.`
-        );
-      }
-
-      const projectAllocated = Number(activity.project.allocatedBudget);
-      if (projectAllocated <= 0) {
-        throw new ActionError(
-          `Allocate confirmed funding to ${activity.project.name} before dividing it among activities.`
-        );
-      }
-
-      const siblingAgg = await tx.activity.aggregate({
-        where: { projectId: activity.projectId, id: { not: activity.id } },
-        _sum: { allocatedBudget: true },
-      });
-      const siblingSum = Number(siblingAgg._sum.allocatedBudget ?? 0);
-      if (round2(siblingSum + amount) > round2(projectAllocated)) {
-        const available = round2(Math.max(0, projectAllocated - siblingSum));
-        throw new ActionError(
-          `Activity allocations exceed ${activity.project.name}'s budget. Available for activities: ${npr(available)}.`
-        );
-      }
-
-      await tx.activity.update({
-        where: { id: activity.id },
-        data: { allocatedBudget: amount },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          userId: me.id,
-          action: "ALLOCATE_ACTIVITY_BUDGET",
-          module: "BUDGET",
-          recordId: activity.id,
-          details: JSON.stringify({
-            projectId: activity.projectId,
-            projectCode: activity.project.code,
-            projectName: activity.project.name,
-            activityCode: activity.code,
-            activityTitle: activity.title,
-            previousBudget: prevAllocated,
-            newBudget: amount,
-            note: note?.trim() || null,
-          }),
-        },
-      });
-
-      return { activityTitle: activity.title, allocatedBudget: amount };
-    });
-
-    revalidateFinanceFlowPaths();
-    return { ok: true, data: out };
-  } catch (e) {
-    console.error("allocateActivityBudget", e);
-    return { ok: false, error: errMsg(e) };
-  }
-}
-
-export async function adjustActivityBudget(
+export async function setActivityBudget(
   activityId: string,
   newAmountInput: number,
   reason: string
@@ -1250,10 +979,6 @@ export async function adjustActivityBudget(
     if (!Number.isFinite(newAmount) || newAmount < 0) {
       return { ok: false, error: "Activity budget cannot be negative." };
     }
-    const cleanedReason = reason.trim();
-    if (!cleanedReason) {
-      return { ok: false, error: "A reason is required to adjust an activity budget." };
-    }
 
     const out = await prisma.$transaction(async (tx) => {
       const activity = await tx.activity.findFirst({
@@ -1267,14 +992,18 @@ export async function adjustActivityBudget(
           title: true,
           projectId: true,
           allocatedBudget: true,
-          project: { select: { code: true, name: true, allocatedBudget: true } },
+          project: { select: { code: true, name: true, budget: true } },
         },
       });
       if (!activity) throw new ActionError("Activity not found.");
 
       const prevAllocated = Number(activity.allocatedBudget);
-      const projectAllocated = Number(activity.project.allocatedBudget);
+      const cleanedReason = reason.trim();
+      if (prevAllocated > 0 && !cleanedReason) {
+        throw new ActionError("A reason is required to adjust an existing activity budget.");
+      }
 
+      const projectPlannedBudget = Number(activity.project.budget);
       const [siblingAgg, approvedActivityAgg, approvedSharedAgg] =
         await Promise.all([
           tx.activity.aggregate({
@@ -1293,21 +1022,25 @@ export async function adjustActivityBudget(
             _sum: { amount: true },
           }),
         ]);
+
       const approvedActivitySpend = round2(
         Number(approvedActivityAgg._sum.amount ?? 0) +
           Number(approvedSharedAgg._sum.amount ?? 0)
       );
       if (newAmount < approvedActivitySpend) {
         throw new ActionError(
-          `Cannot reduce ${activity.code} budget below already approved spending (${npr(approvedActivitySpend)}).`
+          `Cannot reduce ${activity.code} budget below approved spending (${npr(approvedActivitySpend)}).`
         );
       }
 
       const siblingSum = Number(siblingAgg._sum.allocatedBudget ?? 0);
-      if (round2(siblingSum + newAmount) > round2(projectAllocated)) {
-        const maxAllowed = round2(Math.max(0, projectAllocated - siblingSum));
+      if (
+        projectPlannedBudget > 0 &&
+        round2(siblingSum + newAmount) > round2(projectPlannedBudget)
+      ) {
+        const maxAllowed = round2(Math.max(0, projectPlannedBudget - siblingSum));
         throw new ActionError(
-          `Total activity budgets cannot exceed ${activity.project.name}'s allocated budget (${npr(projectAllocated)}). Maximum for ${activity.code}: ${npr(maxAllowed)}.`
+          `Total activity budgets cannot exceed ${activity.project.name}'s planned budget (${npr(projectPlannedBudget)}). Maximum for ${activity.code}: ${npr(maxAllowed)}.`
         );
       }
 
@@ -1319,7 +1052,7 @@ export async function adjustActivityBudget(
       await tx.auditLog.create({
         data: {
           userId: me.id,
-          action: "ADJUST_ACTIVITY_BUDGET",
+          action: prevAllocated > 0 ? "ADJUST_ACTIVITY_BUDGET" : "ALLOCATE_ACTIVITY_BUDGET",
           module: "BUDGET",
           recordId: activity.id,
           details: JSON.stringify({
@@ -1330,7 +1063,7 @@ export async function adjustActivityBudget(
             activityTitle: activity.title,
             previousBudget: prevAllocated,
             newBudget: newAmount,
-            reason: cleanedReason,
+            reason: cleanedReason || "Initial activity budget",
           }),
         },
       });
@@ -1341,18 +1074,19 @@ export async function adjustActivityBudget(
     revalidateFinanceFlowPaths();
     return { ok: true, data: out };
   } catch (e) {
-    console.error("adjustActivityBudget", e);
+    console.error("setActivityBudget", e);
     return { ok: false, error: errMsg(e) };
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Approve / Reject / Request Correction on Expenses                   */
+/* Approve / Reject / Request Correction on Direct Expenses            */
 /* ------------------------------------------------------------------ */
 
 export async function approveExpense(
   expenseId: string,
-  acknowledgeOverspend: boolean
+  acknowledgeOverspend: boolean,
+  expectedVersion: string
 ): Promise<ActionResult<{ code: string; amount: number; projectName: string }>> {
   try {
     const auth = await requireManagerAuth();
@@ -1360,13 +1094,16 @@ export async function approveExpense(
     const me = auth.user;
     const scope = projectScope(me);
 
+    const parsedVersion = new Date(expectedVersion);
+    if (!expectedVersion || Number.isNaN(parsedVersion.getTime())) {
+      return { ok: false, error: "Invalid expense version. Refresh and try again." };
+    }
+
     const out = await prisma.$transaction(async (tx) => {
       const e = await tx.expense.findFirst({
         where: { id: expenseId, project: scope },
         include: {
-          project: {
-            select: { id: true, name: true, allocatedBudget: true },
-          },
+          project: { select: { id: true, name: true, budget: true } },
           activity: {
             select: { id: true, code: true, title: true, allocatedBudget: true },
           },
@@ -1375,6 +1112,11 @@ export async function approveExpense(
       if (!e) throw new ActionError("Expense not found.");
       if (e.status !== "PENDING") {
         throw new ActionError("This expense was already reviewed.");
+      }
+      if (e.updatedAt.getTime() !== parsedVersion.getTime()) {
+        throw new ActionError(
+          "This expense was modified while you were reviewing it. Refresh and check the latest details."
+        );
       }
       if (e.createdById === me.id) {
         throw new ActionError(
@@ -1391,7 +1133,7 @@ export async function approveExpense(
       const [
         projectApprovedAgg,
         projectSharedAgg,
-        orgFundingAgg,
+        projectFundingAgg,
         activityApprovedAgg,
         activitySharedAgg,
       ] = await Promise.all([
@@ -1404,7 +1146,7 @@ export async function approveExpense(
           _sum: { amount: true },
         }),
         tx.fundingRecord.aggregate({
-          where: { status: "CONFIRMED", project: scope },
+          where: { projectId: e.projectId, status: "CONFIRMED" },
           _sum: { amount: true },
         }),
         e.activityId
@@ -1428,32 +1170,34 @@ export async function approveExpense(
         Number(projectApprovedAgg._sum.amount ?? 0) +
           Number(projectSharedAgg._sum.amount ?? 0)
       );
-      const projectAllocated = Number(e.project.allocatedBudget);
-      const orgConfirmed = Number(orgFundingAgg._sum.amount ?? 0);
+      const projectedSpend = round2(projectApproved + amount);
+      const projectPlanned = Number(e.project.budget);
+      const projectConfirmed = Number(projectFundingAgg._sum.amount ?? 0);
+
       const activityApproved = round2(
         Number(activityApprovedAgg._sum.amount ?? 0) +
           Number(activitySharedAgg._sum.amount ?? 0)
       );
       const activityAllocated = e.activity ? Number(e.activity.allocatedBudget) : 0;
 
-      const exceedsProjectBudget =
-        projectAllocated > 0
-          ? round2(projectApproved + amount) > round2(projectAllocated)
-          : round2(projectApproved + amount) > round2(orgConfirmed);
+      const exceedsPlannedBudget =
+        projectPlanned > 0 && projectedSpend > round2(projectPlanned);
+      const exceedsConfirmedFunding = projectedSpend > round2(projectConfirmed);
       const exceedsActivityBudget =
         e.activity && activityAllocated > 0
           ? round2(activityApproved + amount) > round2(activityAllocated)
           : false;
-      const exceeds = exceedsProjectBudget || exceedsActivityBudget;
+      const exceeds =
+        exceedsPlannedBudget || exceedsConfirmedFunding || exceedsActivityBudget;
 
       if (exceeds && !acknowledgeOverspend) {
         throw new ActionError(
-          "Spending will exceed the allocated budget. Tick the acknowledgement box first."
+          "Spending exceeds project/activity limits or confirmed funding. Tick the acknowledgement box first."
         );
       }
 
       const changed = await tx.expense.updateMany({
-        where: { id: e.id, status: "PENDING" },
+        where: { id: e.id, status: "PENDING", updatedAt: parsedVersion },
         data: {
           status: "APPROVED",
           reviewedById: me.id,
@@ -1462,7 +1206,9 @@ export async function approveExpense(
         },
       });
       if (changed.count !== 1) {
-        throw new ActionError("This expense was already reviewed.");
+        throw new ActionError(
+          "This expense was modified or already reviewed. Refresh and try again."
+        );
       }
 
       await tx.notification.create({
@@ -1485,8 +1231,9 @@ export async function approveExpense(
             code: e.referenceNo,
             amount,
             approvedBefore: projectApproved,
-            approvedAfter: round2(projectApproved + amount),
-            projectAllocatedBudget: projectAllocated,
+            approvedAfter: projectedSpend,
+            projectPlannedBudget: projectPlanned,
+            projectConfirmedFunding: projectConfirmed,
             activityId: e.activityId,
             activityAllocatedBudget: activityAllocated,
             overspendAcknowledged: exceeds,
@@ -1658,7 +1405,8 @@ export async function requestExpenseCorrectionNotice(
 
 export async function approveSharedCost(
   groupOrId: string,
-  acknowledgeOverspend = false
+  acknowledgeOverspend = false,
+  expectedVersion?: string
 ): Promise<ActionResult<{ code: string; totalAmount: number }>> {
   try {
     const auth = await requireManagerAuth();
@@ -1669,6 +1417,11 @@ export async function approveSharedCost(
     const key = groupOrId.trim();
     if (!key) return { ok: false, error: "Shared cost record is required." };
 
+    const parsedVersion = expectedVersion ? new Date(expectedVersion) : null;
+    if (expectedVersion && (!parsedVersion || Number.isNaN(parsedVersion.getTime()))) {
+      return { ok: false, error: "Invalid shared cost version. Refresh and try again." };
+    }
+
     const out = await prisma.$transaction(async (tx) => {
       const rows = await tx.sharedCost.findMany({
         where: {
@@ -1676,12 +1429,20 @@ export async function approveSharedCost(
           OR: [{ groupCode: key }, { id: key }],
         },
         include: {
-          project: { select: { id: true, name: true, allocatedBudget: true } },
+          project: { select: { id: true, name: true, budget: true } },
         },
       });
       if (rows.length === 0) throw new ActionError("Shared cost entry not found.");
       if (rows.some((r) => r.status !== "PENDING")) {
         throw new ActionError("This shared cost allocation was already reviewed.");
+      }
+      if (parsedVersion) {
+        const latestMs = Math.max(...rows.map((r) => r.updatedAt.getTime()));
+        if (latestMs !== parsedVersion.getTime()) {
+          throw new ActionError(
+            "This shared cost allocation was modified while you were reviewing it. Refresh and try again."
+          );
+        }
       }
       if (rows.some((r) => r.createdById === me.id)) {
         throw new ActionError(
@@ -1691,9 +1452,8 @@ export async function approveSharedCost(
 
       let exceeds = false;
       for (const row of rows) {
-        const allocBudget = Number(row.project.allocatedBudget);
-        if (allocBudget <= 0) continue;
-        const [expAgg, scAgg] = await Promise.all([
+        const plannedBudget = Number(row.project.budget);
+        const [expAgg, scAgg, fundAgg] = await Promise.all([
           tx.expense.aggregate({
             where: { projectId: row.projectId, status: "APPROVED" },
             _sum: { amount: true },
@@ -1702,25 +1462,38 @@ export async function approveSharedCost(
             where: { projectId: row.projectId, status: "APPROVED" },
             _sum: { amount: true },
           }),
+          tx.fundingRecord.aggregate({
+            where: { projectId: row.projectId, status: "CONFIRMED" },
+            _sum: { amount: true },
+          }),
         ]);
         const currentApproved = round2(
           Number(expAgg._sum.amount ?? 0) + Number(scAgg._sum.amount ?? 0)
         );
-        if (round2(currentApproved + Number(row.amount)) > round2(allocBudget)) {
+        const after = round2(currentApproved + Number(row.amount));
+        const projectConfirmed = Number(fundAgg._sum.amount ?? 0);
+        if (
+          (plannedBudget > 0 && after > round2(plannedBudget)) ||
+          after > round2(projectConfirmed)
+        ) {
           exceeds = true;
         }
       }
 
       if (exceeds && !acknowledgeOverspend) {
         throw new ActionError(
-          "Approving this shared cost exceeds an allocated project budget. Tick the acknowledgement box first."
+          "Approving this shared cost exceeds project budget or confirmed funding. Tick the acknowledgement box first."
         );
       }
 
       const now = new Date();
       const ids = rows.map((r) => r.id);
       const changed = await tx.sharedCost.updateMany({
-        where: { id: { in: ids }, status: "PENDING" },
+        where: {
+          id: { in: ids },
+          status: "PENDING",
+          ...(parsedVersion ? { updatedAt: { lte: parsedVersion } } : {}),
+        },
         data: {
           status: "APPROVED",
           reviewedById: me.id,
@@ -1729,7 +1502,9 @@ export async function approveSharedCost(
         },
       });
       if (changed.count !== rows.length) {
-        throw new ActionError("This shared cost allocation was already reviewed.");
+        throw new ActionError(
+          "This shared cost allocation was modified or already reviewed."
+        );
       }
 
       const totalAmount = round2(
@@ -1865,10 +1640,10 @@ export async function rejectSharedCost(
 }
 
 /* ------------------------------------------------------------------ */
-/* Project Closure & Remaining Fund Settlement                         */
+/* Single-Step Project Closure (Moved to Project Detail)               */
 /* ------------------------------------------------------------------ */
 
-export async function initiateProjectClosure(input: {
+export async function closeProjectAction(input: {
   projectId: string;
   settlementMethod: ClosureSettlementChoice;
   agreementRef?: string;
@@ -1884,11 +1659,11 @@ export async function initiateProjectClosure(input: {
     const decisionNotes = input.decisionNotes.trim();
     const agreementRef = input.agreementRef?.trim() || null;
 
-    if (!projectId) return { ok: false, error: "Choose a project to close." };
+    if (!projectId) return { ok: false, error: "Project is required." };
     if (!decisionNotes) {
       return {
         ok: false,
-        error: "Document the donor agreement settlement decision before initiating closure.",
+        error: "Settlement notes are required to close the project.",
       };
     }
 
@@ -1899,19 +1674,12 @@ export async function initiateProjectClosure(input: {
       });
       if (!project) throw new ActionError("Project not found.");
 
-      const existingActive = await tx.projectClosure.findFirst({
-        where: {
-          projectId: project.id,
-          status: { in: ["PENDING_APPROVAL", "APPROVED"] },
-        },
-        select: { id: true, status: true },
+      const existingApproved = await tx.projectClosure.findFirst({
+        where: { projectId: project.id, status: "APPROVED" },
+        select: { id: true },
       });
-      if (existingActive) {
-        throw new ActionError(
-          existingActive.status === "APPROVED"
-            ? `${project.name} already has an approved closure.`
-            : `${project.name} already has a closure waiting for approval.`
-        );
+      if (existingApproved) {
+        throw new ActionError(`${project.name} is already closed.`);
       }
 
       const [
@@ -1944,7 +1712,7 @@ export async function initiateProjectClosure(input: {
       const pendingTotal = pendingExpCount + pendingSharedCount;
       if (pendingTotal > 0) {
         throw new ActionError(
-          `Resolve all ${pendingTotal} pending expense(s)/shared cost(s) on ${project.name} before initiating closure.`
+          `Resolve all ${pendingTotal} pending expense(s)/shared cost(s) on ${project.name} before closing.`
         );
       }
 
@@ -1970,10 +1738,12 @@ export async function initiateProjectClosure(input: {
         );
       }
 
+      const now = new Date();
       const created = await tx.projectClosure.create({
         data: {
           projectId: project.id,
           initiatedById: me.id,
+          approvedById: me.id,
           confirmedFunding,
           approvedSpending,
           remainingBalance,
@@ -1981,15 +1751,22 @@ export async function initiateProjectClosure(input: {
           settlementMethod: input.settlementMethod as ClosureSettlementMethod,
           agreementRef,
           decisionNotes,
-          status: "PENDING_APPROVAL",
+          status: "APPROVED",
+          reviewNote: "Single-step PM closure",
+          closedAt: now,
         },
         select: { id: true },
+      });
+
+      await tx.project.update({
+        where: { id: project.id },
+        data: { status: "COMPLETED" },
       });
 
       await tx.auditLog.create({
         data: {
           userId: me.id,
-          action: "INITIATE_PROJECT_CLOSURE",
+          action: "CLOSE_PROJECT",
           module: "CLOSURE",
           recordId: created.id,
           details: JSON.stringify({
@@ -2011,149 +1788,7 @@ export async function initiateProjectClosure(input: {
     revalidateFinanceFlowPaths();
     return { ok: true, data: out };
   } catch (e) {
-    console.error("initiateProjectClosure", e);
-    return { ok: false, error: errMsg(e) };
-  }
-}
-
-export async function approveProjectClosure(
-  closureId: string,
-  reviewNote?: string
-): Promise<ActionResult<{ projectName: string }>> {
-  try {
-    const auth = await requireManagerAuth();
-    if (!auth.ok) return { ok: false, error: auth.error };
-    const me = auth.user;
-    const scope = projectScope(me);
-
-    const out = await prisma.$transaction(async (tx) => {
-      const closure = await tx.projectClosure.findFirst({
-        where: { id: closureId, project: scope },
-        include: { project: { select: { id: true, code: true, name: true } } },
-      });
-      if (!closure) throw new ActionError("Closure record not found.");
-      if (closure.status !== "PENDING_APPROVAL") {
-        throw new ActionError("This closure record was already reviewed.");
-      }
-
-      const [pendingExpCount, pendingSharedCount] = await Promise.all([
-        tx.expense.count({
-          where: { projectId: closure.projectId, status: "PENDING" },
-        }),
-        tx.sharedCost.count({
-          where: { projectId: closure.projectId, status: "PENDING" },
-        }),
-      ]);
-      if (pendingExpCount + pendingSharedCount > 0) {
-        throw new ActionError(
-          "Pending expenses or shared costs appeared since initiation. Resolve them before finalizing closure."
-        );
-      }
-
-      const now = new Date();
-      const changed = await tx.projectClosure.updateMany({
-        where: { id: closure.id, status: "PENDING_APPROVAL" },
-        data: {
-          status: "APPROVED",
-          approvedById: me.id,
-          closedAt: now,
-          reviewNote: reviewNote?.trim() || null,
-        },
-      });
-      if (changed.count !== 1) {
-        throw new ActionError("This closure record was already reviewed.");
-      }
-
-      await tx.project.update({
-        where: { id: closure.projectId },
-        data: { status: "COMPLETED" },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          userId: me.id,
-          action: "APPROVE_PROJECT_CLOSURE",
-          module: "CLOSURE",
-          recordId: closure.id,
-          details: JSON.stringify({
-            projectCode: closure.project.code,
-            projectName: closure.project.name,
-            remainingBalance: Number(closure.remainingBalance),
-            settlementMethod: closure.settlementMethod,
-            reason: reviewNote?.trim() || "Closure finalized",
-          }),
-        },
-      });
-
-      return { projectName: closure.project.name };
-    });
-
-    revalidateFinanceFlowPaths();
-    return { ok: true, data: out };
-  } catch (e) {
-    console.error("approveProjectClosure", e);
-    return { ok: false, error: errMsg(e) };
-  }
-}
-
-export async function rejectProjectClosure(
-  closureId: string,
-  reason: string
-): Promise<ActionResult<{ projectName: string }>> {
-  try {
-    const auth = await requireManagerAuth();
-    if (!auth.ok) return { ok: false, error: auth.error };
-    const me = auth.user;
-    const scope = projectScope(me);
-
-    const cleaned = reason.trim();
-    if (!cleaned) {
-      return { ok: false, error: "Provide a reason to return/reject this closure." };
-    }
-
-    const out = await prisma.$transaction(async (tx) => {
-      const closure = await tx.projectClosure.findFirst({
-        where: { id: closureId, project: scope },
-        include: { project: { select: { code: true, name: true } } },
-      });
-      if (!closure) throw new ActionError("Closure record not found.");
-      if (closure.status !== "PENDING_APPROVAL") {
-        throw new ActionError("This closure record was already reviewed.");
-      }
-
-      const changed = await tx.projectClosure.updateMany({
-        where: { id: closure.id, status: "PENDING_APPROVAL" },
-        data: {
-          status: "REJECTED",
-          approvedById: me.id,
-          reviewNote: cleaned,
-        },
-      });
-      if (changed.count !== 1) {
-        throw new ActionError("This closure record was already reviewed.");
-      }
-
-      await tx.auditLog.create({
-        data: {
-          userId: me.id,
-          action: "REJECT_PROJECT_CLOSURE",
-          module: "CLOSURE",
-          recordId: closure.id,
-          details: JSON.stringify({
-            projectCode: closure.project.code,
-            projectName: closure.project.name,
-            reason: cleaned,
-          }),
-        },
-      });
-
-      return { projectName: closure.project.name };
-    });
-
-    revalidateFinanceFlowPaths();
-    return { ok: true, data: out };
-  } catch (e) {
-    console.error("rejectProjectClosure", e);
+    console.error("closeProjectAction", e);
     return { ok: false, error: errMsg(e) };
   }
 }

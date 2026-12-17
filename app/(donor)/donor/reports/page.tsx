@@ -23,6 +23,7 @@ import {
 } from "@/components/Donor/ui";
 
 import { npr } from "@/lib/format";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 
 type ReportKind = "summary" | "funding" | "results";
 type Cell = string | number;
@@ -265,7 +266,7 @@ export default function DonorReportsPage() {
           subtitle="View, download or print reports about the projects you support."
         />
         <main className="p-6 sm:p-8 text-sm text-slate-500">
-          Loading project reports...
+          <PortalPageSkeleton />
         </main>
       </>
     );

@@ -64,7 +64,7 @@ export default function StaffDashboardPage() {
   if (!data) {
     return (
       <div className="flex flex-col min-h-screen bg-slate-50">
-        <StaffTopBar title="Field Staff Dashboard" subtitle="Loading your field work..." />
+        <StaffTopBar title="Field Staff Dashboard" subtitle="Field work overview" />
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
           <div className="h-40 w-full animate-pulse rounded-2xl bg-slate-200/70" />
           <div className="h-28 w-full animate-pulse rounded-2xl bg-slate-200/70" />

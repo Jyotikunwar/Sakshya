@@ -134,7 +134,7 @@ export default function StaffDocumentsPage() {
       <div className="flex flex-col min-h-screen bg-slate-50">
         <StaffTopBar
           title="My Uploaded Evidence & Documents"
-          subtitle="Loading your documents..."
+          subtitle="Field photos, attendance sheets, and reports"
         />
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
           <div className="h-24 w-full animate-pulse rounded-2xl bg-slate-200/70" />

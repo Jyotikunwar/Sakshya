@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr as formatNPR } from "@/lib/format";
 import {
   addFunding,
@@ -1249,9 +1250,7 @@ export default function FundingPage() {
             {error}
           </div>
         ) : (
-          <p className="text-sm text-slate-500" role="status">
-            Loading funding records...
-          </p>
+          <PortalPageSkeleton />
         )}
       </main>
     </>

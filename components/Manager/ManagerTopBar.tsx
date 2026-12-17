@@ -197,10 +197,10 @@ export default function ManagerTopBar({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/95 backdrop-blur-xs px-6 sm:px-8">
+    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 py-3.5 shadow-xs backdrop-blur-md sm:px-8 print:hidden">
       {/* 1. Page Title */}
       <div className="flex flex-col shrink-0">
-        <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-snug">
+        <h1 className="text-lg font-bold text-slate-900 tracking-tight leading-snug">
           {title}
         </h1>
         {subtitle && (

@@ -25,6 +25,28 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 
+@layer base {
+  .sakshya-portal {
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .sakshya-portal h1 {
+    font-size: 1.125rem;
+    line-height: 1.35;
+    font-weight: 700;
+  }
+  .sakshya-portal h2 {
+    font-size: 1rem;
+    line-height: 1.4;
+    font-weight: 700;
+  }
+  .sakshya-portal h3 {
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    font-weight: 700;
+  }
+}
+
 html {
   scroll-behavior: smooth;
 }

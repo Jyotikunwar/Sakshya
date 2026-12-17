@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
+import { InlineTableSkeleton } from "@/components/shared/PageSkeleton";
 import {
   createTeamMember,
   getTeamData,
@@ -1220,14 +1221,14 @@ export default function TeamManagementPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+              <h2 className="text-base font-bold text-slate-900 tracking-tight">
                 Team Management
               </h2>
               <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800 border border-blue-200">
                 <ShieldCheck className="h-3 w-3" /> PM
               </span>
             </div>
-            <p className="text-xs font-medium text-slate-500 mt-1">
+            <p className="text-xs text-slate-500 mt-0.5">
               Manage staff details, accounts, projects, and workloads
             </p>
           </div>
@@ -1460,8 +1461,8 @@ export default function TeamManagementPage() {
           </div>
 
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200/80 bg-white p-12 text-sm text-slate-500 shadow-xs">
-              <Spinner /> Loading team members...
+            <div className="rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+              <InlineTableSkeleton lines={5} />
             </div>
           ) : filteredTeam.length === 0 ? (
             <div className="rounded-2xl border border-slate-200/80 bg-white p-12 text-center text-slate-500 shadow-xs">

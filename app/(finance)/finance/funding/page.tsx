@@ -280,10 +280,10 @@ export default function FinanceFundingPage() {
           <div className="border-b border-slate-200 p-5">
             <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
+                <h2 className="text-base font-bold text-slate-900">
                   Funding Records
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-500">
                   Funding entries added by Project Managers.
                 </p>
               </div>
@@ -414,10 +414,10 @@ export default function FinanceFundingPage() {
         {/* Project-wise Funding */}
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="mb-5">
-            <h2 className="text-lg font-semibold text-slate-900">
+            <h2 className="text-base font-bold text-slate-900">
               Project-wise Funding
             </h2>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500">
               Compare recorded and donor-confirmed funding by project.
             </p>
           </div>

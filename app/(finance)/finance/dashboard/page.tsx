@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr } from "@/lib/format";
 import {
   AlertCircle,
@@ -197,9 +198,7 @@ export default function FinanceDashboardPage() {
           subtitle="Manage expenses, financial records and supporting documents."
           showSearch={false}
         />
-        <main className="p-6 text-sm text-slate-500 sm:p-8">
-          Loading dashboard...
-        </main>
+        <PortalPageSkeleton />
       </>
     );
   }
