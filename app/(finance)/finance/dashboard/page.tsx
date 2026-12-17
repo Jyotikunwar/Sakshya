@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
 import { npr } from "@/lib/format";
 import {
@@ -15,7 +16,6 @@ import {
   FileWarning,
   Layers,
   Pencil,
-  Plus,
   Receipt,
   RotateCcw,
   Wallet,
@@ -109,13 +109,6 @@ function Panel({
   );
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "FO";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 function renderExpenseAction(e: FinanceDashboardExpense, myId: string) {
   const isMine = e.createdById === myId;
   if (e.status === "Pending" && isMine) {
@@ -182,14 +175,11 @@ export default function FinanceDashboardPage() {
   if (loadError) {
     return (
       <>
-        <header className="border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
-          <h2 className="text-lg font-bold tracking-tight text-slate-900">
-            Finance Dashboard
-          </h2>
-          <p className="text-xs text-slate-500">
-            Manage expenses, financial records and supporting documents.
-          </p>
-        </header>
+        <FinanceTopBar
+          title="Finance Dashboard"
+          subtitle="Manage expenses, financial records and supporting documents."
+          showSearch={false}
+        />
         <main className="p-6 sm:p-8">
           <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs font-semibold text-rose-700">
             {loadError}
@@ -202,14 +192,11 @@ export default function FinanceDashboardPage() {
   if (!data) {
     return (
       <>
-        <header className="border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
-          <h2 className="text-lg font-bold tracking-tight text-slate-900">
-            Finance Dashboard
-          </h2>
-          <p className="text-xs text-slate-500">
-            Manage expenses, financial records and supporting documents.
-          </p>
-        </header>
+        <FinanceTopBar
+          title="Finance Dashboard"
+          subtitle="Manage expenses, financial records and supporting documents."
+          showSearch={false}
+        />
         <main className="p-6 text-sm text-slate-500 sm:p-8">
           Loading dashboard...
         </main>
@@ -234,35 +221,11 @@ export default function FinanceDashboardPage() {
   return (
     <>
       {/* Top bar */}
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight text-slate-900">
-            Finance Dashboard
-          </h2>
-          <p className="text-xs text-slate-500">
-            Welcome back, <span className="font-semibold text-slate-700">{currentUser.name}</span> — Manage expenses, financial records and supporting documents.
-          </p>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-4">
-          <Link
-            href="/finance/expenses?action=new"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" />
-            Record New Expense
-          </Link>
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-900 to-blue-700 text-xs font-bold text-white">
-              {getInitials(currentUser.name)}
-            </span>
-            <div className="hidden leading-tight sm:block">
-              <p className="text-xs font-bold text-slate-900">{currentUser.name}</p>
-              <p className="text-[11px] text-slate-500">{currentUser.roleLabel}</p>
-            </div>
-          </div>
-        </div>
-      </header>
+      <FinanceTopBar
+        title="Finance Dashboard"
+        subtitle={`Welcome back, ${currentUser.name} — Manage expenses, financial records and supporting documents.`}
+        searchPlaceholder="Search expenses, projects, or pages..."
+      />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Urgent Alerts */}
@@ -394,24 +357,7 @@ export default function FinanceDashboardPage() {
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <Link
-              href="/finance/expenses?action=new"
-              className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-left transition hover:bg-blue-100/70"
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-                <Plus className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-slate-900">
-                  Record New Expense
-                </p>
-                <p className="truncate text-[11px] text-slate-500">
-                  Submit voucher &amp; bill
-                </p>
-              </div>
-            </Link>
-
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Link
               href="/finance/expenses"
               className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition hover:bg-slate-100"
@@ -580,7 +526,7 @@ export default function FinanceDashboardPage() {
             >
               {recentExpenses.length === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-500">
-                  No expenses recorded yet. Click &quot;Record New Expense&quot; to submit the first voucher.
+                  No expenses recorded yet.
                 </p>
               ) : (
                 <div className="overflow-x-auto">

@@ -22,6 +22,7 @@ import {
   type DonorActivityReviewsData,
 } from "@/app/actions/donor/activity";
 import StatCard from "@/components/StatCard";
+import { PageHeader } from "@/components/Donor/ui";
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
@@ -173,24 +174,19 @@ export default function DonorActivityReviewsPage() {
   }
 
   return (
-    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-      <div className="w-full space-y-6">
-        {/* Header */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">
-              Activity Reviews
-            </h1>
-            <p className="mt-1 text-sm text-gray-500">
-              Review verified project activities and share your feedback.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-4 py-2.5 text-sm text-blue-700">
-            <Eye size={17} />
+    <>
+      <PageHeader
+        title="Activity Reviews"
+        subtitle="Review verified project activities and share your feedback."
+        rightAction={
+          <div className="hidden items-center gap-1.5 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 sm:inline-flex">
+            <Eye size={14} />
             Verified activities only
           </div>
-        </div>
+        }
+      />
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="w-full space-y-6">
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -627,5 +623,6 @@ export default function DonorActivityReviewsPage() {
         </div>
       )}
     </main>
+    </>
   );
 }

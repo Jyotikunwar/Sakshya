@@ -1,5 +1,7 @@
 "use client";
 
+import { logoutAction } from "@/lib/auth-actions";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -95,17 +97,49 @@ export default function StaffTopBar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const [openSearchDropdown, setOpenSearchDropdown] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleSearchOutside(e: MouseEvent) {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setOpenSearchDropdown(false);
+      }
+    }
+    document.addEventListener("mousedown", handleSearchOutside);
+    return () => document.removeEventListener("mousedown", handleSearchOutside);
+  }, []);
+
+  const staffPages = [
+    { label: "Dashboard", sub: "Field work overview", href: "/staff/dashboard" },
+    { label: "My Projects", sub: "Assigned projects", href: "/staff/projects" },
+    { label: "My Activities", sub: "Progress & evidence uploads", href: "/staff/activities" },
+    { label: "Attendance", sub: "Daily check-in & check-out", href: "/staff/attendance" },
+    { label: "Documents", sub: "Uploaded field files", href: "/staff/documents" },
+    { label: "Notifications", sub: "PM feedback & reminders", href: "/staff/notifications" },
+    { label: "Settings", sub: "Profile & password", href: "/staff/settings" },
+  ];
+
+  const q = search.trim().toLowerCase();
+  const matchingStaffPages = q
+    ? staffPages.filter(
+        (p) => p.label.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q)
+      )
+    : [];
+
   const unreadCount = notices.filter((n) => !n.read).length;
 
   function handleSearchChange(e: React.ChangeEvent<HTMLInputElement>) {
     const val = e.target.value;
     setSearch(val);
     onSearch?.(val);
+    setOpenSearchDropdown(Boolean(val.trim()));
   }
 
   function clearSearch() {
     setSearch("");
     onSearch?.("");
+    setOpenSearchDropdown(false);
   }
 
   async function handleMarkAllRead() {
@@ -130,8 +164,9 @@ export default function StaffTopBar({
   }
 
   function handleLogout() {
+    setOpenUserMenu(false);
     if (!window.confirm("Log out of the Sakshya Staff Portal?")) return;
-    router.push("/");
+    void logoutAction();
   }
 
   return (
@@ -150,12 +185,18 @@ export default function StaffTopBar({
       <div className="flex items-center gap-3">
         {/* Search Bar */}
         {showSearch && (
-          <div className="relative hidden w-72 md:block">
+          <div className="relative hidden w-72 md:block" ref={searchBoxRef}>
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={search}
+              onFocus={() => {
+                if (search.trim()) setOpenSearchDropdown(true);
+              }}
               onChange={handleSearchChange}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setOpenSearchDropdown(false);
+              }}
               placeholder={searchPlaceholder}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-xs font-medium text-slate-800 placeholder-slate-400 transition focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-100"
             />
@@ -167,6 +208,32 @@ export default function StaffTopBar({
               >
                 <X className="h-3.5 w-3.5" />
               </button>
+            )}
+            {openSearchDropdown && matchingStaffPages.length > 0 && (
+              <div className="absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ring-1 ring-black/5">
+                <div className="border-b border-slate-100 bg-slate-50/70 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Quick Navigation
+                </div>
+                <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto">
+                  {matchingStaffPages.map((p) => (
+                    <li key={p.href}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenSearchDropdown(false);
+                          router.push(p.href);
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-slate-50 cursor-pointer"
+                      >
+                        <div>
+                          <p className="font-medium text-slate-900">{p.label}</p>
+                          <p className="text-[11px] text-slate-500">{p.sub}</p>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         )}

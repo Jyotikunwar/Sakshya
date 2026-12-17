@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import StatCard from "@/components/StatCard";
 import { npr as formatNPR } from "@/lib/format";
 import {
@@ -323,27 +324,25 @@ export default function FinancialReportsPage() {
   }
 
   return (
-    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-      <div className="w-full space-y-6">
-        {/* Header */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Financial Reports
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Review project finances and generate financial reports.
-            </p>
-          </div>
-
+    <>
+      <FinanceTopBar
+        title="Financial Reports"
+        subtitle="Review project finances and generate financial reports."
+        searchPlaceholder="Search projects or finance pages..."
+        onSearch={setSearch}
+        rightAction={
           <button
+            type="button"
             onClick={exportCSV}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-slate-800"
+            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800"
           >
-            <Download size={17} />
+            <Download size={15} />
             Export CSV
           </button>
-        </div>
+        }
+      />
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="w-full space-y-6">
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -715,5 +714,6 @@ export default function FinancialReportsPage() {
         </div>
       </div>
     </main>
+    </>
   );
 }

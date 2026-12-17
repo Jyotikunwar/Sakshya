@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import StatCard from "@/components/StatCard";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import { npr } from "@/lib/format";
 import {
   AlertCircle,
@@ -199,13 +200,6 @@ function toForm(e: FinanceExpense): FormState {
     notes: e.notes,
     ackDuplicate: false,
   };
-}
-
-function getInitials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "FO";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 // ---------------------------------------------------------------
@@ -1051,38 +1045,24 @@ export default function FinanceExpensesPage() {
   }
 
   const detailReversal = detail?.status === "Approved" ? activeReversal(detail.code) : undefined;
-  const userName = currentUser?.name ?? "Finance Officer";
-
   return (
     <>
       {/* Top bar */}
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight text-slate-900">Expenses</h2>
-          <p className="text-xs text-slate-500">
-            Record activity-wise expenses with bills, track approvals, and resubmit rejected entries.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-4">
+      <FinanceTopBar
+        title="Expenses"
+        subtitle="Record activity-wise expenses with bills, track approvals, and resubmit rejected entries."
+        searchPlaceholder="Search expenses, projects, or pages..."
+        rightAction={
           <button
             type="button"
             onClick={openNew}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
           >
             <Plus className="h-4 w-4" />
             Record New Expense
           </button>
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-900 to-blue-700 text-xs font-bold text-white">
-              {getInitials(userName)}
-            </span>
-            <div className="hidden leading-tight sm:block">
-              <p className="text-xs font-bold text-slate-900">{userName}</p>
-              <p className="text-[11px] text-slate-500">{currentUser?.roleLabel ?? "Finance Officer"}</p>
-            </div>
-          </div>
-        </div>
-      </header>
+        }
+      />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Toast */}

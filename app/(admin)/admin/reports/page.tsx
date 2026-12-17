@@ -256,7 +256,7 @@ export default function ReportsAnalyticsPage() {
               Platform Analytics
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Counts and rates across all organizations. No organization's project, expense or beneficiary data is included.
+              Counts and rates across all organizations. No organization&apos;s project, expense or beneficiary data is included.
             </p>
           </div>
 

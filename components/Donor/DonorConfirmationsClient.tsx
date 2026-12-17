@@ -1,5 +1,7 @@
 "use client";
 
+import { PageHeader } from "@/components/Donor/ui";
+
 import {
   useEffect,
   useId,
@@ -502,13 +504,10 @@ export default function DonorConfirmationsClient({
 
   return (
     <>
-      <header className="border-b border-slate-200/80 bg-white px-6 py-5 sm:px-8">
-        <h1 className="text-xl font-bold text-slate-900">Funding Confirmations</h1>
-        <p className="text-sm text-slate-500">
-          Check the funding the Project Manager recorded for you, then confirm it or dispute it. You
-          cannot create or edit funding.
-        </p>
-      </header>
+      <PageHeader
+        title="Funding Confirmations"
+        subtitle="Check the funding the Project Manager recorded for you, then confirm it or dispute it. You cannot create or edit funding."
+      />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Summary cards */}

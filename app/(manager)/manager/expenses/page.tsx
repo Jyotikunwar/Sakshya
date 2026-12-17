@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useState, useTransition } from "react";
 import StatCard from "@/components/StatCard";
+import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import { npr } from "@/lib/format";
 import {
   AlertCircle,
@@ -826,25 +827,12 @@ export default function ManagerExpensesPage() {
   return (
     <>
       {/* Top Header */}
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 py-4 shadow-xs sm:px-8">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight text-slate-900">
-            Expenses & Budget Management
-          </h2>
-          <p className="text-xs text-slate-500">
-            Manage project budgets, activity allocations, expenses and financial performance.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-900 to-blue-700 text-xs font-bold text-white">
-            PM
-          </span>
-          <div className="hidden leading-tight sm:block">
-            <p className="text-xs font-bold text-slate-900">{currentUser?.name}</p>
-            <p className="text-[11px] text-slate-500">Project Manager</p>
-          </div>
-        </div>
-      </header>
+      <ManagerTopBar
+        title="Expenses & Budget Management"
+        subtitle="Manage project budgets, activity allocations, expenses and financial performance."
+        searchPlaceholder="Search expenses, projects, or pages..."
+        managerName={currentUser?.name}
+      />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Toast Notification */}

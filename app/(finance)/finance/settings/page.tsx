@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import FinanceTopBar from "@/components/Finance/FinanceTopBar";
 import {
   UserRound,
   ShieldCheck,
@@ -245,21 +246,13 @@ export default function FinanceManagerSettingsPage() {
   }
 
   return (
-    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-      <div className="w-full max-w-6xl space-y-6">
-
-        {/* Header */}
-        <div>
-          <p className="text-sm font-medium text-blue-600">
-            Finance Manager / Settings
-          </p>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Settings
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Manage your profile, account security, notifications and organization access.
-          </p>
-        </div>
+    <>
+      <FinanceTopBar
+        title="Settings"
+        subtitle="Manage your profile, account security, notifications and organization access."
+      />
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="w-full max-w-6xl space-y-6">
 
         {/* Profile Overview */}
         <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
@@ -630,5 +623,6 @@ export default function FinanceManagerSettingsPage() {
         </p>
       </div>
     </main>
+    </>
   );
 }

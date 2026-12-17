@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import StatCard from "@/components/StatCard";
+import StaffTopBar from "@/components/Staff/StaffTopBar";
 import {
   CalendarDays,
   Clock3,
@@ -186,23 +187,18 @@ export default function AttendancePage() {
     : "Incomplete";
 
   return (
-    <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-      <div className="w-full space-y-6">
-        {/* Header */}
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Attendance
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Check in and check out each work day. Your hours are saved to the
-              database, not just this browser.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-            <CalendarDays className="h-4 w-4" />
-            {formatToday()}
+    <>
+      <StaffTopBar
+        title="Attendance"
+        subtitle="Check in and check out each work day. Your hours are saved to the database."
+        showSearch={true}
+      />
+      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
+        <div className="w-full space-y-6">
+          <div className="flex justify-end">
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-medium text-slate-600 shadow-2xs">
+              <CalendarDays className="h-4 w-4 text-slate-500" />
+              {formatToday()}
           </div>
         </div>
 
@@ -467,5 +463,6 @@ export default function AttendancePage() {
         ) : null}
       </div>
     </main>
+    </>
   );
 }
