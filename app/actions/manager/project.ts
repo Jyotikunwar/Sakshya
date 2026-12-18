@@ -2,8 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireManager } from "@/lib/auth";
+import { getCurrentUser, requireManager } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
+import { computeProjectProgress } from "@/lib/target-metrics";
+import {
+  computeNextProjectCodePreview,
+  createProjectWithMasterTargets,
+} from "@/lib/server/project-create-service";
 import type {
   NotificationType,
   ProjectSector,
@@ -28,17 +33,6 @@ const sectorToCategory: Record<ProjectSector, ManagerProjectCategory> = {
   ENVIRONMENT: "Environment",
   GENDER_EQUALITY: "Gender Equality",
   OTHER: "Other",
-};
-
-const categoryToSector: Record<ManagerProjectCategory, ProjectSector> = {
-  "Education & Literacy": "EDUCATION",
-  "Health & Nutrition": "HEALTH",
-  "Skills & Livelihood": "LIVELIHOOD",
-  "Water & Sanitation": "WASH",
-  "Climate & Agriculture": "AGRICULTURE",
-  Environment: "ENVIRONMENT",
-  "Gender Equality": "GENDER_EQUALITY",
-  Other: "OTHER",
 };
 
 // The detail page uses a smaller set of category labels than the project form.
@@ -118,6 +112,8 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
           orderBy: { createdAt: "asc" },
           select: {
             targetValue: true,
+            weight: true,
+            isMaster: true,
             updates: {
               where: { status: "VERIFIED" },
               select: { actualValue: true },
@@ -138,6 +134,7 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
       where: {
         organizationId,
         isActive: true,
+        role: "PROJECT_MANAGER",
       },
       orderBy: { name: "asc" },
       select: {
@@ -175,6 +172,11 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
     managerOptions.unshift({ id: manager.id, name: managerDisplayName });
   }
 
+  const nextProjectCodePreview = await computeNextProjectCodePreview(
+    organizationId,
+    projects.map((p) => p.code)
+  );
+
   return {
     manager: {
       id: manager.id,
@@ -191,23 +193,30 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
       type: mapNoticeType(n.type),
     })),
     managers: managerOptions,
+    nextProjectCodePreview,
     projects: projects.map((p) => {
-      const goals = p.targets.map((t) => ({
-        target: Number(t.targetValue),
-        achieved: t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0),
-      }));
-      const ratioSum = goals.reduce(
-        (sum, g) => sum + (g.target > 0 ? Math.min(1, g.achieved / g.target) : 0),
-        0
-      );
-      const computedProgress = goals.length
-        ? Math.round((ratioSum / goals.length) * 100)
-        : p.status === "COMPLETED"
-          ? 100
-          : 0;
+      const masterTargets = p.targets.filter((t) => t.isMaster);
+      const progressTargets = masterTargets.length > 0 ? masterTargets : p.targets;
+      const computedProgress =
+        progressTargets.length > 0
+          ? Math.round(
+              computeProjectProgress(
+                progressTargets.map((t) => ({
+                  weight: t.weight,
+                  targetValue: Number(t.targetValue),
+                  verifiedActual: t.updates.reduce(
+                    (sum, u) => sum + Number(u.actualValue),
+                    0
+                  ),
+                }))
+              )
+            )
+          : p.status === "COMPLETED"
+            ? 100
+            : 0;
 
       const leadUser = p.members[0]?.user ?? p.createdBy;
-      const primaryTarget = goals[0]?.target ?? 0;
+      const primaryTarget = Number(p.targets[0]?.targetValue ?? 0);
 
       return {
         id: p.id,
@@ -225,6 +234,9 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
         endDate: p.endDate.toISOString().slice(0, 10),
         projectManager: leadUser.name?.trim() || leadUser.email,
         targetBeneficiaries: primaryTarget,
+        masterTargetCount: masterTargets.length,
+        masterTargetWeightTotal: masterTargets.reduce((sum, t) => sum + t.weight, 0),
+        hasMasterTargets: masterTargets.length > 0,
       };
     }),
   };
@@ -424,6 +436,7 @@ export async function getManagerProjectDetail(
     const leadMember = row.members[0]?.user ?? row.createdBy;
     const projectName = row.name;
 
+    const masterTargets = row.targets.filter((t) => t.isMaster);
     const project: Project = {
       id: row.id,
       code: row.code,
@@ -440,6 +453,8 @@ export async function getManagerProjectDetail(
       endDate: fmtDay(row.endDate),
       projectManager: leadMember?.name?.trim() || leadMember?.email || "—",
       targetBeneficiaries: goals[0]?.target ?? 0,
+      hasMasterTargets: masterTargets.length > 0,
+      masterTargetCount: masterTargets.length,
       targets: row.targets.map((t) => {
         const actual = t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0);
         const target = Number(t.targetValue);
@@ -450,6 +465,9 @@ export async function getManagerProjectDetail(
           target,
           actual,
           unit: t.unit,
+          level: t.level === "OUTCOME" ? "Outcome" : "Output",
+          weight: t.weight,
+          isMaster: t.isMaster,
           status:
             target > 0 && actual >= target
               ? "Achieved"
@@ -584,112 +602,51 @@ export async function getManagerProjectDetail(
   }
 }
 
+export type CreateProjectActionResult =
+  | {
+      ok: true;
+      data: ManagerProjectsPageData;
+      createdProject: {
+        id: string;
+        code: string;
+        name: string;
+        targetCount: number;
+      };
+    }
+  | {
+      ok: false;
+      error: string;
+      fieldErrors?: Record<string, string>;
+      targetErrors?: Record<number, Record<string, string>>;
+    };
+
 export async function createManagerProjectAction(
   input: CreateProjectInput
-): Promise<{ ok: true; data: ManagerProjectsPageData } | { ok: false; error: string }> {
-  const manager = await requireManager();
-  const { organizationId } = manager;
-
-  const name = input.name.trim();
-  const code = input.code.trim().toUpperCase();
-  const description = input.description.trim();
-  const location = input.location.trim();
-  const province = input.province.trim();
-  const budget = Number(input.budget);
-  const targetBeneficiaries = Number(input.targetBeneficiaries);
-
-  if (!name) return { ok: false, error: "Project name is required." };
-  if (!code) return { ok: false, error: "Project code is required." };
-  if (!description) return { ok: false, error: "Project description is required." };
-  if (!location) return { ok: false, error: "Location is required." };
-  if (!(budget > 0)) return { ok: false, error: "Budget must be greater than 0 NPR." };
-
-  const startDate = new Date(input.startDate);
-  const endDate = new Date(input.endDate);
-  if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-    return { ok: false, error: "Valid start and end dates are required." };
-  }
-  if (endDate < startDate) {
-    return { ok: false, error: "End date must be on or after start date." };
-  }
-
-  const sector = categoryToSector[input.category] ?? "OTHER";
-
-  const existingCode = await prisma.project.findUnique({
-    where: { code },
-    select: { id: true },
-  });
-  if (existingCode) {
-    return { ok: false, error: `Project code "${code}" is already in use.` };
-  }
-
-  let assignedUserId = manager.id;
-  if (input.managerId && input.managerId !== manager.id) {
-    const memberUser = await prisma.user.findFirst({
-      where: { id: input.managerId, organizationId, isActive: true },
-      select: { id: true },
-    });
-    if (memberUser) {
-      assignedUserId = memberUser.id;
-    }
-  }
-
-  await prisma.$transaction(async (tx) => {
-    const created = await tx.project.create({
-      data: {
-        organizationId,
-        createdById: manager.id,
-        code,
-        name,
-        description,
-        sector,
-        status: "ONGOING",
-        province: province || null,
-        location,
-        budget,
-        startDate,
-        endDate,
-      },
-      select: { id: true },
-    });
-
-    await tx.projectMember.create({
-      data: {
-        projectId: created.id,
-        userId: assignedUserId,
-        role: "Project Manager",
-      },
-    });
-
-    if (targetBeneficiaries > 0) {
-      await tx.target.create({
-        data: {
-          projectId: created.id,
-          createdById: manager.id,
-          assignedToId: assignedUserId,
-          code: `${code}-TGT-1`,
-          title: "Direct Target Beneficiaries Reached",
-          targetValue: targetBeneficiaries,
-          unit: "people",
-          deadline: endDate,
-        },
-      });
+): Promise<CreateProjectActionResult> {
+  try {
+    const actor = await getCurrentUser();
+    const result = await createProjectWithMasterTargets(actor, input);
+    if (!result.ok) {
+      return result;
     }
 
-    await tx.auditLog.create({
-      data: {
-        userId: manager.id,
-        action: "Project created",
-        module: "PROJECT",
-        recordId: created.id,
-        details: `${code} · ${name}`,
-      },
-    });
-  });
+    revalidatePath("/manager/projects");
+    revalidatePath("/manager/dashboard");
+    revalidatePath("/manager/target");
+    revalidatePath("/manager/activities");
 
-  revalidatePath("/manager/projects");
-  revalidatePath("/manager/dashboard");
-  return { ok: true, data: await getManagerProjectsData() };
+    return {
+      ok: true,
+      data: await getManagerProjectsData(),
+      createdProject: result.project,
+    };
+  } catch (err) {
+    console.error("createManagerProjectAction", err);
+    return {
+      ok: false,
+      error: "Could not create project. Your entered values are still preserved — please try again.",
+    };
+  }
 }
 
 export async function updateManagerProjectAction(
