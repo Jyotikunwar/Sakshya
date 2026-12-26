@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ElementType } from "react";
+import { useEffect, useState, type ElementType } from "react";
 import { logoutAction } from "@/lib/auth-actions";
+import { getPortalSidebarState, type PortalSidebarState } from "@/app/actions/topbar";
 import { ResponsiveSidebarAside } from "@/components/shared/PortalSidebarContext";
 import {
   LayoutDashboard,
@@ -12,14 +13,15 @@ import {
   Users,
   Activity,
   BarChart3,
-  Settings,
   LogOut,
 } from "lucide-react";
 
-// Example number. Later this comes from the database.
-const PENDING_COUNT = 19;
-
-type Item = { label: string; href: string; icon: ElementType; badge?: number };
+type Item = {
+  label: string;
+  href: string;
+  icon: ElementType;
+  badgeKey?: "pendingOrganizations";
+};
 type Group = { title: string; items: Item[] };
 
 const groups: Group[] = [
@@ -28,7 +30,12 @@ const groups: Group[] = [
     items: [
       { label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
       { label: "Organizations", href: "/admin/organizations", icon: Building2 },
-      { label: "Pending Requests", href: "/admin/pending", icon: Clock },
+      {
+        label: "Pending Requests",
+        href: "/admin/pending",
+        icon: Clock,
+        badgeKey: "pendingOrganizations",
+      },
       { label: "User Management", href: "/admin/users", icon: Users },
     ],
   },
@@ -39,19 +46,32 @@ const groups: Group[] = [
       { label: "Reports & Analytics", href: "/admin/reports", icon: BarChart3 },
     ],
   },
-  {
-    title: "Preferences",
-    items: [{ label: "Settings", href: "/admin/settings", icon: Settings }],
-  },
 ];
 
-export default function AdminSidebar() {
+export default function AdminSidebar({
+  initialState = null,
+}: {
+  initialState?: PortalSidebarState | null;
+}) {
   const pathname = usePathname();
+  const [sidebarState, setSidebarState] = useState<PortalSidebarState | null>(initialState);
+
+  useEffect(() => {
+    let active = true;
+    void getPortalSidebarState().then((res) => {
+      if (active && res) setSidebarState(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   function handleLogout() {
     if (!window.confirm("Log out of the admin panel?")) return;
     void logoutAction();
   }
+
+  const pendingCount = sidebarState?.pendingOrganizations ?? 0;
 
   return (
     <ResponsiveSidebarAside>
@@ -78,6 +98,8 @@ export default function AdminSidebar() {
                 const active =
                   pathname === item.href || pathname.startsWith(`${item.href}/`);
                 const IconComponent = item.icon;
+                const badge =
+                  item.badgeKey === "pendingOrganizations" ? pendingCount : 0;
                 return (
                   <Link
                     key={item.href}
@@ -90,9 +112,12 @@ export default function AdminSidebar() {
                   >
                     <IconComponent className="h-4.5 w-4.5 shrink-0" />
                     <span className="flex-1">{item.label}</span>
-                    {item.badge !== undefined && item.badge > 0 && (
-                      <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-xs">
-                        {item.badge}
+                    {badge > 0 && (
+                      <span
+                        className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-xs"
+                        title={`${badge} organization request${badge === 1 ? "" : "s"} pending approval`}
+                      >
+                        {badge}
                       </span>
                     )}
                   </Link>

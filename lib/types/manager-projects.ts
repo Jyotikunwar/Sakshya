@@ -1,4 +1,8 @@
 import type { DashboardNotice } from "@/lib/types/dashboard";
+import type {
+  MasterTargetLevel,
+  MasterTargetUnit,
+} from "@/lib/project-master-targets";
 
 export type ManagerProjectStatus = "Ongoing" | "Completed" | "Delayed";
 
@@ -19,6 +23,7 @@ export type ManagerProjectRow = {
   description: string;
   category: ManagerProjectCategory;
   location: string;
+  district: string;
   province: string;
   budget: number;
   spent: number;
@@ -28,6 +33,9 @@ export type ManagerProjectRow = {
   endDate: string;
   projectManager: string;
   targetBeneficiaries: number;
+  masterTargetCount: number;
+  masterTargetWeightTotal: number;
+  hasMasterTargets: boolean;
 };
 
 export type ManagerOption = {
@@ -45,21 +53,32 @@ export type ManagerProjectsPageData = {
   };
   notices: DashboardNotice[];
   managers: ManagerOption[];
+  nextProjectCodePreview: string;
   projects: ManagerProjectRow[];
+};
+
+export type CreateMasterTargetInput = {
+  title: string;
+  description?: string;
+  level: MasterTargetLevel;
+  targetValue: number;
+  unit: MasterTargetUnit | string;
+  weight: number;
+  deadline: string;
 };
 
 export type CreateProjectInput = {
   name: string;
-  code: string;
   description: string;
   category: ManagerProjectCategory;
   location: string;
+  district: string;
   province: string;
   budget: number;
   startDate: string;
   endDate: string;
   managerId: string;
-  targetBeneficiaries: number;
+  targets: CreateMasterTargetInput[];
 };
 
 export type UpdateProjectInput = {
@@ -68,6 +87,7 @@ export type UpdateProjectInput = {
   status: ManagerProjectStatus;
   budget: number;
   location: string;
+  district?: string;
   endDate: string;
   description: string;
 };

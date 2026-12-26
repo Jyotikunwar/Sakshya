@@ -7,7 +7,6 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  Calendar,
   FolderKanban,
   ArrowRight,
   Upload,
@@ -18,7 +17,6 @@ import {
   MapPin,
   Sparkles,
   ShieldAlert,
-  User,
   Lock,
 } from "lucide-react";
 import StaffTopBar from "@/components/Staff/StaffTopBar";
@@ -74,7 +72,7 @@ export default function StaffDashboardPage() {
     );
   }
 
-  const { profile, counts, activities, correction, deadlines, projects, activeProjectCount } = data;
+  const { profile, counts, activities, correction, projects, activeProjectCount } = data;
   const {
     totalAssigned,
     inProgress: inProgressCount,
@@ -353,6 +351,11 @@ export default function StaffDashboardPage() {
                       <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
                         {activity.description}
                       </p>
+                      {activity.status === "Needs Correction" && activity.correctionNote && (
+                        <p className="mt-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-800">
+                          <strong className="font-bold">Returned reason:</strong> {activity.correctionNote}
+                        </p>
+                      )}
                     </div>
 
                     {/* Target Indicator Progress & Location */}
@@ -380,6 +383,16 @@ export default function StaffDashboardPage() {
                             style={{ width: `${percent}%` }}
                           />
                         </div>
+                        {activity.targetValue > 0 && (
+                          <p className="text-[11px] font-medium text-slate-500">
+                            Remaining: <strong className="text-slate-700">{activity.remaining} {activity.unit}</strong>
+                            {activity.pendingActual > 0 && (
+                              <span className="text-amber-700 ml-2">
+                                (+{activity.pendingActual} pending review)
+                              </span>
+                            )}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between text-xs text-slate-500 sm:justify-end sm:gap-4">
@@ -393,7 +406,22 @@ export default function StaffDashboardPage() {
                               Due: {activity.dueDate} (Under Review)
                             </span>
                           ) : (
-                            <span>Due: {activity.dueDate}</span>
+                            <span>
+                              Due: {activity.dueDate}
+                              {activity.dueLabel && (
+                                <span
+                                  className={`ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    activity.daysLeft !== null && activity.daysLeft < 0
+                                      ? "bg-rose-100 text-rose-700"
+                                      : activity.daysLeft !== null && activity.daysLeft <= 3
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-slate-100 text-slate-600"
+                                  }`}
+                                >
+                                  {activity.dueLabel}
+                                </span>
+                              )}
+                            </span>
                           )}
                         </span>
                       </div>
@@ -451,110 +479,7 @@ export default function StaffDashboardPage() {
         </section>
 
         {/* ==================================================================== */}
-        {/* 5. Upcoming Deadlines (Closest Deadlines Highlighted)                */}
-        {/* ==================================================================== */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-amber-600" />
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Upcoming Deadlines
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Priority operational deadlines, nearest due date first.
-                </p>
-              </div>
-            </div>
-            <span className="text-xs font-semibold text-slate-500">
-              {deadlines.length === 0
-                ? "No upcoming deadlines"
-                : `${deadlines.length} task${deadlines.length === 1 ? "" : "s"} due soon`}
-            </span>
-          </div>
-
-          {deadlines.length === 0 && (
-            <p className="text-xs text-slate-500">
-              No upcoming deadlines for your activities.
-            </p>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {deadlines.map((item) => (
-              <div
-                key={item.code}
-                className={`flex flex-col justify-between rounded-xl border p-4 transition hover:shadow-xs space-y-3 ${
-                  item.urgencyTone === "rose"
-                    ? "border-rose-200 bg-rose-50/40"
-                    : item.urgencyTone === "amber"
-                    ? "border-amber-200 bg-amber-50/40"
-                    : "border-blue-200 bg-blue-50/30"
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-white/90 border border-slate-200 px-2 py-0.5 text-xs font-bold text-slate-700 shadow-2xs">
-                      {item.code}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        item.urgencyTone === "rose"
-                          ? "bg-rose-600 text-white"
-                          : item.urgencyTone === "amber"
-                          ? "bg-amber-600 text-white"
-                          : "bg-blue-600 text-white"
-                      }`}
-                    >
-                      {item.dueLabel} • {item.urgency}
-                    </span>
-                  </div>
-
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900 leading-snug">
-                      {item.title}
-                    </h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {item.projectName}
-                    </p>
-                  </div>
-
-                  <div className="text-xs text-slate-600 space-y-0.5 pt-1">
-                    <p className="flex items-center gap-1.5 font-medium">
-                      <Clock className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Due Date: <strong className="text-slate-800">{item.dueDate}</strong></span>
-                    </p>
-                    <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                      <MapPin className="h-3 w-3 text-slate-400" />
-                      <span className="truncate">{item.location}</span>
-                    </p>
-                    <p className="text-[11px] font-medium text-slate-600">
-                      Target: {item.targetText}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200/60">
-                  <Link
-                    href={item.actionUrl}
-                    className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold shadow-2xs transition ${
-                      item.urgencyTone === "rose"
-                        ? "bg-rose-600 text-white hover:bg-rose-700"
-                        : item.urgencyTone === "amber"
-                        ? "bg-amber-600 text-white hover:bg-amber-700"
-                        : "bg-blue-600 text-white hover:bg-blue-700"
-                    }`}
-                  >
-                    <span>{item.actionText}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* ==================================================================== */}
-        {/* 6. Assigned Projects (Explicitly View-Only for Field Staff)           */}
+        {/* 5. Assigned Projects (Explicitly View-Only for Field Staff)           */}
         {/* ==================================================================== */}
         <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">

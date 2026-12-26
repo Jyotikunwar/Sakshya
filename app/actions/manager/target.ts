@@ -3,11 +3,14 @@
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser as getAuthUser } from "@/lib/auth";
 import { revalidateTargetFlowPaths } from "@/lib/revalidation";
+import { signEvidenceUrlMap } from "@/lib/storage-evidence";
 import {
+  computeProjectProgress,
   computeTargetMetrics,
-  round1,
+  summarizeTargetsByUnit,
   type TargetDynamicStatus,
-} from "@/lib/target-metrics";
+  type UnitAggregateRow,
+} from "@/lib/metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (page.tsx imports these with `import type`)                   */
@@ -103,6 +106,8 @@ export type ActivityComparisonRow = {
   pendingCount: number;
   achievementPct: number;
   unit: string;
+  hasMixedUnits: boolean;
+  unitBreakdown: UnitAggregateRow[];
   status: TargetDynamicStatus;
   deadline: string;
 };
@@ -246,7 +251,8 @@ function mapEvidenceList(
     description: string | null;
     location: string | null;
     createdAt: Date;
-  }>
+  }>,
+  signedMap: Map<string, string>
 ): { photos: EvidencePhoto[]; documents: EvidencePhoto[] } {
   const seenUrls = new Set<string>();
   const photos: EvidencePhoto[] = [];
@@ -259,7 +265,7 @@ function mapEvidenceList(
     const item: EvidencePhoto = {
       id: e.id,
       title: e.title,
-      url: e.fileUrl,
+      url: signedMap.get(e.fileUrl) ?? e.fileUrl,
       caption: e.caption ?? "",
       timestamp: fmtDateTime(e.takenAt ?? e.createdAt),
       location: e.location ?? undefined,
@@ -279,7 +285,7 @@ function mapEvidenceList(
     const item: EvidencePhoto = {
       id: e.id,
       title: e.title,
-      url: e.fileUrl,
+      url: signedMap.get(e.fileUrl) ?? e.fileUrl,
       caption: e.description ?? "",
       timestamp: fmtDateTime(e.createdAt),
       location: e.location ?? undefined,
@@ -458,6 +464,16 @@ export async function getTargetPageData(): Promise<
       return names.size > 0 ? [...names].join(", ") : "Unassigned";
     };
 
+    const rawEvidenceUrls = projectRows.flatMap((p) =>
+      p.targets.flatMap((t) =>
+        t.updates.flatMap((u) => [
+          ...u.evidence.map((e) => e.fileUrl),
+          ...u.evidenceFiles.map((e) => e.fileUrl),
+        ])
+      )
+    );
+    const signedMap = await signEvidenceUrlMap(rawEvidenceUrls);
+
     const now = new Date();
 
     for (const p of projectRows) {
@@ -486,7 +502,8 @@ export async function getTargetPageData(): Promise<
 
         const verifiedEvidence = mapEvidenceList(
           verified.flatMap((u) => u.evidence),
-          verified.flatMap((u) => u.evidenceFiles)
+          verified.flatMap((u) => u.evidenceFiles),
+          signedMap
         );
 
         const linkedMap = new Map<string, LinkedActivitySummary>();
@@ -585,7 +602,7 @@ export async function getTargetPageData(): Promise<
             continue;
           }
 
-          const mapped = mapEvidenceList(u.evidence, u.evidenceFiles);
+          const mapped = mapEvidenceList(u.evidence, u.evidenceFiles, signedMap);
           const totalFiles = mapped.photos.length + mapped.documents.length;
 
           staffUpdates.push({
@@ -622,32 +639,49 @@ export async function getTargetPageData(): Promise<
     const activityComparisons: ActivityComparisonRow[] = [
       ...activityTargetBucket.values(),
     ].map((bucket) => {
-      const targetValue = bucket.targets.reduce((s, t) => s + t.target, 0);
-      const verifiedActual = bucket.targets.reduce((s, t) => s + t.actual, 0);
-      const pendingValue = bucket.targets.reduce(
-        (s, t) => s + t.pendingValue,
-        0
-      );
+      const unitSummary = summarizeTargetsByUnit(bucket.targets);
       const pendingCount = bucket.targets.reduce(
         (s, t) => s + t.pendingCount,
         0
       );
-      const units = [...new Set(bucket.targets.map((t) => t.unit))];
-      const unitLabel = units.length === 1 ? units[0] : "units";
+      const single = unitSummary.singleUnitTotals;
+      const targetValue = single?.target ?? 0;
+      const verifiedActual = single?.actual ?? 0;
+      const pendingValue = single?.pending ?? 0;
+      const unitLabel = unitSummary.hasMixedUnits
+        ? "Multiple units"
+        : (unitSummary.unit ?? "Items");
+
+      const achievementPct = computeProjectProgress(
+        bucket.targets.map((t) => ({
+          weight: t.weight,
+          targetValue: t.target,
+          verifiedActual: t.actual,
+        }))
+      );
+
+      const hasVerifiedAny = bucket.targets.some((t) => t.actual > 0);
+      const allAchieved =
+        bucket.targets.length > 0 &&
+        bucket.targets.every((t) => t.status === "Achieved");
+      const anyDelayed = bucket.targets.some((t) => t.status === "Delayed");
+
       const metrics = computeTargetMetrics({
-        targetValue,
-        verifiedActual,
+        targetValue: single ? targetValue : 100,
+        verifiedActual: single ? verifiedActual : achievementPct,
         pendingActual: pendingValue,
         deadline: bucket.dueDate,
+        dbStatus: allAchieved ? "ACHIEVED" : undefined,
         now,
       });
-      const avgAchievement =
-        bucket.targets.length > 0
-          ? round1(
-              bucket.targets.reduce((s, t) => s + t.achievementPct, 0) /
-                bucket.targets.length
-            )
-          : 0;
+
+      const status = allAchieved
+        ? "Achieved"
+        : anyDelayed
+        ? "Delayed"
+        : hasVerifiedAny
+        ? "In Progress"
+        : "Not Started";
 
       return {
         activityId: bucket.activityId,
@@ -659,13 +693,14 @@ export async function getTargetPageData(): Promise<
         targetCount: bucket.targets.length,
         targetValue,
         verifiedActual,
-        remaining: metrics.remaining,
+        remaining: single ? metrics.remaining : 0,
         pendingValue,
         pendingCount,
-        achievementPct:
-          units.length === 1 ? metrics.achievementPct : avgAchievement,
+        achievementPct,
         unit: unitLabel,
-        status: metrics.status,
+        hasMixedUnits: unitSummary.hasMixedUnits,
+        unitBreakdown: unitSummary.unitBreakdown,
+        status,
         deadline: bucket.dueDate ? fmtDate(bucket.dueDate) : "No deadline",
       };
     });

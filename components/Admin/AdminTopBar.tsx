@@ -8,6 +8,7 @@ import {
 } from "@/app/actions/topbar";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Search, X, Bell, ChevronDown, LogOut, ArrowRight } from "lucide-react";
 import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
@@ -17,6 +18,7 @@ export type Notice = {
   text: string;
   time: string;
   read: boolean;
+  link?: string | null;
 };
 
 export type SearchOrg = {
@@ -45,23 +47,6 @@ interface AdminTopBarProps {
   onLogout?: () => void;
 }
 
-const defaultNotices: Notice[] = [
-  { id: "n1", text: "Health for All Nepal requested approval", time: "10 min ago", read: false },
-  { id: "n2", text: "Education Nepal sent registration documents", time: "1 hour ago", read: false },
-  { id: "n3", text: "Rural Health Nepal was suspended", time: "Yesterday", read: true },
-];
-
-const defaultOrganizations: SearchOrg[] = [
-  { id: "o1", name: "Rural Support", reg: "NGO-0912", province: "Bagmati", status: "approved", plan: "Paid", projects: 6 },
-  { id: "o2", name: "Himal Education Trust", reg: "NGO-0934", province: "Gandaki", status: "approved", plan: "Paid", projects: 5 },
-  { id: "o3", name: "Women Health Nepal", reg: "NGO-0958", province: "Koshi", status: "approved", plan: "Free", projects: 3 },
-  { id: "o4", name: "Rural Health Nepal", reg: "NGO-0971", province: "Lumbini", status: "suspended", plan: "Free", projects: 2 },
-  { id: "o5", name: "Health for All Nepal", reg: "NGO-1024", province: "Bagmati", status: "pending", plan: "Free", projects: 0 },
-  { id: "o6", name: "Education Nepal", reg: "NGO-1031", province: "Madhesh", status: "pending", plan: "Free", projects: 0 },
-  { id: "o7", name: "Karnali Youth Club", reg: "NGO-0990", province: "Karnali", status: "approved", plan: "Free", projects: 2 },
-  { id: "o8", name: "Far West Water Trust", reg: "NGO-1003", province: "Sudurpashchim", status: "approved", plan: "Paid", projects: 4 },
-];
-
 export default function AdminTopBar({
   title = "Platform Dashboard",
   subtitle = "Welcome back, Admin",
@@ -69,23 +54,24 @@ export default function AdminTopBar({
   searchPlaceholder = "Search organizations, NGOs...",
   onSearch,
   organizations: propOrganizations,
-  adminName = "Platform Admin",
+  adminName,
   adminRole = "Super Admin",
-  adminInitials = "AD",
+  adminInitials,
   adminAvatarUrl,
   notices: propNotices,
   onMarkAllRead,
   onLogout,
 }: AdminTopBarProps) {
-
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [openSearchDropdown, setOpenSearchDropdown] = useState(false);
-  const [internalNotices, setInternalNotices] = useState<Notice[]>(defaultNotices);
+  const [internalNotices, setInternalNotices] = useState<Notice[]>([]);
+  const [dbOrganizations, setDbOrganizations] = useState<SearchOrg[]>([]);
   const [openNotifications, setOpenNotifications] = useState(false);
   const [openUserMenu, setOpenUserMenu] = useState(false);
 
   const notices = propNotices ?? internalNotices;
-  const orgList = propOrganizations ?? defaultOrganizations;
+  const orgList = propOrganizations ?? dbOrganizations;
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -126,18 +112,37 @@ export default function AdminTopBar({
         initials: res.user.initials,
         avatarUrl: res.user.avatarUrl,
       });
-      if (!propNotices && res.notices.length > 0) {
-        setInternalNotices(res.notices.map((n) => ({ id: n.id, text: n.text, time: n.time, read: n.read })));
+      if (!propNotices) {
+        setInternalNotices(
+          res.notices.map((n) => ({
+            id: n.id,
+            text: n.text,
+            time: n.time,
+            read: n.read,
+            link: n.link,
+          }))
+        );
+      }
+      if (!propOrganizations && res.organizations.length > 0) {
+        setDbOrganizations(
+          res.organizations.map((o) => ({
+            id: o.id,
+            name: o.name,
+            reg: o.reg,
+            province: o.province,
+            status: o.status,
+            plan: o.type,
+          }))
+        );
       }
     });
     return () => {
       active = false;
     };
-  }, [propNotices]);
+  }, [propNotices, propOrganizations]);
 
-  const effectiveAdminName = adminName !== "System Admin" ? adminName : dbAdminUser?.name || adminName;
-  const effectiveAdminInitials =
-    adminInitials !== "SA" ? adminInitials : dbAdminUser?.initials || adminInitials;
+  const effectiveAdminName = adminName?.trim() || dbAdminUser?.name || "Platform Admin";
+  const effectiveAdminInitials = adminInitials?.trim() || dbAdminUser?.initials || "PA";
   const effectiveAdminAvatar = adminAvatarUrl ?? dbAdminUser?.avatarUrl ?? undefined;
 
   const unreadCount = notices.filter((n) => !n.read).length;
@@ -181,10 +186,15 @@ export default function AdminTopBar({
     }
   }
 
-  function handleNoticeClick(id: string, read: boolean) {
-    if (propNotices || read) return;
-    setInternalNotices((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    void markMyNotificationReadAction(id);
+  function handleNoticeClick(n: Notice) {
+    if (!propNotices && !n.read) {
+      setInternalNotices((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
+      void markMyNotificationReadAction(n.id);
+    }
+    if (n.link && n.link.startsWith("/")) {
+      setOpenNotifications(false);
+      router.push(n.link);
+    }
   }
 
   function handleLogout() {
@@ -392,7 +402,7 @@ export default function AdminTopBar({
                   notices.map((n) => (
                     <li
                       key={n.id}
-                      onClick={() => handleNoticeClick(n.id, n.read)}
+                      onClick={() => handleNoticeClick(n)}
                       className={`flex cursor-pointer gap-3 px-4 py-3 text-xs transition-colors hover:bg-slate-50 ${
                         n.read ? "bg-white text-slate-600" : "bg-blue-50/40 text-slate-900 font-medium"
                       }`}

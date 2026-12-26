@@ -11,8 +11,9 @@ import {
   computeBudgetMetrics,
   computeBudgetedCostPerUnit,
   computeCostPerResult,
+  computeRemainingCash,
   round2,
-} from "@/lib/budget-metrics";
+} from "@/lib/metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -207,6 +208,24 @@ const ROLE_LABEL: Record<string, string> = {
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const npr = (n: number) => `NPR ${n.toLocaleString("en-IN")}`;
+
+async function shouldNotifyFinanceUser(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  userId: string,
+  kind: "expense" | "sharedCost"
+): Promise<boolean> {
+  const settings = await tx.userSettings.findUnique({
+    where: { userId },
+    select: {
+      emailProjectCompleted: true,
+      emailSharedCostUpdates: true,
+    },
+  });
+  if (!settings) return true;
+  return kind === "sharedCost"
+    ? settings.emailSharedCostUpdates
+    : settings.emailProjectCompleted;
+}
 
 /** Integer-paisa summation to avoid JS floating-point drift when summing currency. */
 function addPaisa(map: Map<string, number>, key: string, amount: number) {
@@ -606,8 +625,8 @@ export async function getExpensePageData(
             amount: amt,
             payee: "Shared Cost Allocation",
             invoiceRef: sc.groupCode || "Shared Cost",
-            billFile: "Shared cost schedule",
-            billUrl: null,
+            billFile: sc.billUrl ? billFileName(sc.billUrl) : "No bill attached",
+            billUrl: sc.billUrl ?? null,
             recordedById: sc.createdBy.id,
             recordedBy: sc.createdBy.name ?? sc.createdBy.email,
             recordedByRole: ROLE_LABEL[sc.createdBy.role] ?? "Finance",
@@ -632,6 +651,10 @@ export async function getExpensePageData(
         if (updatedMs > existing.maxUpdatedMs) {
           existing.maxUpdatedMs = updatedMs;
           existing.record.version = new Date(updatedMs).toISOString();
+        }
+        if (!existing.record.billUrl && sc.billUrl) {
+          existing.record.billUrl = sc.billUrl;
+          existing.record.billFile = billFileName(sc.billUrl);
         }
         if ((existing.record.projectShares?.length ?? 0) > 1) {
           existing.record.projectName = `${existing.record.projectShares!.length} projects`;
@@ -771,7 +794,7 @@ export async function getExpensePageData(
         approvedExpenses: totalApp,
         pendingExpenses: totalPend,
         remainingBudget: metrics.remainingBudget,
-        remainingConfirmedFunding: round2(confirmed - totalApp),
+        remainingConfirmedFunding: computeRemainingCash(confirmed, totalApp),
         utilizationPct: metrics.utilizationPct,
         isOverrun: exceedsPlannedBudget || exceedsConfirmedFunding,
         exceedsPlannedBudget,
@@ -805,7 +828,10 @@ export async function getExpensePageData(
       totalPendingSpending: round2(
         fromPaisa(totalPendingDirectPaisa) + fromPaisa(totalPendingSharedPaisa)
       ),
-      remainingConfirmedFunding: round2(totalConfirmedFunding - totalApprovedSpending),
+      remainingConfirmedFunding: computeRemainingCash(
+        totalConfirmedFunding,
+        totalApprovedSpending
+      ),
       pendingCount: pendingDirectCount + pendingSharedCount,
     };
 
@@ -1211,15 +1237,17 @@ export async function approveExpense(
         );
       }
 
-      await tx.notification.create({
-        data: {
-          userId: e.createdById,
-          title: "Expense approved",
-          message: `${e.referenceNo} (${npr(amount)}) was approved.`,
-          type: "EXPENSE",
-          link: "/finance/expenses",
-        },
-      });
+      if (await shouldNotifyFinanceUser(tx, e.createdById, "expense")) {
+        await tx.notification.create({
+          data: {
+            userId: e.createdById,
+            title: "Expense approved",
+            message: `${e.referenceNo} (${npr(amount)}) was approved.`,
+            type: "EXPENSE",
+            link: "/finance/expenses",
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -1295,15 +1323,17 @@ export async function rejectExpense(
         throw new ActionError("This expense was already reviewed.");
       }
 
-      await tx.notification.create({
-        data: {
-          userId: e.createdById,
-          title: "Expense rejected",
-          message: `${e.referenceNo} was rejected: ${cleaned}`,
-          type: "EXPENSE",
-          link: "/finance/expenses",
-        },
-      });
+      if (await shouldNotifyFinanceUser(tx, e.createdById, "expense")) {
+        await tx.notification.create({
+          data: {
+            userId: e.createdById,
+            title: "Expense rejected",
+            message: `${e.referenceNo} was rejected: ${cleaned}`,
+            type: "EXPENSE",
+            link: "/finance/expenses",
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -1512,15 +1542,17 @@ export async function approveSharedCost(
       );
       const code = rows[0].groupCode || `SHC-${rows[0].id.slice(-6).toUpperCase()}`;
 
-      await tx.notification.create({
-        data: {
-          userId: rows[0].createdById,
-          title: "Shared cost approved",
-          message: `${code} (${rows[0].title}, ${npr(totalAmount)}) was approved across ${rows.length} project(s).`,
-          type: "EXPENSE",
-          link: "/finance/shared-costs",
-        },
-      });
+      if (await shouldNotifyFinanceUser(tx, rows[0].createdById, "sharedCost")) {
+        await tx.notification.create({
+          data: {
+            userId: rows[0].createdById,
+            title: "Shared cost approved",
+            message: `${code} (${rows[0].title}, ${npr(totalAmount)}) was approved across ${rows.length} project(s).`,
+            type: "EXPENSE",
+            link: "/finance/shared-costs",
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -1603,15 +1635,17 @@ export async function rejectSharedCost(
       );
       const code = rows[0].groupCode || `SHC-${rows[0].id.slice(-6).toUpperCase()}`;
 
-      await tx.notification.create({
-        data: {
-          userId: rows[0].createdById,
-          title: "Shared cost rejected",
-          message: `${code} (${rows[0].title}) was rejected: ${cleaned}`,
-          type: "EXPENSE",
-          link: "/finance/shared-costs",
-        },
-      });
+      if (await shouldNotifyFinanceUser(tx, rows[0].createdById, "sharedCost")) {
+        await tx.notification.create({
+          data: {
+            userId: rows[0].createdById,
+            title: "Shared cost rejected",
+            message: `${code} (${rows[0].title}) was rejected: ${cleaned}`,
+            type: "EXPENSE",
+            link: "/finance/shared-costs",
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -1721,7 +1755,10 @@ export async function closeProjectAction(input: {
         Number(approvedExpAgg._sum.amount ?? 0) +
           Number(approvedSharedAgg._sum.amount ?? 0)
       );
-      const remainingBalance = round2(confirmedFunding - approvedSpending);
+      const remainingBalance = computeRemainingCash(
+        confirmedFunding,
+        approvedSpending
+      );
 
       if (remainingBalance > 0 && input.settlementMethod === "NO_BALANCE") {
         throw new ActionError(

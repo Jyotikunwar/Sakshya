@@ -21,6 +21,8 @@ export type StaffProfileData = {
   email: string;
   phone: string;
   designation: string;
+  department: string;
+  bio: string;
   location: string;
   avatarUrl: string | null;
 };
@@ -44,6 +46,8 @@ export type StaffSettingsResult<T = null> =
 export type StaffProfileInput = {
   name: string;
   phone: string;
+  department?: string;
+  bio?: string;
 };
 
 export type StaffPasswordInput = {
@@ -115,6 +119,8 @@ async function loadProfile(userId: string): Promise<StaffProfileData | null> {
       email: true,
       phone: true,
       jobTitle: true,
+      department: true,
+      bio: true,
       location: true,
       image: true,
       avatar: true,
@@ -126,6 +132,8 @@ async function loadProfile(userId: string): Promise<StaffProfileData | null> {
     email: row.email,
     phone: row.phone ?? "",
     designation: row.jobTitle ?? "",
+    department: row.department ?? "",
+    bio: row.bio ?? "",
     location: row.location ?? "",
     avatarUrl: row.image ?? row.avatar ?? null,
   };
@@ -188,18 +196,31 @@ export async function updateStaffProfile(
 
     const name = String(input.name ?? "").trim();
     const phone = String(input.phone ?? "").trim();
+    const department = String(input.department ?? "").trim();
+    const bio = String(input.bio ?? "").trim();
 
     if (!name) return { ok: false, error: "Full name cannot be empty." };
     if (name.length > 120) return { ok: false, error: "Full name is too long." };
     if (phone && !/^[0-9+\-() ]{6,20}$/.test(phone)) {
       return { ok: false, error: "Enter a valid phone number." };
     }
+    if (department.length > 120) {
+      return { ok: false, error: "Department name must be 120 characters or less." };
+    }
+    if (bio.length > 1000) {
+      return { ok: false, error: "Professional bio must be 1000 characters or less." };
+    }
 
     await prisma.user.update({
       where: { id: auth.user.id },
-      data: { name, phone: phone || null },
+      data: {
+        name,
+        phone: phone || null,
+        department: department || null,
+        bio: bio || null,
+      },
     });
-    await writeAudit(auth.user.id, "UPDATE_PROFILE", { name, phone });
+    await writeAudit(auth.user.id, "UPDATE_PROFILE", { name, phone, department });
 
     const profile = await loadProfile(auth.user.id);
     if (!profile) return { ok: false, error: "Your account was not found." };

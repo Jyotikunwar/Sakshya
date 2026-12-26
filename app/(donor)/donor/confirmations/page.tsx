@@ -1,15 +1,32 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { getPortalGuardState } from "@/lib/auth";
+import { getCurrentDonor } from "@/lib/donor-auth";
 import { getMyFundings } from "@/app/actions/donor/confirmations";
 import DonorConfirmationsClient from "@/components/Donor/DonorConfirmationsClient";
 import { PageHeader } from "@/components/Donor/ui";
+import PortalRedirect from "@/components/auth/PortalRedirect";
 
 async function DonorConfirmationsLoader() {
   await connection();
-  const initialFunding = await getMyFundings();
+  const guard = await getPortalGuardState(["DONOR"]);
+  if (!guard.ok) {
+    return guard.redirectTo ? <PortalRedirect to={guard.redirectTo} /> : null;
+  }
+  const [donor, initialFunding] = await Promise.all([
+    getCurrentDonor(),
+    getMyFundings(),
+  ]);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kathmandu" });
 
-  return <DonorConfirmationsClient initialFunding={initialFunding} today={today} />;
+  return (
+    <DonorConfirmationsClient
+      initialFunding={initialFunding}
+      today={today}
+      donorName={donor?.name || guard.user.name || undefined}
+      organizationName={donor?.organizationName || undefined}
+    />
+  );
 }
 
 export default function FundingConfirmationsPage() {

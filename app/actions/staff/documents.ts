@@ -2,6 +2,10 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import {
+  evidenceFileNameFromUrl,
+  signEvidenceUrlMap,
+} from "@/lib/storage-evidence";
 import type { StaffTaskStatus } from "./activities";
 
 /* ------------------------------------------------------------------ */
@@ -77,12 +81,7 @@ const FROM_DB: Record<string, StaffDocumentFileType> = {
 };
 
 function fileNameFromUrl(url: string): string {
-  try {
-    const last = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "file";
-    return decodeURIComponent(last).replace(/^[0-9a-f-]{36}-/, "");
-  } catch {
-    return "file";
-  }
+  return evidenceFileNameFromUrl(url);
 }
 
 function toStaffTaskStatus(status: string): StaffTaskStatus {
@@ -190,10 +189,13 @@ export async function getStaffDocuments(): Promise<StaffDocumentsResult> {
       }
     }
 
+    const signedMap = await signEvidenceUrlMap(rows.map((r) => r.fileUrl));
+
     const documents: StaffDocumentItem[] = rows.map((r) => {
       const project = r.activity?.project ?? r.target?.project;
       const pmUser = project?.members[0]?.user ?? project?.createdBy;
       const linkedActivity = r.activity ?? activityByTarget.get(r.targetId ?? "");
+      const signedUrl = signedMap.get(r.fileUrl) ?? r.fileUrl;
 
       const rejectionReason =
         r.status === "REJECTED" ? r.reviewNote ?? undefined : undefined;
@@ -203,7 +205,7 @@ export async function getStaffDocuments(): Promise<StaffDocumentsResult> {
         title: r.title,
         fileName: fileNameFromUrl(r.fileUrl),
         fileType: FROM_DB[r.type] ?? "PDF Document",
-        url: r.fileUrl,
+        url: signedUrl,
         caption: r.description ?? "",
         uploadedAt: fmtDateTime(r.createdAt),
         location: r.location ?? undefined,

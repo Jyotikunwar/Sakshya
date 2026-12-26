@@ -4,23 +4,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ElementType } from "react";
 import { logoutAction } from "@/lib/auth-actions";
+import { getPortalSidebarState, type PortalSidebarState } from "@/app/actions/topbar";
 import { ResponsiveSidebarAside } from "@/components/shared/PortalSidebarContext";
 import {
   LayoutDashboard,
   ListTodo,
   FolderKanban,
+  CalendarCheck2,
   Files,
   Bell,
   Settings,
   LogOut,
-  ExternalLink,
 } from "lucide-react";
-import {
-  getStaffActivities,
-  getStaffNotifications,
-  subscribeStaffSync,
-} from "@/lib/staff-data";
-import { fetchStaffNotificationsFromBackend } from "@/lib/staff-notifications-client";
 
 type NavItem = {
   label: string;
@@ -35,37 +30,26 @@ type Group = {
   items: NavItem[];
 };
 
-export default function StaffSidebar() {
+export default function StaffSidebar({
+  initialState = null,
+}: {
+  initialState?: PortalSidebarState | null;
+}) {
   const pathname = usePathname();
-
-  const [actionNeededCount, setActionNeededCount] = useState<number>(0);
-  const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
+  const [sidebarState, setSidebarState] = useState<PortalSidebarState | null>(initialState);
 
   useEffect(() => {
-    function refreshBadges() {
-      try {
-        const activities = getStaffActivities();
-        const needsCorrection = activities.filter(
-          (a) => a.status === "Needs Correction"
-        ).length;
-        setActionNeededCount(needsCorrection);
-
-        const notifs = getStaffNotifications();
-        const unread = notifs.filter((n) => !n.read).length;
-        setUnreadNotifsCount(unread);
-      } catch (e) {
-        console.error(e);
-      }
-    }
-
-    refreshBadges();
-    void fetchStaffNotificationsFromBackend("all").then((res) => {
-      setUnreadNotifsCount(res.unreadCount);
+    let active = true;
+    void getPortalSidebarState().then((res) => {
+      if (active && res) setSidebarState(res);
     });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
-    const unsubscribe = subscribeStaffSync(refreshBadges);
-    return () => unsubscribe();
-  }, []);
+  const actionNeededCount = sidebarState?.needsCorrection ?? 0;
+  const unreadNotifsCount = sidebarState?.unreadNotifications ?? 0;
 
   function handleLogout() {
     if (!window.confirm("Log out of the Sakshya Staff Portal?")) return;
@@ -96,7 +80,7 @@ export default function StaffSidebar() {
         {
           label: "Attendance",
           href: "/staff/attendance",
-          icon: FolderKanban,
+          icon: CalendarCheck2,
         },
       ],
     },
@@ -136,12 +120,12 @@ export default function StaffSidebar() {
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 font-bold text-base text-white shadow-xs">
           S
         </span>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-base font-bold tracking-tight text-white leading-tight">
             SAKSHYA
           </h1>
-          <p className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
-            Field Staff Portal
+          <p className="truncate text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+            {sidebarState?.organizationName || "Field Staff Portal"}
           </p>
         </div>
       </div>
@@ -197,15 +181,8 @@ export default function StaffSidebar() {
         ))}
       </div>
 
-      {/* Switch to PM portal hint & Logout */}
-      <div className="border-t border-slate-800/80 pt-4 flex flex-col gap-1.5">
-        <Link
-          href="/manager/dashboard"
-          className="flex items-center justify-between rounded-xl px-3.5 py-2 text-xs font-medium text-slate-400 transition hover:bg-slate-800/80 hover:text-slate-200"
-        >
-          <span>Switch to Manager View</span>
-          <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
-        </Link>
+      {/* Logout */}
+      <div className="border-t border-slate-800/80 pt-4">
         <button
           type="button"
           onClick={handleLogout}

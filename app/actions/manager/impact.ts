@@ -2,10 +2,13 @@
 
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { signEvidenceUrlMap } from "@/lib/storage-evidence";
 import {
   computeBudgetedCostPerUnit,
+  computeCostPerBeneficiary,
   computeCostPerResult,
-} from "@/lib/budget-metrics";
+  computeTargetProgressInt,
+} from "@/lib/metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (type-only exports are fine in a "use server" file)           */
@@ -69,6 +72,7 @@ export type ImpactData = {
     total: number;
     female: number;
     male: number;
+    other: number;
     children: number;
     youth: number;
     adult: number;
@@ -227,12 +231,18 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
             participants: true,
             femaleCount: true,
             maleCount: true,
+            otherGenderCount: true,
             childrenCount: true,
             youthCount: true,
             adultCount: true,
           },
         }),
       ]);
+
+    const rawEvidenceUrls = targets.flatMap((t) =>
+      t.updates.flatMap((u) => u.evidence.map((e) => e.fileUrl))
+    );
+    const signedMap = await signEvidenceUrlMap(rawEvidenceUrls);
 
     const expensesByProject = new Map<string, number>();
     let totalExpenses = 0;
@@ -262,8 +272,7 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
         0
       );
       const pendingSubmission = pendingByTarget.get(t.id) ?? 0;
-      const achievementPercent =
-        target > 0 ? Math.round((verifiedActual / target) * 100) : 0;
+      const achievementPercent = computeTargetProgressInt(verifiedActual, target);
 
       const status: IndicatorStatus =
         achievementPercent >= 100
@@ -310,7 +319,7 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
             id: e.id,
             name: e.title,
             caption: e.caption ?? e.location ?? "Field evidence",
-            url: e.fileUrl,
+            url: signedMap.get(e.fileUrl) ?? e.fileUrl,
           }))
         ),
       };
@@ -330,6 +339,7 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
       total: sums.participants ?? 0,
       female: sums.femaleCount ?? 0,
       male: sums.maleCount ?? 0,
+      other: sums.otherGenderCount ?? 0,
       children: sums.childrenCount ?? 0,
       youth: sums.youthCount ?? 0,
       adult: sums.adultCount ?? 0,
@@ -345,10 +355,10 @@ export async function getImpactData(): Promise<ActionResult<ImpactData>> {
           trackedIndicators: indicators.length,
           targetsAchieved: indicators.filter((i) => i.status === "Achieved").length,
           verifiedAchievementPercent,
-          costPerBeneficiary:
-            totalExpenses > 0 && beneficiaries.total > 0
-              ? Math.round(totalExpenses / beneficiaries.total)
-              : null,
+          costPerBeneficiary: computeCostPerBeneficiary(
+            totalExpenses,
+            beneficiaries.total
+          ),
         },
         beneficiaries,
       },

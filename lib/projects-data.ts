@@ -14,6 +14,9 @@ export type ProjectTarget = {
   actual: number;
   unit: string;
   status: "Achieved" | "On Track" | "Behind";
+  level?: "Output" | "Outcome";
+  weight?: number;
+  isMaster?: boolean;
 };
 
 export type ProjectActivity = {
@@ -71,6 +74,7 @@ export type Project = {
   description: string;
   category: ProjectCategory;
   location: string;
+  district?: string;
   province: string;
   budget: number;
   spent: number;
@@ -80,6 +84,8 @@ export type Project = {
   endDate: string;
   projectManager: string;
   targetBeneficiaries: number;
+  hasMasterTargets?: boolean;
+  masterTargetCount?: number;
   targets: ProjectTarget[];
   activities: ProjectActivity[];
   funding: ProjectFundingRecord[];

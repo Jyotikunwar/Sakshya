@@ -25,6 +25,7 @@ export type AttendanceDay = {
   checkOut: string | null;
   minutesWorked: number;
   status: AttendanceStatusUi;
+  isLate: boolean;
 };
 
 export type AttendanceMonthOption = { value: string; label: string };
@@ -198,17 +199,28 @@ async function buildData(userId: string, month: string): Promise<StaffAttendance
     }),
   ]);
 
-  const records: AttendanceDay[] = rows.map((r) => ({
+  const mapRow = (r: {
+    date: Date;
+    checkIn: Date | null;
+    checkOut: Date | null;
+    minutesWorked: number;
+    status: AttendanceStatus;
+  }): AttendanceDay => ({
     date: r.date.toISOString().slice(0, 10),
     checkIn: r.checkIn ? r.checkIn.toISOString() : null,
     checkOut: r.checkOut ? r.checkOut.toISOString() : null,
     minutesWorked: r.minutesWorked,
     status: STATUS_LABEL[r.status],
-  }));
+    isLate:
+      r.checkIn !== null &&
+      (r.status === "LATE" || localMinutesOfDay(r.checkIn) > LATE_AFTER_MINUTES),
+  });
+
+  const records: AttendanceDay[] = rows.map(mapRow);
 
   const summary: StaffAttendanceSummary = {
     present: records.filter((r) => r.status === "Present").length,
-    late: records.filter((r) => r.status === "Late").length,
+    late: records.filter((r) => r.isLate).length,
     halfDay: records.filter((r) => r.status === "Half Day").length,
     absent: records.filter((r) => r.status === "Absent").length,
     incomplete: records.filter((r) => r.status === "Incomplete").length,
@@ -218,15 +230,7 @@ async function buildData(userId: string, month: string): Promise<StaffAttendance
   return {
     name: user?.name?.trim() || user?.email.split("@")[0] || "Field staff",
     station: user?.location?.trim() || "Station not set",
-    today: todayRow
-      ? {
-          date: todayRow.date.toISOString().slice(0, 10),
-          checkIn: todayRow.checkIn ? todayRow.checkIn.toISOString() : null,
-          checkOut: todayRow.checkOut ? todayRow.checkOut.toISOString() : null,
-          minutesWorked: todayRow.minutesWorked,
-          status: STATUS_LABEL[todayRow.status],
-        }
-      : null,
+    today: todayRow ? mapRow(todayRow) : null,
     month,
     monthLabel: monthLabel(month),
     months: recentMonths(),

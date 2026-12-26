@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
-import { timeAgo } from "@/lib/format";
+import { formatAuditDetails, timeAgo } from "@/lib/format";
 import type { OrganizationStatus } from "@/app/generated/prisma/client";
 import type { AdminDashboardData, AdminOrgStatus } from "@/lib/types/admin-dashboard";
 
@@ -182,7 +182,7 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
     provinces,
     recentActivity: auditLogs.map((log) => ({
       id: log.id,
-      text: log.details ? `${log.action}: ${log.details}` : log.action,
+      text: `${log.action.replaceAll("_", " ")}: ${formatAuditDetails(log.action, log.details)}`,
       time: timeAgo(log.createdAt, now),
     })),
     notices: notifications.map((n) => ({

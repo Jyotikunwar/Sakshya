@@ -4,11 +4,20 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser, requireManager } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
-import { computeProjectProgress } from "@/lib/target-metrics";
+import {
+  computeProjectProgressInt,
+  computeRemainingCash,
+  round2,
+  selectProjectProgressTargets,
+} from "@/lib/metrics";
 import {
   computeNextProjectCodePreview,
   createProjectWithMasterTargets,
 } from "@/lib/server/project-create-service";
+import {
+  evidenceFileNameFromUrl,
+  signEvidenceUrlMap,
+} from "@/lib/storage-evidence";
 import type {
   NotificationType,
   ProjectSector,
@@ -94,6 +103,7 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
         sector: true,
         status: true,
         province: true,
+        district: true,
         location: true,
         budget: true,
         startDate: true,
@@ -196,20 +206,18 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
     nextProjectCodePreview,
     projects: projects.map((p) => {
       const masterTargets = p.targets.filter((t) => t.isMaster);
-      const progressTargets = masterTargets.length > 0 ? masterTargets : p.targets;
+      const progressTargets = selectProjectProgressTargets(p.targets);
       const computedProgress =
         progressTargets.length > 0
-          ? Math.round(
-              computeProjectProgress(
-                progressTargets.map((t) => ({
-                  weight: t.weight,
-                  targetValue: Number(t.targetValue),
-                  verifiedActual: t.updates.reduce(
-                    (sum, u) => sum + Number(u.actualValue),
-                    0
-                  ),
-                }))
-              )
+          ? computeProjectProgressInt(
+              progressTargets.map((t) => ({
+                weight: t.weight,
+                targetValue: Number(t.targetValue),
+                verifiedActual: t.updates.reduce(
+                  (sum, u) => sum + Number(u.actualValue),
+                  0
+                ),
+              }))
             )
           : p.status === "COMPLETED"
             ? 100
@@ -225,6 +233,7 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
         description: p.description ?? "",
         category: sectorToCategory[p.sector],
         location: p.location ?? "—",
+        district: p.district ?? "—",
         province: p.province ?? "—",
         budget: Number(p.budget),
         spent: spentByProject.get(p.id) ?? 0,
@@ -415,19 +424,27 @@ export async function getManagerProjectDetail(
       }),
     ]);
 
+    const masterTargets = row.targets.filter((t) => t.isMaster);
+    const progressTargets = selectProjectProgressTargets(row.targets);
     const goals = row.targets.map((t) => {
       const actual = t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0);
       return { target: Number(t.targetValue), actual };
     });
-    const ratioSum = goals.reduce(
-      (sum, g) => sum + (g.target > 0 ? Math.min(1, g.actual / g.target) : 0),
-      0
-    );
-    const progress = goals.length
-      ? Math.round((ratioSum / goals.length) * 100)
-      : row.status === "COMPLETED"
-        ? 100
-        : 0;
+    const progress =
+      progressTargets.length > 0
+        ? computeProjectProgressInt(
+            progressTargets.map((t) => ({
+              weight: t.weight,
+              targetValue: Number(t.targetValue),
+              verifiedActual: t.updates.reduce(
+                (sum, u) => sum + Number(u.actualValue),
+                0
+              ),
+            }))
+          )
+        : row.status === "COMPLETED"
+          ? 100
+          : 0;
 
     const spent = expenseRows
       .filter((e) => e.status === "APPROVED")
@@ -436,7 +453,6 @@ export async function getManagerProjectDetail(
     const leadMember = row.members[0]?.user ?? row.createdBy;
     const projectName = row.name;
 
-    const masterTargets = row.targets.filter((t) => t.isMaster);
     const project: Project = {
       id: row.id,
       code: row.code,
@@ -444,6 +460,7 @@ export async function getManagerProjectDetail(
       description: row.description ?? "No description recorded for this project.",
       category: toProjectCategory(row.sector),
       location: row.location ?? row.district ?? "—",
+      district: row.district ?? undefined,
       province: row.province ?? "—",
       budget: Number(row.budget),
       spent,
@@ -531,15 +548,17 @@ export async function getManagerProjectDetail(
       })),
     };
 
+    const signedMap = await signEvidenceUrlMap(evidenceRows.map((e) => e.fileUrl));
+
     const fieldEvidence: ProjectEvidenceDoc[] = evidenceRows.map((e) => {
       const activity = e.activity ?? e.activityUpdate?.activity ?? null;
       return {
         id: e.id,
         title: e.title,
-        fileName: fileLabel(e.fileUrl),
+        fileName: evidenceFileNameFromUrl(e.fileUrl),
         fileType: evidenceFileType(e.fileUrl, e.type),
         fileSize: "",
-        url: e.fileUrl,
+        url: signedMap.get(e.fileUrl) ?? e.fileUrl,
         projectName,
         activityCode: activity?.code ?? "Project",
         activityTitle: activity?.title ?? "Project wide",
@@ -555,20 +574,17 @@ export async function getManagerProjectDetail(
       };
     });
 
-    const confirmedFundingTotal =
-      Math.round(
-        fundingRows
-          .filter((f) => f.status === "CONFIRMED")
-          .reduce((sum, f) => sum + Number(f.amount), 0) * 100
-      ) / 100;
-    const approvedSharedTotal =
-      Math.round(
-        sharedCostRows
-          .filter((s) => s.status === "APPROVED")
-          .reduce((sum, s) => sum + Number(s.amount), 0) * 100
-      ) / 100;
-    const approvedSpendingTotal =
-      Math.round((spent + approvedSharedTotal) * 100) / 100;
+    const confirmedFundingTotal = round2(
+      fundingRows
+        .filter((f) => f.status === "CONFIRMED")
+        .reduce((sum, f) => sum + Number(f.amount), 0)
+    );
+    const approvedSharedTotal = round2(
+      sharedCostRows
+        .filter((s) => s.status === "APPROVED")
+        .reduce((sum, s) => sum + Number(s.amount), 0)
+    );
+    const approvedSpendingTotal = round2(spent + approvedSharedTotal);
     const pendingCountTotal =
       expenseRows.filter((e) => e.status === "PENDING").length +
       sharedCostRows.filter((s) => s.status === "PENDING").length;
@@ -576,8 +592,10 @@ export async function getManagerProjectDetail(
     const closureInfo: ProjectClosureDetail = {
       confirmedFunding: confirmedFundingTotal,
       approvedSpending: approvedSpendingTotal,
-      remainingBalance:
-        Math.round((confirmedFundingTotal - approvedSpendingTotal) * 100) / 100,
+      remainingBalance: computeRemainingCash(
+        confirmedFundingTotal,
+        approvedSpendingTotal
+      ),
       pendingCount: pendingCountTotal,
       closedRecord: closureRow
         ? {
@@ -657,13 +675,17 @@ export async function updateManagerProjectAction(
 
   const name = input.name.trim();
   const location = input.location.trim();
+  const district = input.district !== undefined ? input.district.trim() : undefined;
   const description = input.description.trim();
   const budget = Number(input.budget);
-  const endDate = new Date(input.endDate);
+  const endDate = new Date(`${input.endDate}T00:00:00.000Z`);
 
   if (!input.id) return { ok: false, error: "Project ID is required." };
   if (!name) return { ok: false, error: "Project title is required." };
   if (!location) return { ok: false, error: "Location is required." };
+  if (district !== undefined && !district) {
+    return { ok: false, error: "District is required." };
+  }
   if (!(budget > 0)) return { ok: false, error: "Budget must be greater than 0 NPR." };
   if (isNaN(endDate.getTime())) {
     return { ok: false, error: "Valid target completion date is required." };
@@ -671,10 +693,24 @@ export async function updateManagerProjectAction(
 
   const existing = await prisma.project.findFirst({
     where: { id: input.id, organizationId },
-    select: { id: true, code: true, budget: true, allocatedBudget: true },
+    select: {
+      id: true,
+      code: true,
+      budget: true,
+      allocatedBudget: true,
+      startDate: true,
+      district: true,
+    },
   });
   if (!existing) {
     return { ok: false, error: "Project not found in your organization." };
+  }
+
+  if (endDate <= existing.startDate) {
+    return {
+      ok: false,
+      error: "Project end date must be after the project start date.",
+    };
   }
 
   const [approvedExpenseAgg, activityAgg] = await Promise.all([
@@ -719,6 +755,7 @@ export async function updateManagerProjectAction(
         status: uiStatusToDb(input.status),
         budget,
         location,
+        ...(district ? { district } : {}),
         endDate,
         description: description || null,
       },

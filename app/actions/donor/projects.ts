@@ -17,7 +17,10 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentDonor } from "@/lib/donor-auth";
-import { computeProjectProgress } from "@/lib/target-metrics";
+import {
+  computeProjectProgress,
+  selectProjectProgressTargets,
+} from "@/lib/target-metrics";
 import {
   ExpenseStatus,
   FundingStatus,
@@ -127,6 +130,7 @@ const projectSelect = {
       id: true,
       title: true,
       weight: true,
+      isMaster: true,
       targetValue: true,
       unit: true,
       updates: {
@@ -154,6 +158,7 @@ function targetViews(p: ProjectRow) {
     id: t.id,
     title: t.title,
     weight: t.weight,
+    isMaster: t.isMaster,
     actual: t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0),
     target: Number(t.targetValue),
     unit: t.unit,
@@ -163,7 +168,7 @@ function targetViews(p: ProjectRow) {
 function progressOf(targets: ReturnType<typeof targetViews>) {
   return Math.round(
     computeProjectProgress(
-      targets.map((t) => ({
+      selectProjectProgressTargets(targets).map((t) => ({
         weight: t.weight,
         targetValue: t.target,
         verifiedActual: t.actual,

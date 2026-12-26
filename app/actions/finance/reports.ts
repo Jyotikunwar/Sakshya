@@ -36,9 +36,20 @@ export type FinanceReportProject = {
   awaitingFunding: number;
   disputedFunding: number;
   sharedCosts: number;
+  verifiedActual: number;
   unitLabel?: string | null;
   budgetedCostPerUnit?: number | null;
   actualCostPerUnit?: number | null;
+};
+
+export type FinanceReportFundingStatus = "Confirmed" | "Awaiting" | "Disputed";
+
+export type FinanceReportFunding = {
+  id: string;
+  project: string;
+  amount: number;
+  date: string; // yyyy-mm-dd
+  status: FinanceReportFundingStatus;
 };
 
 export type FinanceReportExpenseStatus = "Approved" | "Pending" | "Rejected";
@@ -69,6 +80,7 @@ export type FinanceReportSharedCost = {
 export type FinanceReportsData = {
   currentUser: { id: string; name: string; roleLabel: string };
   projects: FinanceReportProject[];
+  fundingRecords: FinanceReportFunding[];
   expenses: FinanceReportExpense[];
   sharedCosts: FinanceReportSharedCost[];
 };
@@ -150,7 +162,16 @@ export async function getFinanceReportsData(): Promise<ActionResult> {
             project: { organizationId: me.organizationId },
             status: { not: "WITHDRAWN" },
           },
-          select: { projectId: true, amount: true, status: true },
+          orderBy: [{ receivedDate: "desc" }, { createdAt: "desc" }],
+          select: {
+            id: true,
+            referenceNo: true,
+            projectId: true,
+            amount: true,
+            status: true,
+            receivedDate: true,
+            createdAt: true,
+          },
         }),
         prisma.expense.findMany({
           where: {
@@ -245,11 +266,12 @@ export async function getFinanceReportsData(): Promise<ActionResult> {
         name: p.name,
         budget: Number(p.budget),
         confirmedFunding: confirmed.get(p.id) ?? 0,
-        approvedExpenses: approvedDirect,
+        approvedExpenses: totalApprovedSpending,
         recordedFunding: recorded.get(p.id) ?? 0,
         awaitingFunding: awaiting.get(p.id) ?? 0,
         disputedFunding: disputed.get(p.id) ?? 0,
         sharedCosts: approvedShared,
+        verifiedActual,
         unitLabel: mainTarget?.unit ?? null,
         budgetedCostPerUnit: computeBudgetedCostPerUnit(
           Number(p.budget),
@@ -261,6 +283,19 @@ export async function getFinanceReportsData(): Promise<ActionResult> {
         ),
       };
     });
+
+    const fundingRecords: FinanceReportFunding[] = fundingRows.map((f) => ({
+      id: f.referenceNo || `FND-${f.id.slice(-6).toUpperCase()}`,
+      project: projectName.get(f.projectId) ?? "Unknown project",
+      amount: Number(f.amount),
+      date: isoDay(f.receivedDate ?? f.createdAt),
+      status:
+        f.status === "CONFIRMED"
+          ? "Confirmed"
+          : f.status === "DISPUTED"
+          ? "Disputed"
+          : "Awaiting",
+    }));
 
     const expenses: FinanceReportExpense[] = expenseRows.map((e) => ({
       id: e.referenceNo,
@@ -300,6 +335,7 @@ export async function getFinanceReportsData(): Promise<ActionResult> {
             me.role === "FINANCE_MANAGER" ? "Finance Manager" : "Finance Officer",
         },
         projects,
+        fundingRecords,
         expenses,
         sharedCosts,
       },

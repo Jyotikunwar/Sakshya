@@ -37,6 +37,7 @@ import {
   Files,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
+import { computeTargetProgressInt, pct1 } from "@/lib/metrics";
 import { npr, type Project, type ProjectStatus } from "@/lib/projects-data";
 import type {
   ProjectClosureDetail,
@@ -225,10 +226,14 @@ export default function ProjectDetailsClient({
                 </h3>
                 <p className="text-sm text-slate-700 leading-relaxed">{project.description}</p>
 
-                <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-4 border-t border-slate-100 pt-4">
+                <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-slate-100 pt-4">
                   <div>
                     <span className="text-xs text-slate-400">Location</span>
                     <p className="font-semibold text-slate-900 text-sm mt-0.5">{project.location}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-slate-400">District</span>
+                    <p className="font-semibold text-slate-900 text-sm mt-0.5">{project.district || "—"}</p>
                   </div>
                   <div>
                     <span className="text-xs text-slate-400">Province</span>
@@ -283,18 +288,23 @@ export default function ProjectDetailsClient({
                     <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-blue-600"
-                        style={{ width: `${Math.min((project.spent / project.budget) * 100, 100)}%` }}
+                        style={{
+                          width: `${Math.min(pct1(project.spent, project.budget), 100)}%`,
+                        }}
                       />
                     </div>
                     <span className="text-[11px] text-slate-400 block mt-1">
-                      {((project.spent / project.budget) * 100).toFixed(1)}% of total approved budget disbursed
+                      {pct1(project.spent, project.budget).toFixed(1)}% of total approved budget disbursed
                     </span>
                   </div>
 
                   <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 mt-2">
-                    <span className="text-xs text-slate-400">Target Beneficiaries</span>
+                    <span className="text-xs text-slate-400">
+                      {project.targets[0]?.indicator ?? "Primary Target"}
+                    </span>
                     <p className="text-xl font-bold text-slate-900 mt-0.5">
-                      {project.targetBeneficiaries.toLocaleString()} people
+                      {(project.targets[0]?.target ?? project.targetBeneficiaries).toLocaleString()}{" "}
+                      {project.targets[0]?.unit ?? "people"}
                     </p>
                   </div>
                 </div>
@@ -491,6 +501,16 @@ export default function ProjectDetailsClient({
               </span>
             </div>
 
+            {project.hasMasterTargets === false && (
+              <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                <span>
+                  Legacy project without Project Master Targets configured. 100% master target
+                  weight validation is not enforced for existing legacy targets.
+                </span>
+              </div>
+            )}
+
             {project.targets.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
                 No measurable targets defined yet for this project.
@@ -509,10 +529,30 @@ export default function ProjectDetailsClient({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {project.targets.map((tgt) => {
-                      const pct = tgt.target > 0 ? Math.round((tgt.actual / tgt.target) * 100) : 0;
+                      const pct = computeTargetProgressInt(tgt.actual, tgt.target);
                       return (
                         <tr key={tgt.id} className="hover:bg-slate-50/50">
-                          <td className="px-4 py-3 font-semibold text-slate-900">{tgt.indicator}</td>
+                          <td className="px-4 py-3 font-semibold text-slate-900">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span>{tgt.indicator}</span>
+                              {tgt.level && (
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                                    tgt.level === "Outcome"
+                                      ? "bg-violet-50 text-violet-700 border-violet-200"
+                                      : "bg-blue-50 text-blue-700 border-blue-200"
+                                  }`}
+                                >
+                                  {tgt.level}
+                                </span>
+                              )}
+                              {typeof tgt.weight === "number" && tgt.weight > 0 && (
+                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  {tgt.weight}% weight
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="px-4 py-3 text-slate-700 font-bold">
                             {tgt.target} {tgt.unit}
                           </td>

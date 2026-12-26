@@ -13,6 +13,11 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { FundingStatus, UserRole } from "@/app/generated/prisma/client";
+import {
+  removePrivateStorageUri,
+  signEvidenceUrlMap,
+  uploadPrivateProofFile,
+} from "@/lib/storage-evidence";
 
 /* ------------------------------------------------------------------ */
 /* Types shared with page.tsx (types are erased, so exporting is fine)  */
@@ -44,6 +49,8 @@ export type DonorFunding = {
   status: DonorFundingStatus;
   respondedAt?: string; // YYYY-MM-DD the donor confirmed or disputed
   myComment?: string;
+  managerReply?: string;
+  managerRepliedAt?: string;
 };
 
 export type ActionResult =
@@ -201,6 +208,8 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
       confirmedAt: true,
       disputedAt: true,
       donorResponse: true,
+      managerReply: true,
+      managerRepliedAt: true,
       paymentMethod: true,
       paymentReference: true,
       paymentProofName: true,
@@ -209,6 +218,10 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
       createdBy: { select: { name: true, role: true } },
     },
   });
+
+  const signedProofUrls = await signEvidenceUrlMap(
+    rows.map((r) => r.paymentProofUrl).filter((u): u is string => Boolean(u))
+  );
 
   // Tranche number per project, in the order the entries were recorded.
   const counters = new Map<string, number>();
@@ -222,6 +235,7 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
     const responded = r.confirmedAt ?? r.disputedAt;
     const proofName = r.paymentProofName?.trim() || (r.paymentProofUrl ? "Payment proof" : "");
     const dateIso = r.receivedDate ? isoDay(r.receivedDate, "UTC") : isoDay(r.createdAt);
+    const signedUrl = r.paymentProofUrl ? signedProofUrls.get(r.paymentProofUrl) ?? r.paymentProofUrl : null;
 
     return {
       id: r.id,
@@ -229,7 +243,7 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
       projectId: r.projectId,
       projectName: r.project.name,
       label: `Tranche ${n}`,
-      reference: r.paymentReference?.trim() || r.description?.trim() || r.referenceNo,
+      reference: r.paymentReference?.trim() || r.description?.trim() || "",
       paymentMethod: PAYMENT_METHOD_LABEL[r.paymentMethod] ?? "Bank Transfer",
       paymentReference: r.paymentReference?.trim() || "",
       notes: r.description?.trim() || undefined,
@@ -241,12 +255,14 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
         ? {
             name: proofName,
             type: proofType(proofName),
-            url: r.paymentProofUrl ?? null,
+            url: signedUrl,
           }
         : null,
       status,
       respondedAt: responded ? isoDay(responded) : undefined,
       myComment: status === "Disputed" ? (r.donorResponse ?? undefined) : undefined,
+      managerReply: r.managerReply?.trim() || undefined,
+      managerRepliedAt: r.managerRepliedAt ? isoDay(r.managerRepliedAt) : undefined,
     };
   });
 }
@@ -257,10 +273,83 @@ export async function getMyFundings(): Promise<DonorFunding[]> {
 
 const NOT_WAITING = "This entry is no longer waiting for your decision. The page has been refreshed.";
 
-export async function confirmFunding(id: string): Promise<ActionResult> {
+export async function attachDonorFundingProof(formData: FormData): Promise<ActionResult> {
   const donor = await getCurrentDonor();
   if (!donor?.donorId) return { ok: false, error: "You are not allowed to do this." };
-  if (typeof id !== "string" || id === "") return { ok: false, error: "Funding entry not found." };
+
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false, error: "Funding entry not found." };
+
+  const maybeFile = formData.get("proofFile");
+  if (!(maybeFile instanceof File) || maybeFile.size <= 0) {
+    return { ok: false, error: "Select a PDF, JPG, PNG, or WebP payment proof file." };
+  }
+
+  const existing = await prisma.fundingRecord.findFirst({
+    where: { id, donorId: donor.donorId, status: FundingStatus.WAITING },
+    select: { id: true, referenceNo: true, paymentProofUrl: true },
+  });
+  if (!existing) return { ok: false, error: NOT_WAITING };
+
+  const uploaded = await uploadPrivateProofFile(maybeFile, `funding-proofs/${id}`);
+  if (!uploaded.ok) return { ok: false, error: uploaded.error };
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const res = await tx.fundingRecord.updateMany({
+        where: { id, donorId: donor.donorId!, status: FundingStatus.WAITING },
+        data: {
+          paymentProofName: uploaded.fileName,
+          paymentProofUrl: uploaded.uri,
+        },
+      });
+      if (res.count === 0) return false;
+
+      await tx.auditLog.create({
+        data: {
+          userId: donor.userId,
+          action: "FUNDING_PROOF_ATTACHED",
+          module: "FUNDING",
+          recordId: id,
+          details: `Donor attached payment proof ${uploaded.fileName} to ${existing.referenceNo}`,
+        },
+      });
+      return true;
+    });
+
+    if (!updated) {
+      await removePrivateStorageUri(uploaded.uri);
+      return { ok: false, error: NOT_WAITING };
+    }
+
+    if (existing.paymentProofUrl && existing.paymentProofUrl !== uploaded.uri) {
+      await removePrivateStorageUri(existing.paymentProofUrl);
+    }
+
+    revalidatePath("/donor/confirmations");
+    revalidatePath("/manager/funding");
+    return { ok: true, data: await getMyFundings() };
+  } catch (err) {
+    await removePrivateStorageUri(uploaded.uri);
+    console.error("attachDonorFundingProof failed", err);
+    return { ok: false, error: "Could not upload payment proof. Please try again." };
+  }
+}
+
+export async function confirmFunding(input: string | FormData): Promise<ActionResult> {
+  const donor = await getCurrentDonor();
+  if (!donor?.donorId) return { ok: false, error: "You are not allowed to do this." };
+
+  const id = typeof input === "string" ? input : String(input.get("id") ?? "").trim();
+  if (!id) return { ok: false, error: "Funding entry not found." };
+
+  const maybeFile = typeof input === "string" ? null : input.get("proofFile");
+  let uploadedProof: { uri: string; fileName: string } | null = null;
+  if (maybeFile instanceof File && maybeFile.size > 0) {
+    const up = await uploadPrivateProofFile(maybeFile, `funding-proofs/${id}`);
+    if (!up.ok) return { ok: false, error: up.error };
+    uploadedProof = { uri: up.uri, fileName: up.fileName };
+  }
 
   try {
     const donorId = donor.donorId;
@@ -269,7 +358,16 @@ export async function confirmFunding(id: string): Promise<ActionResult> {
       // If two requests arrive together, only one can match.
       const updated = await tx.fundingRecord.updateMany({
         where: { id, donorId, status: FundingStatus.WAITING },
-        data: { status: FundingStatus.CONFIRMED, confirmedAt: new Date() },
+        data: {
+          status: FundingStatus.CONFIRMED,
+          confirmedAt: new Date(),
+          ...(uploadedProof
+            ? {
+                paymentProofName: uploadedProof.fileName,
+                paymentProofUrl: uploadedProof.uri,
+              }
+            : {}),
+        },
       });
       if (updated.count === 0) return null;
 
@@ -290,7 +388,7 @@ export async function confirmFunding(id: string): Promise<ActionResult> {
           type: "FUNDING",
           title: "Funding confirmed by donor",
           message: `${donor.name} confirmed ${rec.currency} ${rec.amount.toString()} (${rec.referenceNo}) for ${rec.project.name}.`,
-          link: "/manager/funding", // TODO: adjust to your manager funding page route
+          link: "/manager/funding",
         },
       });
 
@@ -307,35 +405,62 @@ export async function confirmFunding(id: string): Promise<ActionResult> {
       return rec;
     });
 
-    if (!record) return { ok: false, error: NOT_WAITING };
+    if (!record) {
+      if (uploadedProof) await removePrivateStorageUri(uploadedProof.uri);
+      return { ok: false, error: NOT_WAITING };
+    }
 
-    // TODO: send the Project Manager an email (respect UserSettings.emailFundingConfirmation).
     revalidatePath("/donor/confirmations");
     revalidatePath("/donor/dashboard");
     revalidatePath("/manager/funding");
     revalidatePath("/manager/dashboard");
     return { ok: true, data: await getMyFundings() };
   } catch (err) {
+    if (uploadedProof) await removePrivateStorageUri(uploadedProof.uri);
     console.error("confirmFunding failed", err);
     return { ok: false, error: "Something went wrong. Please try again." };
   }
 }
 
-export async function disputeFunding(id: string, comment: string): Promise<ActionResult> {
+export async function disputeFunding(
+  input: string | FormData,
+  commentArg?: string
+): Promise<ActionResult> {
   const donor = await getCurrentDonor();
   if (!donor?.donorId) return { ok: false, error: "You are not allowed to do this." };
-  if (typeof id !== "string" || id === "") return { ok: false, error: "Funding entry not found." };
 
-  const reason = typeof comment === "string" ? comment.trim() : "";
+  const id = typeof input === "string" ? input : String(input.get("id") ?? "").trim();
+  if (!id) return { ok: false, error: "Funding entry not found." };
+
+  const rawComment = typeof input === "string" ? commentArg : String(input.get("comment") ?? "");
+  const reason = typeof rawComment === "string" ? rawComment.trim() : "";
   if (reason === "") return { ok: false, error: "Please tell us what is different." };
   if (reason.length > MAX_COMMENT) return { ok: false, error: `Comment must be ${MAX_COMMENT} characters or less.` };
+
+  const maybeFile = typeof input === "string" ? null : input.get("proofFile");
+  let uploadedProof: { uri: string; fileName: string } | null = null;
+  if (maybeFile instanceof File && maybeFile.size > 0) {
+    const up = await uploadPrivateProofFile(maybeFile, `funding-proofs/${id}`);
+    if (!up.ok) return { ok: false, error: up.error };
+    uploadedProof = { uri: up.uri, fileName: up.fileName };
+  }
 
   try {
     const donorId = donor.donorId;
     const record = await prisma.$transaction(async (tx) => {
       const updated = await tx.fundingRecord.updateMany({
         where: { id, donorId, status: FundingStatus.WAITING },
-        data: { status: FundingStatus.DISPUTED, disputedAt: new Date(), donorResponse: reason },
+        data: {
+          status: FundingStatus.DISPUTED,
+          disputedAt: new Date(),
+          donorResponse: reason,
+          ...(uploadedProof
+            ? {
+                paymentProofName: uploadedProof.fileName,
+                paymentProofUrl: uploadedProof.uri,
+              }
+            : {}),
+        },
       });
       if (updated.count === 0) return null;
 
@@ -356,7 +481,7 @@ export async function disputeFunding(id: string, comment: string): Promise<Actio
           type: "FUNDING",
           title: "Funding disputed by donor",
           message: `${donor.name} disputed ${rec.currency} ${rec.amount.toString()} (${rec.referenceNo}) for ${rec.project.name}: ${reason}`,
-          link: "/manager/funding", // TODO: adjust to your manager funding page route
+          link: "/manager/funding",
         },
       });
 
@@ -373,15 +498,18 @@ export async function disputeFunding(id: string, comment: string): Promise<Actio
       return rec;
     });
 
-    if (!record) return { ok: false, error: NOT_WAITING };
+    if (!record) {
+      if (uploadedProof) await removePrivateStorageUri(uploadedProof.uri);
+      return { ok: false, error: NOT_WAITING };
+    }
 
-    // TODO: send the Project Manager an email (respect UserSettings.emailDisputedFunding).
     revalidatePath("/donor/confirmations");
     revalidatePath("/donor/dashboard");
     revalidatePath("/manager/funding");
     revalidatePath("/manager/dashboard");
     return { ok: true, data: await getMyFundings() };
   } catch (err) {
+    if (uploadedProof) await removePrivateStorageUri(uploadedProof.uri);
     console.error("disputeFunding failed", err);
     return { ok: false, error: "Something went wrong. Please try again." };
   }

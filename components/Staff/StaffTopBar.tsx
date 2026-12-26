@@ -2,6 +2,14 @@
 
 import { logoutAction } from "@/lib/auth-actions";
 import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
+import {
+  getMyTopBarState,
+  markAllMyNotificationsReadAction,
+  markMyNotificationReadAction,
+  type TopBarNotice,
+  type TopBarSearchItem,
+  type TopBarUser,
+} from "@/app/actions/topbar";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,26 +20,12 @@ import {
   Bell,
   ChevronDown,
   LogOut,
-  User,
   Settings,
   CheckCheck,
   AlertCircle,
   Clock,
   CheckCircle2,
-  ExternalLink,
 } from "lucide-react";
-import {
-  getStaffNotifications,
-  getStaffProfile,
-  subscribeStaffSync,
-  type StaffNotification,
-  type StaffProfile,
-} from "@/lib/staff-data";
-import {
-  fetchStaffNotificationsFromBackend,
-  markAllStaffNotificationsRead,
-  toggleNotificationReadStatus,
-} from "@/lib/staff-notifications-client";
 
 interface StaffTopBarProps {
   title?: string;
@@ -51,8 +45,9 @@ export default function StaffTopBar({
   const router = useRouter();
 
   const [search, setSearch] = useState("");
-  const [notices, setNotices] = useState<StaffNotification[]>([]);
-  const [profile, setProfile] = useState<StaffProfile | null>(null);
+  const [notices, setNotices] = useState<TopBarNotice[]>([]);
+  const [profile, setProfile] = useState<TopBarUser | null>(null);
+  const [dbSearchItems, setDbSearchItems] = useState<TopBarSearchItem[]>([]);
 
   const [openNotifications, setOpenNotifications] = useState(false);
   const [openUserMenu, setOpenUserMenu] = useState(false);
@@ -62,25 +57,19 @@ export default function StaffTopBar({
 
   useEffect(() => {
     let active = true;
-    const syncFromLocal = () => {
-      try {
-        setNotices(getStaffNotifications());
-        setProfile(getStaffProfile());
-      } catch (e) {
-        console.error(e);
-      }
-    };
+    void getMyTopBarState()
+      .then((res) => {
+        if (!active || !res) return;
+        setProfile(res.user);
+        setNotices(res.notices);
+        setDbSearchItems(res.searchItems ?? []);
+      })
+      .catch(() => {
+        // Ignore transient hydration failures; fallback display remains intact.
+      });
 
-    void fetchStaffNotificationsFromBackend("all").then((res) => {
-      if (!active) return;
-      setNotices(res.allNotifications || res.notifications);
-      setProfile(getStaffProfile());
-    });
-
-    const unsubscribe = subscribeStaffSync(syncFromLocal);
     return () => {
       active = false;
-      unsubscribe();
     };
   }, []);
 
@@ -111,7 +100,7 @@ export default function StaffTopBar({
     return () => document.removeEventListener("mousedown", handleSearchOutside);
   }, []);
 
-  const staffPages = [
+  const staffPages: TopBarSearchItem[] = [
     { label: "Dashboard", sub: "Field work overview", href: "/staff/dashboard" },
     { label: "My Projects", sub: "Assigned projects", href: "/staff/projects" },
     { label: "My Activities", sub: "Progress & evidence uploads", href: "/staff/activities" },
@@ -123,9 +112,13 @@ export default function StaffTopBar({
 
   const q = search.trim().toLowerCase();
   const matchingStaffPages = q
-    ? staffPages.filter(
-        (p) => p.label.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q)
-      )
+    ? [...dbSearchItems, ...staffPages]
+        .filter(
+          (p) =>
+            p.label.toLowerCase().includes(q) ||
+            (p.sub && p.sub.toLowerCase().includes(q))
+        )
+        .slice(0, 8)
     : [];
 
   const unreadCount = notices.filter((n) => !n.read).length;
@@ -143,24 +136,21 @@ export default function StaffTopBar({
     setOpenSearchDropdown(false);
   }
 
-  async function handleMarkAllRead() {
-    const updated = await markAllStaffNotificationsRead();
-    setNotices(updated);
+  function handleMarkAllRead() {
+    setNotices((prev) => prev.map((n) => ({ ...n, read: true })));
+    void markAllMyNotificationsReadAction();
   }
 
-  async function handleNotificationClick(notif: StaffNotification) {
+  function handleNotificationClick(notif: TopBarNotice) {
     if (!notif.read) {
-      const updated = await toggleNotificationReadStatus(notif.id, true);
-      setNotices(updated);
+      setNotices((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+      );
+      void markMyNotificationReadAction(notif.id);
     }
     setOpenNotifications(false);
     const targetUrl =
-      notif.actionUrl ||
-      (notif.activityCode
-        ? notif.type === "correction"
-          ? `/staff/activities?code=${notif.activityCode}&submit=true`
-          : `/staff/activities?code=${notif.activityCode}`
-        : "/staff/notifications");
+      notif.link && notif.link.startsWith("/") ? notif.link : "/staff/notifications";
     router.push(targetUrl);
   }
 
@@ -169,6 +159,12 @@ export default function StaffTopBar({
     if (!window.confirm("Log out of the Sakshya Staff Portal?")) return;
     void logoutAction();
   }
+
+  const displayName = profile?.name || "Field Staff";
+  const displayInitials = profile?.initials || "FS";
+  const displayRole = profile?.roleLabel || "Field Staff";
+  const displaySub =
+    profile?.location || profile?.organizationName || profile?.email || "";
 
   return (
     <header className="sticky top-0 z-30 flex min-h-16 w-full flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 py-3 shadow-xs backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
@@ -180,7 +176,9 @@ export default function StaffTopBar({
             {title}
           </h1>
           {subtitle && (
-            <p className="truncate text-xs text-slate-500 font-normal sm:whitespace-normal">{subtitle}</p>
+            <p className="truncate text-xs text-slate-500 font-normal sm:whitespace-normal">
+              {subtitle}
+            </p>
           )}
         </div>
       </div>
@@ -208,7 +206,8 @@ export default function StaffTopBar({
               <button
                 type="button"
                 onClick={clearSearch}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -220,7 +219,7 @@ export default function StaffTopBar({
                 </div>
                 <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto">
                   {matchingStaffPages.map((p) => (
-                    <li key={p.href}>
+                    <li key={`${p.href}-${p.label}`}>
                       <button
                         type="button"
                         onClick={() => {
@@ -229,9 +228,11 @@ export default function StaffTopBar({
                         }}
                         className="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-slate-50 cursor-pointer"
                       >
-                        <div>
-                          <p className="font-medium text-slate-900">{p.label}</p>
-                          <p className="text-[11px] text-slate-500">{p.sub}</p>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-slate-900">{p.label}</p>
+                          {p.sub && (
+                            <p className="truncate text-[11px] text-slate-500">{p.sub}</p>
+                          )}
                         </div>
                       </button>
                     </li>
@@ -289,52 +290,56 @@ export default function StaffTopBar({
                     No notifications right now.
                   </div>
                 ) : (
-                  notices.map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => handleNotificationClick(n)}
-                      className={`flex w-full items-start gap-2.5 p-2.5 text-left transition rounded-xl cursor-pointer ${
-                        n.read
-                          ? "hover:bg-slate-50 opacity-80"
-                          : "bg-emerald-50/40 hover:bg-emerald-50/70"
-                      }`}
-                    >
-                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white">
-                        {n.type === "correction" ? (
-                          <span className="bg-rose-500 rounded-lg p-1.5 text-white">
-                            <AlertCircle className="h-3.5 w-3.5" />
-                          </span>
-                        ) : n.type === "deadline" ? (
-                          <span className="bg-amber-500 rounded-lg p-1.5 text-white">
-                            <Clock className="h-3.5 w-3.5" />
-                          </span>
-                        ) : n.type === "approval" ? (
-                          <span className="bg-emerald-600 rounded-lg p-1.5 text-white">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          </span>
-                        ) : (
-                          <span className="bg-blue-600 rounded-lg p-1.5 text-white">
-                            <Bell className="h-3.5 w-3.5" />
-                          </span>
+                  notices.map((n) => {
+                    const isCorrection = /correction|reject|revision/i.test(n.text);
+                    const isApproval = n.type === "approval" || /approved|verified/i.test(n.text);
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => handleNotificationClick(n)}
+                        className={`flex w-full items-start gap-2.5 p-2.5 text-left transition rounded-xl cursor-pointer ${
+                          n.read
+                            ? "hover:bg-slate-50 opacity-80"
+                            : "bg-emerald-50/40 hover:bg-emerald-50/70"
+                        }`}
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white">
+                          {isCorrection ? (
+                            <span className="bg-rose-500 rounded-lg p-1.5 text-white">
+                              <AlertCircle className="h-3.5 w-3.5" />
+                            </span>
+                          ) : n.type === "budget" ? (
+                            <span className="bg-amber-500 rounded-lg p-1.5 text-white">
+                              <Clock className="h-3.5 w-3.5" />
+                            </span>
+                          ) : isApproval ? (
+                            <span className="bg-emerald-600 rounded-lg p-1.5 text-white">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </span>
+                          ) : (
+                            <span className="bg-blue-600 rounded-lg p-1.5 text-white">
+                              <Bell className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-semibold text-slate-800 leading-snug">
+                            {n.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 line-clamp-2 mt-0.5">
+                            {n.message}
+                          </p>
+                          <p className="text-[10px] text-slate-400 mt-1 font-medium">
+                            {n.time}
+                          </p>
+                        </div>
+                        {!n.read && (
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0 mt-1" />
                         )}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-slate-800 leading-snug">
-                          {n.title}
-                        </p>
-                        <p className="text-[11px] text-slate-500 line-clamp-2 mt-0.5">
-                          {n.message}
-                        </p>
-                        <p className="text-[10px] text-slate-400 mt-1 font-medium">
-                          {n.timestamp}
-                        </p>
-                      </div>
-                      {!n.read && (
-                        <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0 mt-1" />
-                      )}
-                    </button>
-                  ))
+                      </button>
+                    );
+                  })
                 )}
               </div>
 
@@ -363,19 +368,19 @@ export default function StaffTopBar({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={profile.avatarUrl}
-                  alt={profile.name}
+                  alt={displayName}
                   className="h-full w-full object-cover"
                 />
               ) : (
-                "RT"
+                displayInitials
               )}
             </div>
             <div className="hidden text-left sm:block">
               <p className="text-xs font-bold text-slate-800 leading-tight">
-                {profile?.name || "Ramesh Thapa"}
+                {displayName}
               </p>
               <p className="text-[10px] font-medium text-emerald-600 leading-tight">
-                {profile?.designation || "Field Officer"}
+                {displayRole}
               </p>
             </div>
             <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
@@ -384,15 +389,19 @@ export default function StaffTopBar({
           {openUserMenu && (
             <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl z-50">
               <div className="border-b border-slate-100 px-3 py-2">
-                <p className="text-xs font-bold text-slate-800">
-                  {profile?.name || "Ramesh Thapa"}
+                <p className="truncate text-xs font-bold text-slate-800">
+                  {displayName}
                 </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {profile?.email || "ramesh.thapa@sakshya.org.np"}
-                </p>
-                <span className="inline-block mt-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
-                  {profile?.district || "Bidur, Nuwakot"}
-                </span>
+                {profile?.email && (
+                  <p className="truncate text-[11px] text-slate-500">
+                    {profile.email}
+                  </p>
+                )}
+                {displaySub && (
+                  <span className="inline-block mt-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
+                    {displaySub}
+                  </span>
+                )}
               </div>
 
               <div className="py-1">
@@ -402,18 +411,7 @@ export default function StaffTopBar({
                   className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
                 >
                   <Settings className="h-4 w-4 text-slate-400" />
-                  Profile & Settings
-                </Link>
-                <Link
-                  href="/manager/dashboard"
-                  onClick={() => setOpenUserMenu(false)}
-                  className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <User className="h-4 w-4 text-slate-400" />
-                    Manager Portal
-                  </div>
-                  <ExternalLink className="h-3 w-3 text-slate-400" />
+                  Profile &amp; Settings
                 </Link>
               </div>
 

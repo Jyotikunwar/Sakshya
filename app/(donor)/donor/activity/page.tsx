@@ -184,6 +184,8 @@ export default function DonorActivityReviewsPage() {
       <PageHeader
         title="Activity Reviews"
         subtitle="Review verified project activities and share your feedback."
+        userName={data.donor.name}
+        organizationName={data.donor.organizationName || undefined}
         rightAction={
           <div className="hidden items-center gap-1.5 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 sm:inline-flex">
             <Eye size={14} />
@@ -312,9 +314,15 @@ export default function DonorActivityReviewsPage() {
                           {getProjectName(activity.projectId)}
                         </p>
 
-                        <p className="mt-3 text-sm leading-6 text-gray-600">
-                          {activity.description}
-                        </p>
+                        {activity.description ? (
+                          <p className="mt-3 text-sm leading-6 text-gray-600">
+                            {activity.description}
+                          </p>
+                        ) : (
+                          <p className="mt-3 text-xs italic text-gray-400">
+                            Verified field implementation completed and confirmed by the Project Manager.
+                          </p>
+                        )}
 
                         <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-gray-500">
                           <span className="flex items-center gap-1.5">
@@ -325,10 +333,12 @@ export default function DonorActivityReviewsPage() {
                             <MapPin size={15} />
                             {activity.location}
                           </span>
-                          <span className="flex items-center gap-1.5">
-                            <Users size={15} />
-                            {activity.participants} participants
-                          </span>
+                          {activity.participants !== null && activity.participants > 0 && (
+                            <span className="flex items-center gap-1.5">
+                              <Users size={15} />
+                              {activity.participants.toLocaleString("en-IN")} participants
+                            </span>
+                          )}
                         </div>
 
                         <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -364,6 +374,12 @@ export default function DonorActivityReviewsPage() {
                             <p className="mt-3 text-xs text-gray-400">
                               Submitted: {fmtDate(review.date)}
                             </p>
+                            {review.managerReply && (
+                              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/70 p-2.5 text-xs text-blue-900">
+                                <p className="font-semibold text-blue-800">Project Manager Reply</p>
+                                <p className="mt-0.5">{review.managerReply}</p>
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="mt-4">
@@ -442,6 +458,14 @@ export default function DonorActivityReviewsPage() {
                       <p className="mt-3 text-xs text-gray-400">
                         Submitted: {fmtDate(review.date)}
                       </p>
+                      {review.managerReply && (
+                        <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900">
+                          <p className="font-semibold text-blue-800">
+                            Project Manager Reply{review.repliedAt ? ` · ${fmtDate(review.repliedAt)}` : ""}
+                          </p>
+                          <p className="mt-1">{review.managerReply}</p>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

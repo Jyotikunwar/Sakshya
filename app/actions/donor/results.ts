@@ -2,9 +2,11 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentDonor } from "@/lib/donor-auth";
+import { signEvidenceUrlMap } from "@/lib/storage-evidence";
 import {
   computeProjectProgress,
   computeTargetMetrics,
+  selectProjectProgressTargets,
   type TargetDynamicStatus,
 } from "@/lib/target-metrics";
 import { computeCostPerResult } from "@/lib/budget-metrics";
@@ -38,6 +40,8 @@ export type DonorVisibleEvidence = {
   fileType: "PHOTO" | "VIDEO" | "DOCUMENT" | "RECEIPT" | "OTHER";
   date: string; // YYYY-MM-DD
   location: string;
+  containsFaces?: boolean;
+  faceConsentGranted?: boolean;
 };
 
 export type DonorVerifiedTarget = {
@@ -47,6 +51,7 @@ export type DonorVerifiedTarget = {
   title: string;
   level: DonorTargetLevel;
   weight: number;
+  isMaster?: boolean;
   target: number;
   actual: number;
   remaining: number;
@@ -183,6 +188,7 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
           title: true,
           level: true,
           weight: true,
+          isMaster: true,
           targetValue: true,
           unit: true,
           deadline: true,
@@ -203,6 +209,8 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
                   fileType: true,
                   location: true,
                   takenAt: true,
+                  containsFaces: true,
+                  faceConsentGranted: true,
                   createdAt: true,
                 },
               },
@@ -215,6 +223,8 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
                   fileUrl: true,
                   type: true,
                   location: true,
+                  containsFaces: true,
+                  faceConsentGranted: true,
                   createdAt: true,
                 },
               },
@@ -231,6 +241,8 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
               fileUrl: true,
               type: true,
               location: true,
+              containsFaces: true,
+              faceConsentGranted: true,
               createdAt: true,
             },
           },
@@ -253,6 +265,8 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
               fileUrl: true,
               type: true,
               location: true,
+              containsFaces: true,
+              faceConsentGranted: true,
               createdAt: true,
             },
           },
@@ -271,6 +285,8 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
                   fileUrl: true,
                   type: true,
                   location: true,
+                  containsFaces: true,
+                  faceConsentGranted: true,
                   createdAt: true,
                 },
               },
@@ -305,6 +321,21 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
       (spentByProject.get(row.projectId) ?? 0) + Number(row._sum.amount ?? 0)
     );
   }
+
+  const allRawUrls = projectRows.flatMap((p) => [
+    ...p.targets.flatMap((t) => [
+      ...t.evidence.map((e) => e.fileUrl),
+      ...t.updates.flatMap((u) => [
+        ...u.evidence.map((e) => e.fileUrl),
+        ...u.evidenceFiles.map((e) => e.fileUrl),
+      ]),
+    ]),
+    ...p.activities.flatMap((a) => [
+      ...a.evidence.map((e) => e.fileUrl),
+      ...a.updates.flatMap((u) => u.evidence.map((e) => e.fileUrl)),
+    ]),
+  ]);
+  const signedMap = await signEvidenceUrlMap(allRawUrls);
 
   const nowDate = new Date();
   const nowMs = nowDate.getTime();
@@ -341,10 +372,12 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
             id: ev.id,
             title: ev.title,
             caption: ev.caption ?? "",
-            url: ev.fileUrl,
+            url: signedMap.get(ev.fileUrl) ?? ev.fileUrl,
             fileType: ev.fileType,
             date: isoDate(ev.takenAt ?? u.updateDate ?? ev.createdAt),
             location: ev.location ?? location,
+            containsFaces: ev.containsFaces,
+            faceConsentGranted: ev.faceConsentGranted,
           });
         }
         for (const ev of u.evidenceFiles) {
@@ -354,10 +387,12 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
             id: ev.id,
             title: ev.title,
             caption: ev.description ?? "",
-            url: ev.fileUrl,
+            url: signedMap.get(ev.fileUrl) ?? ev.fileUrl,
             fileType: ev.type,
             date: isoDate(ev.createdAt),
             location: ev.location ?? location,
+            containsFaces: ev.containsFaces,
+            faceConsentGranted: ev.faceConsentGranted,
           });
         }
       }
@@ -369,10 +404,12 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
           id: ev.id,
           title: ev.title,
           caption: ev.description ?? "",
-          url: ev.fileUrl,
+          url: signedMap.get(ev.fileUrl) ?? ev.fileUrl,
           fileType: ev.type,
           date: isoDate(ev.createdAt),
           location: ev.location ?? location,
+          containsFaces: ev.containsFaces,
+          faceConsentGranted: ev.faceConsentGranted,
         });
       }
 
@@ -383,6 +420,7 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
         title: t.title,
         level: t.level === "OUTCOME" ? "Outcome" : "Output",
         weight: t.weight,
+        isMaster: t.isMaster,
         target: metrics.target,
         actual: metrics.actual,
         remaining: metrics.remaining,
@@ -395,7 +433,7 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
     });
 
     const progress = computeProjectProgress(
-      targets.map((t) => ({
+      selectProjectProgressTargets(targets).map((t) => ({
         weight: t.weight,
         targetValue: t.target,
         verifiedActual: t.actual,
@@ -416,6 +454,8 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
             fileUrl: string;
             type: "PHOTO" | "VIDEO" | "DOCUMENT" | "RECEIPT" | "OTHER";
             location: string | null;
+            containsFaces: boolean;
+            faceConsentGranted: boolean;
             createdAt: Date;
           },
           fallbackDate?: Date
@@ -426,10 +466,12 @@ export async function getDonorResultsData(): Promise<DonorResultsData> {
             id: ev.id,
             title: ev.title,
             caption: ev.description ?? "",
-            url: ev.fileUrl,
+            url: signedMap.get(ev.fileUrl) ?? ev.fileUrl,
             fileType: ev.type,
             date: isoDate(fallbackDate ?? ev.createdAt),
             location: ev.location ?? a.location ?? location,
+            containsFaces: ev.containsFaces,
+            faceConsentGranted: ev.faceConsentGranted,
           };
           if (ev.type === "PHOTO") {
             photos.push(item);

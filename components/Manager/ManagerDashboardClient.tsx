@@ -150,7 +150,7 @@ export default function ManagerDashboardClient({ data }: { data: DashboardData }
           <StatCard
             label="Verified Funding"
             value={npr(funding.confirmed)}
-            note="Donor-confirmed"
+            note={`Remaining cash: ${npr(funding.remainingCash)}`}
             icon={<Wallet className="h-5 w-5" />}
             tone="teal"
           />

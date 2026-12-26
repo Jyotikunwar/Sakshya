@@ -27,16 +27,21 @@ import {
   ArrowRight,
   Pencil,
   Trash2,
+  ExternalLink,
+  MessageSquare,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
 import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr as formatNPR } from "@/lib/format";
+import { computeRemainingCash } from "@/lib/metrics";
 import {
   addFunding,
   deleteFunding,
   getFundingPageData,
+  replyToDisputedFunding,
   updateFunding,
+  uploadManagerFundingProof,
 } from "@/app/actions/manager/funding";
 import type {
   FundingConfirmationStatus,
@@ -247,7 +252,11 @@ function FundingFormModal({
   const [paymentProofFileName, setPaymentProofFileName] = useState(
     initialRecord?.paymentProofFileName ?? ""
   );
+  const [proofFile, setProofFile] = useState<File | null>(null);
   const [notes, setNotes] = useState(initialRecord?.notes ?? "");
+  const [managerReply, setManagerReply] = useState(
+    initialRecord?.managerReply ?? ""
+  );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -264,6 +273,23 @@ function FundingFormModal({
 
     setError("");
     setSaving(true);
+
+    let uploadedProofUri: string | undefined;
+    let finalProofName = paymentProofFileName.trim();
+
+    if (proofFile) {
+      const fd = new FormData();
+      fd.append("proofFile", proofFile);
+      const up = await uploadManagerFundingProof(fd);
+      if (!up.ok) {
+        setSaving(false);
+        setError(up.error);
+        return;
+      }
+      uploadedProofUri = up.uri;
+      finalProofName = up.fileName;
+    }
+
     const message = await onSave({
       projectId,
       donorName: donorName.trim(),
@@ -272,8 +298,12 @@ function FundingFormModal({
       dateReceived,
       paymentMethod,
       paymentReference: paymentReference.trim(),
-      paymentProofFileName: paymentProofFileName.trim(),
+      paymentProofFileName: finalProofName,
+      ...(uploadedProofUri ? { paymentProofUrl: uploadedProofUri } : {}),
       notes: notes.trim(),
+      ...(initialRecord?.status === "Disputed" && managerReply.trim()
+        ? { managerReply: managerReply.trim() }
+        : {}),
     });
     setSaving(false);
     if (message) setError(message);
@@ -481,10 +511,13 @@ function FundingFormModal({
             <span className={labelCls}>Payment Proof (Optional)</span>
             <input
               type="file"
-              accept=".pdf,image/*"
+              accept=".pdf,image/jpeg,image/png,image/webp"
               onChange={(e) => {
                 const picked = e.target.files?.[0];
-                if (picked) setPaymentProofFileName(picked.name);
+                if (picked) {
+                  setProofFile(picked);
+                  setPaymentProofFileName(picked.name);
+                }
               }}
               className={`${inputCls} cursor-pointer text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-700`}
             />
@@ -497,6 +530,25 @@ function FundingFormModal({
             />
           </label>
         </div>
+
+        {/* Reply to Donor Dispute (when fixing a disputed entry) */}
+        {initialRecord?.status === "Disputed" && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2">
+            <p className="text-xs font-bold text-rose-800">
+              Donor Disputed: &quot;{initialRecord.donorResponseText}&quot;
+            </p>
+            <label className="block">
+              <span className={labelCls}>Clarification / Reply to Donor (Optional)</span>
+              <textarea
+                rows={2}
+                placeholder="Explain what was corrected before resending for donor confirmation..."
+                value={managerReply}
+                onChange={(e) => setManagerReply(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+          </div>
+        )}
 
         {/* Notes */}
         <div>
@@ -549,14 +601,33 @@ function ViewFundingDetailsModal({
   onClose,
   onEdit,
   onDelete,
+  onReplyDispute,
 }: {
   record: FundingRecord;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
+  onReplyDispute?: (reply: string) => Promise<string | null>;
 }) {
   const st = statusStyles[record.status];
   const canModify = record.status !== "Confirmed";
+  const [replyText, setReplyText] = useState(record.managerReply ?? "");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyErr, setReplyErr] = useState("");
+  const [replySent, setReplySent] = useState(false);
+
+  async function submitReply() {
+    if (!onReplyDispute || !replyText.trim() || sendingReply) return;
+    setReplyErr("");
+    setSendingReply(true);
+    const err = await onReplyDispute(replyText.trim());
+    setSendingReply(false);
+    if (err) {
+      setReplyErr(err);
+    } else {
+      setReplySent(true);
+    }
+  }
 
   return (
     <Modal
@@ -644,15 +715,52 @@ function ViewFundingDetailsModal({
 
         {/* Donor Response & Issue Box */}
         {record.status === "Disputed" && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4">
-            <p className="text-xs font-bold uppercase tracking-wide text-rose-800 flex items-center gap-1.5">
-              <AlertTriangle className="h-4 w-4" />
-              Donor Response: Issue Reported
-            </p>
-            <p className="mt-1 text-xs text-rose-900 font-medium">
-              &quot;{record.donorResponseText}&quot;
-            </p>
-            {record.notes && <p className="mt-1 text-xs text-rose-700">{record.notes}</p>}
+          <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-rose-800 flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4" />
+                Donor Response: Issue Reported
+              </p>
+              <p className="mt-1 text-xs text-rose-900 font-medium">
+                &quot;{record.donorResponseText}&quot;
+              </p>
+              {record.notes && <p className="mt-1 text-xs text-rose-700">{record.notes}</p>}
+            </div>
+
+            {onReplyDispute && (
+              <div className="border-t border-rose-200/80 pt-3 space-y-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wide text-rose-800">
+                  Reply / Clarification to Donor
+                </label>
+                <textarea
+                  rows={2}
+                  value={replyText}
+                  onChange={(e) => {
+                    setReplyText(e.target.value);
+                    setReplySent(false);
+                  }}
+                  placeholder="Write a clarification for the donor, or use Edit below to fix and resend..."
+                  className="w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500"
+                />
+                {replyErr && <p className="text-[11px] font-semibold text-rose-700">{replyErr}</p>}
+                {replySent && (
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    Reply sent to donor and saved.
+                  </p>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={sendingReply || !replyText.trim()}
+                    onClick={submitReply}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    {sendingReply ? "Sending..." : record.managerReply ? "Update Reply" : "Send Reply"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -689,19 +797,32 @@ function ViewFundingDetailsModal({
         )}
 
         {/* Payment Proof */}
-        {record.paymentProofFileName && (
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 min-w-0">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <FileText className="h-4 w-4" />
-            </span>
-            <div className="flex flex-col min-w-0">
-              <span className="truncate text-xs font-bold text-slate-900">
-                {record.paymentProofFileName}
+        {(record.paymentProofFileName || record.paymentProofUrl) && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <FileText className="h-4 w-4" />
               </span>
-              <span className="text-[11px] text-slate-400">
-                Payment proof / bank deposit slip
-              </span>
+              <div className="flex flex-col min-w-0">
+                <span className="truncate text-xs font-bold text-slate-900">
+                  {record.paymentProofFileName || "Payment proof"}
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Payment proof / bank deposit slip
+                </span>
+              </div>
             </div>
+            {record.paymentProofUrl && (
+              <a
+                href={record.paymentProofUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-50"
+              >
+                <span>Open proof</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
         )}
 
@@ -829,6 +950,9 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
 
   const [records, setRecords] = useState<FundingRecord[]>(initial.records);
   const [donors, setDonors] = useState<FundingDonorOption[]>(initial.donors);
+  const [approvedExpenses, setApprovedExpenses] = useState<number>(
+    initial.approvedExpenses
+  );
   const projects = initial.projects;
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -850,6 +974,7 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
   const waitingTotal = useMemo(() => sumBy("Waiting"), [records]); // eslint-disable-line react-hooks/exhaustive-deps
   const disputedTotal = useMemo(() => sumBy("Disputed"), [records]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalMoneyAdded = confirmedTotal + waitingTotal + disputedTotal;
+  const remainingCash = computeRemainingCash(confirmedTotal, approvedExpenses);
 
   // Filtered rows
   const query = searchQuery.trim().toLowerCase();
@@ -873,6 +998,7 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
     const fresh = await getFundingPageData();
     setRecords(fresh.records);
     setDonors(fresh.donors);
+    setApprovedExpenses(fresh.approvedExpenses);
   }
 
   async function handleSaveFunding(input: NewFundingInput): Promise<string | null> {
@@ -937,7 +1063,7 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
           <StatCard
             label="Confirmed by Donors"
             value={formatNPR(confirmedTotal)}
-            note="Donors checked and confirmed"
+            note={`Remaining cash: ${formatNPR(remainingCash)}`}
             icon={<CheckCircle2 className="h-5 w-5" />}
             tone="emerald"
           />
@@ -1198,6 +1324,21 @@ function FundingContent({ initial }: { initial: FundingPageData }) {
             const target = viewingRecord;
             setViewingRecord(null);
             setDeletingRecord(target);
+          }}
+          onReplyDispute={async (reply) => {
+            try {
+              const res = await replyToDisputedFunding(viewingRecord.id, reply);
+              if (!res.ok) return res.error;
+              await refreshFundingData();
+              setViewingRecord((prev) =>
+                prev && prev.id === viewingRecord.id
+                  ? { ...prev, managerReply: res.record.managerReply, managerRepliedAt: res.record.managerRepliedAt }
+                  : prev
+              );
+              return null;
+            } catch {
+              return "Could not send reply. Please try again.";
+            }
           }}
         />
       )}

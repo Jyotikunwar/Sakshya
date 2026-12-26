@@ -1,10 +1,16 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { getPortalGuardState } from "@/lib/auth";
 import { getDashboardData } from "@/app/actions/manager/dashboard";
 import ManagerDashboardClient from "@/components/Manager/ManagerDashboardClient";
+import PortalRedirect from "@/components/auth/PortalRedirect";
 
 async function ManagerDashboardLoader() {
   await connection();
+  const guard = await getPortalGuardState(["PROJECT_MANAGER"]);
+  if (!guard.ok) {
+    return guard.redirectTo ? <PortalRedirect to={guard.redirectTo} /> : null;
+  }
   const data = await getDashboardData();
   return <ManagerDashboardClient data={data} />;
 }

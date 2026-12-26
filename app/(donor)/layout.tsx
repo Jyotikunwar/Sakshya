@@ -1,12 +1,12 @@
 import { Suspense, type ReactNode } from "react";
 import DonorSidebar from "@/components/Donor/DonorSidebar";
 import RoleGuard from "@/components/auth/RoleGuard";
-import { getMyPendingFundingCount } from "@/app/actions/donor/confirmations";
+import { getPortalSidebarState } from "@/app/actions/topbar";
 import { PortalSidebarProvider } from "@/components/shared/PortalSidebarContext";
 
 async function DonorSidebarWithCount() {
-  const pendingCount = await getMyPendingFundingCount();
-  return <DonorSidebar pendingCount={pendingCount} />;
+  const initialState = await getPortalSidebarState();
+  return <DonorSidebar initialState={initialState} />;
 }
 
 export default function DonorLayout({ children }: { children: ReactNode }) {

@@ -393,18 +393,20 @@ export default function StaffNotificationsPage() {
                       </span>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRead(item)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                            item.read
-                              ? "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
-                              : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                          }`}
-                        >
-                          <CheckCheck className="h-3.5 w-3.5" />
-                          <span>{item.read ? "Mark as unread" : "Mark as read"}</span>
-                        </button>
+                        {!item.id.startsWith("deadline-") && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRead(item)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                              item.read
+                                ? "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                                : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            }`}
+                          >
+                            <CheckCheck className="h-3.5 w-3.5" />
+                            <span>{item.read ? "Mark as unread" : "Mark as read"}</span>
+                          </button>
+                        )}
 
                         {(item.actionUrl || item.activityCode) && (
                           <button
@@ -421,15 +423,17 @@ export default function StaffNotificationsPage() {
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(item.id)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                          title="Delete notification"
-                          aria-label="Delete notification"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {!item.id.startsWith("deadline-") && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(item.id)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            title="Delete notification"
+                            aria-label="Delete notification"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

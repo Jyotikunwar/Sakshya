@@ -12,6 +12,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireFinanceUser } from "@/lib/auth";
+import { npr } from "@/lib/format";
 import {
   computeBudgetMetrics,
   computeBudgetedCostPerUnit,
@@ -162,6 +163,7 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
       expenseRows,
       sharedCostRows,
       notificationRows,
+      userSettingsRow,
     ] = await Promise.all([
       prisma.project.findMany({
         where: {
@@ -255,6 +257,18 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
           createdAt: true,
         },
       }),
+      prisma.userSettings.findUnique({
+        where: { userId: me.id },
+        select: {
+          emailProjectCompleted: true,
+          emailSharedCostUpdates: true,
+          emailFundingConfirmation: true,
+          emailDisputedFunding: true,
+          emailOverspendingAlerts: true,
+          emailReportReminders: true,
+          emailMonthlySummary: true,
+        },
+      }),
     ]);
 
     const projectNameMap = new Map(projectRows.map((p) => [p.id, p.name]));
@@ -329,7 +343,7 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
 
     const projects: FinanceDashboardProject[] = projectRows.map((p) => {
       const m = computeBudgetMetrics({
-        allocatedBudget: Number(p.allocatedBudget),
+        allocatedBudget: Number(p.budget),
         approvedExpenses: projectApproved.get(p.id) ?? 0,
         pendingExpenses: projectPending.get(p.id) ?? 0,
       });
@@ -457,9 +471,32 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
         : []),
     ];
 
-    // Build reminders + DB notifications
+    // Build reminders + DB notifications honoring saved UserSettings preferences
+    const prefExpenseUpdates = userSettingsRow?.emailProjectCompleted ?? true;
+    const prefSharedCostUpdates = userSettingsRow?.emailSharedCostUpdates ?? true;
+    const prefFundingUpdates = userSettingsRow?.emailFundingConfirmation ?? true;
+    const prefBudgetAlerts = userSettingsRow?.emailDisputedFunding ?? true;
+    const prefOverspendingAlerts = userSettingsRow?.emailOverspendingAlerts ?? true;
+    const prefReportReminders = userSettingsRow?.emailReportReminders ?? true;
+
     const reminders: FinanceDashboardNotification[] = [];
-    if (rejectedList.length > 0) {
+    if (prefOverspendingAlerts) {
+      const overProjects = projects.filter(
+        (p) => p.approvedSpending > p.confirmedFunding || (p.plannedBudget > 0 && p.approvedSpending > p.plannedBudget)
+      );
+      if (overProjects.length > 0) {
+        reminders.push({
+          id: "rem-overspending",
+          title: `Overspending alert on ${overProjects[0].code}`,
+          message: `${overProjects[0].name}: approved spending (${npr(overProjects[0].approvedSpending)}) exceeds confirmed funding or budget.`,
+          tone: "rose",
+          date: isoDay(new Date()),
+          href: "/finance/budget-vs-expense",
+          isReminder: true,
+        });
+      }
+    }
+    if (prefExpenseUpdates && rejectedList.length > 0) {
       const first = rejectedList[0];
       reminders.push({
         id: "rem-rejected",
@@ -475,7 +512,7 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
         isReminder: true,
       });
     }
-    if (rejectedSharedCosts.length > 0) {
+    if (prefSharedCostUpdates && rejectedSharedCosts.length > 0) {
       const firstSc = rejectedSharedCosts[0];
       reminders.push({
         id: "rem-shared-rejected",
@@ -491,7 +528,7 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
         isReminder: true,
       });
     }
-    if (missingBillList.length > 0) {
+    if (prefExpenseUpdates && missingBillList.length > 0) {
       reminders.push({
         id: "rem-missing-bills",
         title: `${missingBillList.length} submitted ${
@@ -507,7 +544,7 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
     const pendingCorrections = correctionRequests.filter(
       (c) => c.status === "Pending"
     );
-    if (pendingCorrections.length > 0) {
+    if (prefExpenseUpdates && pendingCorrections.length > 0) {
       reminders.push({
         id: "rem-corrections",
         title: `${pendingCorrections.length} correction ${
@@ -520,7 +557,21 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
         isReminder: true,
       });
     }
-    if (pendingList.length > 0) {
+    if (prefBudgetAlerts) {
+      const unfunded = projects.filter((p) => p.confirmedFunding <= 0);
+      if (unfunded.length > 0) {
+        reminders.push({
+          id: "rem-no-funding",
+          title: `Funding chhaina on ${unfunded.length} project(s)`,
+          message: `${unfunded.map((p) => p.code).join(", ")} have NPR 0 confirmed funding.`,
+          tone: "amber",
+          date: isoDay(new Date()),
+          href: "/finance/funding",
+          isReminder: true,
+        });
+      }
+    }
+    if (prefReportReminders && pendingList.length > 0) {
       reminders.push({
         id: "rem-pending",
         title: `${pendingList.length} ${
@@ -534,8 +585,17 @@ export async function getFinanceDashboardData(): Promise<ActionResult> {
       });
     }
 
-    const dbNotifications: FinanceDashboardNotification[] = notificationRows.map(
-      (n) => {
+    const dbNotifications: FinanceDashboardNotification[] = notificationRows
+      .filter((n) => {
+        const lower = `${n.title} ${n.message}`.toLowerCase();
+        if (lower.includes("shared cost") && !prefSharedCostUpdates) return false;
+        if (n.type === "FUNDING" && !prefFundingUpdates) return false;
+        if (n.type === "EXPENSE" && !lower.includes("shared cost") && !prefExpenseUpdates) {
+          return false;
+        }
+        return true;
+      })
+      .map((n) => {
         const lower = `${n.title} ${n.message}`.toLowerCase();
         const tone: FinanceDashboardNotification["tone"] = lower.includes(
           "reject"

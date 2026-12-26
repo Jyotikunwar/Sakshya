@@ -7,8 +7,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ElementType } from "react";
+import { useEffect, useState, type ElementType } from "react";
 import { logoutAction } from "@/lib/auth-actions";
+import { getPortalSidebarState, type PortalSidebarState } from "@/app/actions/topbar";
 import { ResponsiveSidebarAside } from "@/components/shared/PortalSidebarContext";
 
 import {
@@ -92,11 +93,26 @@ const menuGroups: MenuGroup[] = [
 ];
 
 export default function DonorSidebar({
-  pendingCount = 1,
+  pendingCount: propPendingCount,
+  initialState = null,
 }: {
   pendingCount?: number;
+  initialState?: PortalSidebarState | null;
 }) {
   const pathname = usePathname();
+  const [sidebarState, setSidebarState] = useState<PortalSidebarState | null>(initialState);
+
+  useEffect(() => {
+    let active = true;
+    void getPortalSidebarState().then((res) => {
+      if (active && res) setSidebarState(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  const pendingCount = propPendingCount ?? sidebarState?.pendingConfirmations ?? 0;
 
   const waitingText = `${pendingCount} funding ${
     pendingCount === 1 ? "entry" : "entries"
@@ -115,13 +131,13 @@ export default function DonorSidebar({
           S
         </span>
 
-        <div>
+        <div className="min-w-0">
           <h1 className="text-base font-bold leading-tight tracking-tight text-white">
             SAKSHYA
           </h1>
 
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Donor
+          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            {sidebarState?.organizationName || "Donor"}
           </p>
         </div>
       </div>

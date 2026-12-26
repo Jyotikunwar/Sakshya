@@ -1,54 +1,77 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { AlertCircle, Bell, CheckCircle2, Eye, KeyRound, ShieldCheck, User, X } from "lucide-react";
-import { DONOR } from "@/lib/donor-sample";
+import {
+  AlertCircle,
+  Bell,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  ShieldCheck,
+  User,
+  X,
+} from "lucide-react";
 import { PageHeader } from "@/components/Donor/ui";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
+import {
+  changeDonorPassword,
+  getDonorSettings,
+  updateDonorSettings,
+} from "@/app/actions/donor/settings";
 
-type Prefs = {
+type FormState = {
   contactName: string;
+  email: string;
   phone: string;
+  organization: string;
+  roleLabel: string;
   notifyConfirm: boolean;
+  notifyDispute: boolean;
   notifyMonthly: boolean;
   notifyComplete: boolean;
-  notifyDispute: boolean;
 };
 
-const STORAGE_KEY = "sakshya-donor-settings";
-
-const defaults: Prefs = {
-  contactName: DONOR.contactName,
-  phone: DONOR.phone,
+const emptyState: FormState = {
+  contactName: "",
+  email: "",
+  phone: "",
+  organization: "",
+  roleLabel: "Donor",
   notifyConfirm: true,
+  notifyDispute: true,
   notifyMonthly: true,
   notifyComplete: true,
-  notifyDispute: true,
 };
 
-const notifyOptions: { key: keyof Pick<Prefs, "notifyConfirm" | "notifyMonthly" | "notifyComplete" | "notifyDispute">; title: string; text: string }[] = [
-  { key: "notifyConfirm", title: "Funding waiting for my confirmation", text: "Email me when an organization records funding from me." },
-  { key: "notifyDispute", title: "Disputed funding answered", text: "Email me when an organization replies to a funding entry I disputed." },
-  { key: "notifyMonthly", title: "Monthly project summary", text: "A short monthly email with progress and spending of my projects." },
-  { key: "notifyComplete", title: "Project completed", text: "Email me when a project I fund is marked completed." },
+const notifyOptions: {
+  key: keyof Pick<
+    FormState,
+    "notifyConfirm" | "notifyMonthly" | "notifyComplete" | "notifyDispute"
+  >;
+  title: string;
+  text: string;
+}[] = [
+  {
+    key: "notifyConfirm",
+    title: "Funding waiting for my confirmation",
+    text: "Notify me when an organization records funding from me.",
+  },
+  {
+    key: "notifyDispute",
+    title: "Disputed funding answered",
+    text: "Notify me when an organization replies or updates a funding entry I disputed.",
+  },
+  {
+    key: "notifyMonthly",
+    title: "Monthly project summary",
+    text: "Receive monthly summaries of progress and approved spending on my projects.",
+  },
+  {
+    key: "notifyComplete",
+    title: "Project completed",
+    text: "Notify me when a project I fund is marked completed.",
+  },
 ];
-
-function loadPrefs(): Prefs {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<Prefs>;
-    return {
-      contactName: typeof parsed.contactName === "string" ? parsed.contactName : defaults.contactName,
-      phone: typeof parsed.phone === "string" ? parsed.phone : defaults.phone,
-      notifyConfirm: typeof parsed.notifyConfirm === "boolean" ? parsed.notifyConfirm : defaults.notifyConfirm,
-      notifyMonthly: typeof parsed.notifyMonthly === "boolean" ? parsed.notifyMonthly : defaults.notifyMonthly,
-      notifyComplete: typeof parsed.notifyComplete === "boolean" ? parsed.notifyComplete : defaults.notifyComplete,
-      notifyDispute: typeof parsed.notifyDispute === "boolean" ? parsed.notifyDispute : defaults.notifyDispute,
-    };
-  } catch {
-    return defaults;
-  }
-}
 
 function Switch({
   checked,
@@ -116,58 +139,111 @@ const inputCls = (bad: boolean) =>
 export default function DonorSettingsPage() {
   const id = useId();
 
-  const [prefs, setPrefs] = useState<Prefs>(defaults);
-  const [errors, setErrors] = useState<{ contactName?: string; phone?: string }>({});
-  const [toast, setToast] = useState<{ type: "success" | "warn"; title: string; message: string } | null>(null);
+  const [form, setForm] = useState<FormState>(emptyState);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [changingPw, setChangingPw] = useState(false);
 
-  // Password form (checked here only, never stored)
+  const [errors, setErrors] = useState<{ contactName?: string; phone?: string }>({});
+  const [toast, setToast] = useState<{
+    type: "success" | "warn";
+    title: string;
+    message: string;
+  } | null>(null);
+
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [pwErrors, setPwErrors] = useState<{ current?: string; next?: string; confirm?: string }>({});
+  const [pwErrors, setPwErrors] = useState<{
+    current?: string;
+    next?: string;
+    confirm?: string;
+  }>({});
 
-  // Load saved choices once the page is in the browser
   useEffect(() => {
-    const id = requestAnimationFrame(() => setPrefs(loadPrefs()));
-    return () => cancelAnimationFrame(id);
+    let active = true;
+    getDonorSettings()
+      .then((res) => {
+        if (!active) return;
+        if (res.ok) {
+          setForm({
+            contactName: res.data.profile.contactName,
+            email: res.data.profile.email,
+            phone: res.data.profile.phone,
+            organization: res.data.profile.organization,
+            roleLabel: res.data.profile.roleLabel,
+            ...res.data.notifications,
+          });
+          setLoadError(null);
+        } else {
+          setLoadError(res.error);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError("Could not load donor settings. Please refresh.");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  function setField<K extends keyof Prefs>(key: K, value: Prefs[K]) {
-    setPrefs((prev) => ({ ...prev, [key]: value }));
+  function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setForm((prev) => ({ ...prev, [key]: value }));
     if (key === "contactName" || key === "phone") {
       setErrors((prev) => ({ ...prev, [key]: undefined }));
     }
   }
 
-  function savePrefs() {
+  async function savePrefs() {
     const e: typeof errors = {};
-    if (!prefs.contactName.trim()) e.contactName = "Contact name is required.";
-    if (prefs.phone.trim() && !/^[+0-9][0-9\s-]{6,19}$/.test(prefs.phone.trim())) {
-      e.phone = "Use digits, spaces or dashes, for example +977 1-5551234.";
+    if (!form.contactName.trim()) e.contactName = "Contact name is required.";
+    if (form.phone.trim() && !/^[+0-9][0-9\s\-()]{5,19}$/.test(form.phone.trim())) {
+      e.phone = "Use digits, spaces or dashes, for example +977 9800000000.";
     }
     if (Object.keys(e).length > 0) {
       setErrors(e);
       return;
     }
-    const clean: Prefs = { ...prefs, contactName: prefs.contactName.trim(), phone: prefs.phone.trim() };
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
-      setPrefs(clean);
-      setToast({
-        type: "success",
-        title: "Settings saved",
-        message: "Your choices are saved in this browser. Emails will be sent once email sending is connected.",
-      });
-    } catch {
+
+    setSaving(true);
+    setToast(null);
+    const res = await updateDonorSettings({
+      contactName: form.contactName.trim(),
+      phone: form.phone.trim(),
+      organization: form.organization.trim(),
+      notifyConfirm: form.notifyConfirm,
+      notifyDispute: form.notifyDispute,
+      notifyMonthly: form.notifyMonthly,
+      notifyComplete: form.notifyComplete,
+    });
+    setSaving(false);
+
+    if (!res.ok) {
       setToast({
         type: "warn",
-        title: "Could not save",
-        message: "This browser did not allow saving. Your choices stay on screen until you leave the page.",
+        title: "Could not save settings",
+        message: res.error,
       });
+      return;
     }
+
+    setForm((prev) => ({
+      ...prev,
+      contactName: res.data.contactName,
+      organization: res.data.organization,
+    }));
+    setToast({
+      type: "success",
+      title: "Settings saved",
+      message: "Your profile details and notification preferences have been saved.",
+    });
   }
 
-  function changePassword() {
+  async function handleChangePassword() {
     const e: typeof pwErrors = {};
     if (!current) e.current = "Enter your current password.";
     if (next.length < 10) e.next = "Use at least 10 characters.";
@@ -177,20 +253,75 @@ export default function DonorSettingsPage() {
       setPwErrors(e);
       return;
     }
+
     setPwErrors({});
+    setChangingPw(true);
+    setToast(null);
+
+    const res = await changeDonorPassword({
+      currentPassword: current,
+      newPassword: next,
+      confirmPassword: confirm,
+    });
+    setChangingPw(false);
+
+    if (!res.ok) {
+      setToast({
+        type: "warn",
+        title: "Password change failed",
+        message: res.error,
+      });
+      return;
+    }
+
     setCurrent("");
     setNext("");
     setConfirm("");
     setToast({
-      type: "warn",
-      title: "Password rules passed, but nothing was changed",
-      message: "Changing the password works once login is connected. Your password was not stored or sent anywhere.",
+      type: "success",
+      title: "Password updated",
+      message: "Your password has been updated for your account.",
     });
+  }
+
+  if (loading) {
+    return (
+      <>
+        <PageHeader
+          title="Settings"
+          subtitle="Your contact details, notifications and password."
+          showSearch={false}
+        />
+        <PortalPageSkeleton />
+      </>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <>
+        <PageHeader
+          title="Settings"
+          subtitle="Your contact details, notifications and password."
+          showSearch={false}
+        />
+        <main className="p-6 sm:p-8">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm font-medium text-rose-700">
+            {loadError}
+          </div>
+        </main>
+      </>
+    );
   }
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Your contact details, notifications and password." />
+      <PageHeader
+        title="Settings"
+        subtitle="Your contact details, notifications and password."
+        userName={form.contactName || undefined}
+        organizationName={form.organization || undefined}
+      />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {toast && (
@@ -208,7 +339,11 @@ export default function DonorSettingsPage() {
                   toast.type === "success" ? "bg-emerald-600" : "bg-amber-600"
                 }`}
               >
-                <CheckCircle2 className="h-4 w-4" />
+                {toast.type === "success" ? (
+                  <CheckCircle2 className="h-4 w-4" />
+                ) : (
+                  <AlertCircle className="h-4 w-4" />
+                )}
               </span>
               <div>
                 <h4 className="text-sm font-bold">{toast.title}</h4>
@@ -227,30 +362,30 @@ export default function DonorSettingsPage() {
         )}
 
         {/* Profile */}
-        <Card title="Profile" subtitle="Who is using this donor account." icon={<User className="h-5 w-5" />}>
+        <Card title="Profile" subtitle="Your signed-in donor account details." icon={<User className="h-5 w-5" />}>
           <dl className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-4 text-xs sm:grid-cols-3">
             <div>
-              <dt className="text-[10px] font-semibold uppercase text-slate-400">Organization</dt>
-              <dd className="font-bold text-slate-900">{DONOR.organization}</dd>
+              <dt className="text-[10px] font-semibold uppercase text-slate-400">Organization / Affiliation</dt>
+              <dd className="font-bold text-slate-900">{form.organization || "Individual / Not specified"}</dd>
             </div>
             <div>
               <dt className="text-[10px] font-semibold uppercase text-slate-400">Role</dt>
-              <dd className="font-bold text-slate-900">{DONOR.role}</dd>
+              <dd className="font-bold text-slate-900">{form.roleLabel}</dd>
             </div>
             <div>
               <dt className="text-[10px] font-semibold uppercase text-slate-400">Login email</dt>
-              <dd className="truncate font-bold text-slate-900">{DONOR.email}</dd>
+              <dd className="truncate font-bold text-slate-900">{form.email}</dd>
             </div>
           </dl>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`${id}-name`} className="text-xs font-bold text-slate-800">
                 Contact name <span className="text-rose-600">*</span>
               </label>
               <input
                 id={`${id}-name`}
-                value={prefs.contactName}
+                value={form.contactName}
                 onChange={(e) => setField("contactName", e.target.value)}
                 className={inputCls(!!errors.contactName)}
               />
@@ -262,13 +397,26 @@ export default function DonorSettingsPage() {
               )}
             </div>
             <div className="flex flex-col gap-1.5">
+              <label htmlFor={`${id}-org`} className="text-xs font-bold text-slate-800">
+                Organization name
+              </label>
+              <input
+                id={`${id}-org`}
+                value={form.organization}
+                onChange={(e) => setField("organization", e.target.value)}
+                placeholder="Optional foundation or donor org"
+                className={inputCls(false)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
               <label htmlFor={`${id}-phone`} className="text-xs font-bold text-slate-800">
                 Phone
               </label>
               <input
                 id={`${id}-phone`}
-                value={prefs.phone}
+                value={form.phone}
                 onChange={(e) => setField("phone", e.target.value)}
+                placeholder="+977 98..."
                 className={inputCls(!!errors.phone)}
               />
               {errors.phone && (
@@ -280,14 +428,14 @@ export default function DonorSettingsPage() {
             </div>
           </div>
           <p className="mt-2 text-[11px] text-slate-400">
-            The login email can only be changed by the Sakshya team, so that nobody can take over an account by mistake.
+            The login email is locked to your account to protect account ownership.
           </p>
         </Card>
 
         {/* Notifications */}
         <Card
           title="Notifications"
-          subtitle="Choose which emails you want to receive."
+          subtitle="Choose which updates you want to receive."
           icon={<Bell className="h-5 w-5" />}
         >
           <ul className="divide-y divide-slate-100">
@@ -297,48 +445,30 @@ export default function DonorSettingsPage() {
                   <p className="text-xs font-bold text-slate-900">{o.title}</p>
                   <p className="text-[11px] text-slate-500">{o.text}</p>
                 </div>
-                <Switch checked={prefs[o.key]} onChange={(v) => setField(o.key, v)} label={o.title} />
+                <Switch checked={form[o.key]} onChange={(v) => setField(o.key, v)} label={o.title} />
               </li>
             ))}
           </ul>
         </Card>
 
-        {/* Display */}
-        <Card title="Language and dates" subtitle="Coming soon." icon={<Eye className="h-5 w-5" />}>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor={`${id}-lang`} className="text-xs font-bold text-slate-800">
-                Language
-              </label>
-              <select id={`${id}-lang`} disabled defaultValue="en" className={`${inputCls(false)} cursor-not-allowed opacity-60`}>
-                <option value="en">English</option>
-                <option value="ne">Nepali (coming soon)</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor={`${id}-date`} className="text-xs font-bold text-slate-800">
-                Date format
-              </label>
-              <select id={`${id}-date`} disabled defaultValue="AD" className={`${inputCls(false)} cursor-not-allowed opacity-60`}>
-                <option value="AD">AD (English calendar)</option>
-                <option value="BS">BS (Bikram Sambat, coming soon)</option>
-              </select>
-            </div>
-          </div>
-        </Card>
-
         <div className="flex justify-end">
           <button
             type="button"
+            disabled={saving}
             onClick={savePrefs}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-60"
           >
-            Save settings
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {saving ? "Saving..." : "Save settings"}
           </button>
         </div>
 
         {/* Password */}
-        <Card title="Change password" subtitle="Use a password you do not use anywhere else." icon={<KeyRound className="h-5 w-5" />}>
+        <Card
+          title="Change password"
+          subtitle="Use a strong password you do not use anywhere else."
+          icon={<KeyRound className="h-5 w-5" />}
+        >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`${id}-cur`} className="text-xs font-bold text-slate-800">
@@ -386,10 +516,12 @@ export default function DonorSettingsPage() {
           <div className="mt-4 flex justify-end">
             <button
               type="button"
-              onClick={changePassword}
-              className="cursor-pointer rounded-xl bg-slate-900 px-5 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
+              disabled={changingPw}
+              onClick={handleChangePassword}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-60"
             >
-              Change password
+              {changingPw && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {changingPw ? "Updating..." : "Change password"}
             </button>
           </div>
         </Card>

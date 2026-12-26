@@ -174,7 +174,8 @@ export default function DonorProjectsPage() {
       <PageHeader
         title="My Projects"
         subtitle="Explore the projects your funding supports. Track project progress, approved spending and verified results. You can also look at other projects."
-        organizationName={data.donor?.organizationName}
+        userName={data.donor?.name}
+        organizationName={data.donor?.organizationName || undefined}
       />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">

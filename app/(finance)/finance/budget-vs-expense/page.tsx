@@ -529,6 +529,10 @@ export default function BudgetVsExpensePage() {
   const remainingBudget = allocatedBudgetTotal - approvedTotal;
 
   const hasFundingGap = approvedTotal > confirmedScope;
+  const overAllocatedProjects = projects.filter((p) => {
+    const actSum = p.activities.reduce((s, a) => s + a.allocatedBudget, 0);
+    return p.allocatedBudget > 0 && actSum > p.allocatedBudget;
+  });
   const hasOverBudget =
     (allocatedBudgetTotal > 0 && approvedTotal > allocatedBudgetTotal) ||
     projects.some((p) => p.allocatedBudget > 0 && p.approvedExpenses > p.allocatedBudget);
@@ -728,7 +732,26 @@ export default function BudgetVsExpensePage() {
           />
         </div>
 
-        {/* 4. Over-Budget Alert (only when over budget) */}
+        {/* 4. Over-Budget & Over-Allocation Alerts */}
+        {overAllocatedProjects.length > 0 && (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              Activity allocation overrun: Activity budgets exceed the project budget on{" "}
+              {overAllocatedProjects
+                .map((p) => {
+                  const actSum = p.activities.reduce((s, a) => s + a.allocatedBudget, 0);
+                  return `${p.code} (${formatNPR(actSum)} allocated vs ${formatNPR(p.allocatedBudget)} budget)`;
+                })
+                .join(", ")}
+              .
+            </span>
+          </div>
+        )}
+
         {hasOverBudget && (
           <div
             role="alert"

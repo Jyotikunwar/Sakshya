@@ -1,7 +1,13 @@
 import { Suspense } from "react";
 import StaffSidebar from "@/components/Staff/StaffSidebar";
 import RoleGuard from "@/components/auth/RoleGuard";
+import { getPortalSidebarState } from "@/app/actions/topbar";
 import { PortalSidebarProvider } from "@/components/shared/PortalSidebarContext";
+
+async function StaffSidebarLoader() {
+  const initialState = await getPortalSidebarState();
+  return <StaffSidebar initialState={initialState} />;
+}
 
 export default function StaffLayout({
   children,
@@ -18,7 +24,7 @@ export default function StaffLayout({
                 <aside className="hidden w-72 shrink-0 bg-slate-900 lg:block" />
               }
             >
-              <StaffSidebar />
+              <StaffSidebarLoader />
             </Suspense>
             <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
               {children}

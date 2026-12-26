@@ -2,7 +2,12 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { pct } from "@/lib/format";
+import {
+  computeProjectProgressInt,
+  computeTargetProgressInt,
+  daysUntilInNepal,
+  selectProjectProgressTargets,
+} from "@/lib/metrics";
 import { getStaffActivities, type StaffTaskStatus } from "./activities";
 import type { ProjectSector } from "@/app/generated/prisma/client";
 
@@ -38,9 +43,14 @@ export type StaffDashboardActivity = {
   targetIndicator: string;
   targetValue: number;
   currentActual: number;
+  pendingActual: number;
+  remaining: number;
   unit: string;
   location: string;
   dueDate: string;
+  daysLeft: number | null;
+  dueLabel: string;
+  correctionNote?: string;
 };
 
 export type StaffDashboardCorrection = {
@@ -134,14 +144,6 @@ function getInitials(name: string): string {
   if (parts.length === 0) return "FS";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function dayStart(d: Date): number {
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-}
-
-function daysUntil(date: Date, now: Date): number {
-  return Math.round((dayStart(date) - dayStart(now)) / 86_400_000);
 }
 
 function dueLabel(daysLeft: number): string {
@@ -241,6 +243,9 @@ export async function getStaffDashboardData(): Promise<StaffDashboardResult> {
                 title: true,
                 unit: true,
                 targetValue: true,
+                weight: true,
+                isMaster: true,
+                deadline: true,
                 updates: {
                   where: { status: "VERIFIED" },
                   select: { actualValue: true },
@@ -268,22 +273,33 @@ export async function getStaffDashboardData(): Promise<StaffDashboardResult> {
       initials: getInitials(displayName),
     };
 
+    const activityEndById = new Map(myActivities.map((a) => [a.id, a.endDate]));
+
     const activities: StaffDashboardActivity[] = activityResult.data.activities.map(
-      (a) => ({
-        id: a.id,
-        code: a.code,
-        title: a.title,
-        projectName: a.projectName,
-        projectManager: a.projectManager,
-        description: a.description,
-        status: a.status,
-        targetIndicator: a.targetIndicator,
-        targetValue: a.targetValue,
-        currentActual: a.currentActual,
-        unit: a.unit,
-        location: a.location,
-        dueDate: a.dueDate,
-      })
+      (a) => {
+        const endDateObj = activityEndById.get(a.id) ?? null;
+        const dLeft = endDateObj ? daysUntilInNepal(endDateObj, now) : null;
+        return {
+          id: a.id,
+          code: a.code,
+          title: a.title,
+          projectName: a.projectName,
+          projectManager: a.projectManager,
+          description: a.description,
+          status: a.status,
+          targetIndicator: a.targetIndicator,
+          targetValue: a.targetValue,
+          currentActual: a.currentActual,
+          pendingActual: a.pendingActual,
+          remaining: a.remaining,
+          unit: a.unit,
+          location: a.location,
+          dueDate: a.dueDate,
+          daysLeft: dLeft,
+          dueLabel: dLeft !== null ? dueLabel(dLeft) : "",
+          correctionNote: a.correctionNote,
+        };
+      }
     );
 
     const counts: StaffDashboardCounts = {
@@ -338,7 +354,7 @@ export async function getStaffDashboardData(): Promise<StaffDashboardResult> {
       .map((a) => {
         const target = a.linkedTarget ?? a.primaryTargets[0];
         const verified = target ? verifiedByTarget.get(target.id) ?? 0 : 0;
-        const daysLeft = daysUntil(a.endDate as Date, now);
+        const daysLeft = daysUntilInNepal(a.endDate as Date, now);
         const status = statusById.get(a.id);
         const isCorrection = status === "Needs Correction";
         const urgency = isCorrection
@@ -391,7 +407,7 @@ export async function getStaffDashboardData(): Promise<StaffDashboardResult> {
           projectManager: correctionSource.projectManager,
           dueDate: correctionSource.dueDate,
           dueLabel: correctionRow?.endDate
-            ? dueLabel(daysUntil(correctionRow.endDate, now))
+            ? dueLabel(daysUntilInNepal(correctionRow.endDate, now))
             : "",
           actionUrl: `/staff/activities?code=${correctionSource.code}&submit=true`,
         }
@@ -405,24 +421,39 @@ export async function getStaffDashboardData(): Promise<StaffDashboardResult> {
       const pmUser = pmMember?.user ?? p.createdBy;
       const myMembership = p.members.find((m) => m.userId === me.id);
 
-      const targets = p.targets.map((t) => {
-        const target = Number(t.targetValue);
+      const targetsWithMeta = p.targets.map((t) => {
+        const targetValue = Number(t.targetValue);
         const actual = t.updates.reduce(
           (sum, u) => sum + Number(u.actualValue),
           0
         );
         return {
           indicator: t.title,
-          target,
+          target: targetValue,
           actual,
           unit: t.unit,
-          progressPercent: pct(actual, target),
+          progressPercent: computeTargetProgressInt(actual, targetValue),
+          weight: Number(t.weight ?? 0),
+          isMaster: Boolean(t.isMaster),
         };
       });
 
-      const ratioSum = targets.reduce(
-        (sum, t) => sum + (t.target > 0 ? Math.min(1, t.actual / t.target) : 0),
-        0
+      const progressTargets = selectProjectProgressTargets(targetsWithMeta).map(
+        (t) => ({
+          weight: t.weight,
+          targetValue: t.target,
+          verifiedActual: t.actual,
+        })
+      );
+
+      const targets: StaffDashboardProjectTarget[] = targetsWithMeta.map(
+        ({ indicator, target, actual, unit, progressPercent }) => ({
+          indicator,
+          target,
+          actual,
+          unit,
+          progressPercent,
+        })
       );
 
       return {
@@ -434,9 +465,7 @@ export async function getStaffDashboardData(): Promise<StaffDashboardResult> {
           p.location ?? p.district ?? `${p.code} coverage area`,
         projectManager: pmUser.name?.trim() || pmUser.email,
         staffRole: myMembership?.role?.trim() || "Field Staff",
-        progress: targets.length
-          ? Math.round((ratioSum / targets.length) * 100)
-          : 0,
+        progress: computeProjectProgressInt(progressTargets),
         startDate: fmtDate(p.startDate),
         endDate: fmtDate(p.endDate),
         targets,

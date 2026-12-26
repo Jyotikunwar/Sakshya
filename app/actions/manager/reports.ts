@@ -11,8 +11,12 @@ import type { Prisma, ReportType } from "@/app/generated/prisma/client";
 import {
   computeBudgetedCostPerUnit,
   computeCostPerResult,
+  computeProjectProgressInt,
+  computeRemainingCash,
   round2,
-} from "@/lib/budget-metrics";
+  selectProjectProgressTargets,
+  summarizeTargetsByUnit,
+} from "@/lib/metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (shared with page.tsx)                                        */
@@ -172,6 +176,16 @@ async function requireManager(): Promise<
 /* Live figures per project                                            */
 /* ------------------------------------------------------------------ */
 
+type ProjectTargetFigure = {
+  id: string;
+  title: string;
+  unit: string;
+  weight: number;
+  isMaster: boolean;
+  targetValue: number;
+  verifiedActual: number;
+};
+
 type ProjectFigures = {
   budget: number;
   allocated: number;
@@ -179,10 +193,10 @@ type ProjectFigures = {
   pendingExpenses: number;
   confirmedFunding: number;
   confirmedFundingCount: number;
+  mainTargetId: string | null;
   targetsTotal: number;
   targetsAchieved: number;
-  targetValue: number;
-  targetActual: number;
+  targets: ProjectTargetFigure[];
   verifiedUpdates: number;
   activitiesTotal: number;
   activitiesCompleted: number;
@@ -197,10 +211,10 @@ const emptyFigures = (): ProjectFigures => ({
   pendingExpenses: 0,
   confirmedFunding: 0,
   confirmedFundingCount: 0,
+  mainTargetId: null,
   targetsTotal: 0,
   targetsAchieved: 0,
-  targetValue: 0,
-  targetActual: 0,
+  targets: [],
   verifiedUpdates: 0,
   activitiesTotal: 0,
   activitiesCompleted: 0,
@@ -213,19 +227,51 @@ function metricsFor(
   f: ProjectFigures
 ): Pick<GeneratedReport, "metrics" | "breakdownItems" | "complianceItems"> {
   const remaining = round2(f.allocated - f.approvedExpenses);
-  const utilization = f.allocated > 0 ? Math.round((f.approvedExpenses / f.allocated) * 100) : 0;
-  const achievement =
-    f.targetValue > 0 ? Math.round((f.targetActual / f.targetValue) * 100) : 0;
-  const actualCostPerUnit = computeCostPerResult(f.approvedExpenses, f.targetActual);
-  const budgetedCostPerUnit = computeBudgetedCostPerUnit(f.budget, f.targetValue);
+  const remainingCash = computeRemainingCash(
+    f.confirmedFunding,
+    f.approvedExpenses
+  );
+  const utilization =
+    f.allocated > 0 ? Math.round((f.approvedExpenses / f.allocated) * 100) : 0;
+
+  const progressTargets = selectProjectProgressTargets(f.targets);
+  const achievement = computeProjectProgressInt(progressTargets);
+
+  const mainTarget =
+    (f.mainTargetId
+      ? f.targets.find((t) => t.id === f.mainTargetId)
+      : undefined) ?? null;
+
+  const unitSummary = summarizeTargetsByUnit(
+    f.targets.map((t) => ({
+      unit: t.unit,
+      target: t.targetValue,
+      actual: t.verifiedActual,
+    }))
+  );
+
+  // Never sum mismatched units (e.g. "Units" + "Students"). Use the project's
+  // main target if set, or aggregate only when all targets share one unit.
+  const costTargetVal = mainTarget
+    ? mainTarget.targetValue
+    : unitSummary.singleUnitTotals?.target ?? 0;
+  const costActualVal = mainTarget
+    ? mainTarget.verifiedActual
+    : unitSummary.singleUnitTotals?.actual ?? 0;
+  const costUnitNote = unitSummary.hasMixedUnits && !mainTarget
+    ? "Multiple target units"
+    : "Verified results only";
+
+  const actualCostPerUnit = computeCostPerResult(f.approvedExpenses, costActualVal);
+  const budgetedCostPerUnit = computeBudgetedCostPerUnit(f.budget, costTargetVal);
 
   if (category === "Financial & Expense") {
     return {
       metrics: [
-        { label: "Allocated Budget", value: nprFmt(f.allocated), note: "From confirmed funding" },
+        { label: "Confirmed Funding", value: nprFmt(f.confirmedFunding), note: `Remaining cash: ${nprFmt(remainingCash)}` },
         { label: "Approved Expenses", value: nprFmt(f.approvedExpenses), note: "Bills & shared costs approved" },
-        { label: "Actual Cost / Unit", value: actualCostPerUnit !== null ? nprFmt(actualCostPerUnit) : "N/A", note: budgetedCostPerUnit !== null ? `Budgeted: ${nprFmt(budgetedCostPerUnit)}` : "Verified results only" },
-        { label: "Remaining Balance", value: nprFmt(remaining), note: `${utilization}% utilized` },
+        { label: "Actual Cost / Unit", value: actualCostPerUnit !== null ? nprFmt(actualCostPerUnit) : "N/A", note: budgetedCostPerUnit !== null ? `Budgeted: ${nprFmt(budgetedCostPerUnit)}` : costUnitNote },
+        { label: "Remaining Cash", value: nprFmt(remainingCash), note: `Budget left: ${nprFmt(remaining)} (${utilization}% used)` },
       ],
       breakdownItems: [
         {
@@ -236,9 +282,9 @@ function metricsFor(
         },
         {
           item: "Approved expenses (incl. shared)",
-          budget: nprFmt(f.allocated),
+          budget: nprFmt(f.confirmedFunding),
           actual: nprFmt(f.approvedExpenses),
-          status: "Verified with bills",
+          status: `Remaining cash: ${nprFmt(remainingCash)}`,
         },
         {
           item: "Expenses waiting for review",
@@ -251,20 +297,35 @@ function metricsFor(
   }
 
   if (category === "Monitoring & Evaluation (M&E)") {
+    const targetBreakdown: NonNullable<GeneratedReport["breakdownItems"]> =
+      f.targets.length > 0
+        ? f.targets.map((t) => ({
+            item: `${t.title} (${t.unit})`,
+            budget: `${t.targetValue.toLocaleString()} ${t.unit}`,
+            actual: `${t.verifiedActual.toLocaleString()} ${t.unit}`,
+            status:
+              t.targetValue > 0 && t.verifiedActual >= t.targetValue
+                ? "Target met"
+                : "In progress",
+          }))
+        : [
+            {
+              item: "Targets",
+              budget: "0",
+              actual: "0",
+              status: "No targets",
+            },
+          ];
+
     return {
       metrics: [
-        { label: "Target Achievement", value: `${achievement}%`, note: "Verified actual ÷ target" },
+        { label: "Project Progress", value: `${achievement}%`, note: "Weighted verified progress" },
         { label: "Targets Achieved", value: `${f.targetsAchieved} / ${f.targetsTotal}`, note: "Active project targets" },
-        { label: "Cost per Result", value: actualCostPerUnit !== null ? nprFmt(actualCostPerUnit) : "N/A", note: budgetedCostPerUnit !== null ? `Budgeted: ${nprFmt(budgetedCostPerUnit)}` : "Approved spend ÷ verified" },
+        { label: "Cost per Result", value: actualCostPerUnit !== null ? nprFmt(actualCostPerUnit) : "N/A", note: budgetedCostPerUnit !== null ? `Budgeted: ${nprFmt(budgetedCostPerUnit)}` : costUnitNote },
         { label: "Verified Field Updates", value: String(f.verifiedUpdates), note: `${f.activitiesInProgress} activities running` },
       ],
       breakdownItems: [
-        {
-          item: "Target value",
-          budget: String(f.targetValue),
-          actual: String(f.targetActual),
-          status: f.targetValue > 0 && f.targetActual >= f.targetValue ? "Target met" : "In progress",
-        },
+        ...targetBreakdown,
         {
           item: "Activities completed",
           budget: String(f.activitiesTotal),
@@ -279,14 +340,14 @@ function metricsFor(
     return {
       metrics: [
         { label: "Confirmed Funding", value: nprFmt(f.confirmedFunding), note: "Confirmed by donors" },
-        { label: "Confirmed Entries", value: String(f.confirmedFundingCount), note: "Donor signed off" },
+        { label: "Remaining Cash", value: nprFmt(remainingCash), note: "Confirmed − approved expenses" },
         { label: "Budget Utilization", value: `${utilization}%`, note: "Approved ÷ allocated" },
         { label: "Verified Updates", value: String(f.verifiedUpdates), note: "Evidence confirmed" },
       ],
       complianceItems: [
         { label: "Donor confirmed the funding records of this project", verified: f.confirmedFundingCount > 0 },
         { label: "Approved expenses stay inside the allocated budget", verified: f.approvedExpenses <= f.allocated },
-        { label: "Field targets have verified progress", verified: f.targetActual > 0 },
+        { label: "Field targets have verified progress", verified: f.targets.some((t) => t.verifiedActual > 0) },
         { label: "Activities have been completed and confirmed", verified: f.activitiesCompleted > 0 },
       ],
     };
@@ -349,6 +410,7 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
             code: true,
             budget: true,
             allocatedBudget: true,
+            mainTargetId: true,
             startDate: true,
             endDate: true,
           },
@@ -377,7 +439,12 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
         prisma.target.findMany({
           where: { project: scope, status: { not: "CANCELLED" } },
           select: {
+            id: true,
             projectId: true,
+            title: true,
+            unit: true,
+            weight: true,
+            isMaster: true,
             targetValue: true,
             status: true,
             updates: {
@@ -402,6 +469,7 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
       const f = figuresFor(p.id);
       f.budget = Number(p.budget);
       f.allocated = Number(p.allocatedBudget);
+      f.mainTargetId = p.mainTargetId;
     }
 
     for (const row of fundingRows) {
@@ -432,11 +500,25 @@ export async function getManagerReports(): Promise<ReportsResult<ManagerReportsD
 
     for (const t of targetRows) {
       const f = figuresFor(t.projectId);
+      const verifiedActual = t.updates.reduce(
+        (sum, u) => sum + Number(u.actualValue),
+        0
+      );
+      const targetValue = Number(t.targetValue);
       f.targetsTotal += 1;
-      if (t.status === "ACHIEVED") f.targetsAchieved += 1;
-      f.targetValue += Number(t.targetValue);
+      if (t.status === "ACHIEVED" || (targetValue > 0 && verifiedActual >= targetValue)) {
+        f.targetsAchieved += 1;
+      }
       f.verifiedUpdates += t.updates.length;
-      for (const u of t.updates) f.targetActual += Number(u.actualValue);
+      f.targets.push({
+        id: t.id,
+        title: t.title,
+        unit: t.unit,
+        weight: t.weight,
+        isMaster: t.isMaster,
+        targetValue,
+        verifiedActual,
+      });
     }
 
     const reports: GeneratedReport[] = reportRows.map((r) => {

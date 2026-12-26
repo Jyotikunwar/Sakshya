@@ -1,8 +1,24 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { ArrowLeft } from "lucide-react";
 import { getManagerProjectDetail } from "@/app/actions/manager/project";
 import ProjectDetailsClient from "./ProjectDetailClient";
+
+export async function generateMetadata(
+  props: PageProps<"/manager/projects/[id]">
+): Promise<Metadata> {
+  await connection();
+  const { id } = await props.params;
+  const result = await getManagerProjectDetail(id);
+  if (!result.ok) {
+    return { title: "Project Not Found" };
+  }
+  return {
+    title: `${result.data.project.code} · ${result.data.project.name}`,
+  };
+}
 
 export default async function ProjectDetailsPage(
   props: PageProps<"/manager/projects/[id]">
@@ -29,6 +45,11 @@ export default async function ProjectDetailsPage(
         </div>
       </main>
     );
+  }
+
+  const canonicalCode = result.data.project.code;
+  if (canonicalCode && id !== canonicalCode) {
+    redirect(`/manager/projects/${encodeURIComponent(canonicalCode)}`);
   }
 
   return (

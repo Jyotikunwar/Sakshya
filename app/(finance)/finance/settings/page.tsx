@@ -268,7 +268,7 @@ export default function FinanceManagerSettingsPage() {
               {profile.fullName || "Finance User"}
             </h2>
             <p className="text-sm text-slate-500">
-              {organization?.assignedRole ?? "Finance Manager"}
+              {organization?.assignedRole ?? "Finance Officer"}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 font-medium text-green-700">
@@ -622,7 +622,7 @@ export default function FinanceManagerSettingsPage() {
         </section>
 
         <p className="pb-4 text-center text-xs text-slate-400">
-          SAKSHYA Finance Manager Portal · Account Settings
+          {`SAKSHYA ${organization?.assignedRole ?? "Finance Officer"} Portal · Account Settings`}
         </p>
       </div>
     </main>

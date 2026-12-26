@@ -81,6 +81,8 @@ export type FinanceExpense = {
   recordedBy: string;
   claimedById?: string;
   claimedBy?: string;
+  isReimbursementPaid: boolean;
+  reimbursementPaidAt?: string;
   date: string; // yyyy-mm-dd
   status: FinanceExpenseStatus;
   reviewedBy?: string;
@@ -443,6 +445,10 @@ export async function getFinanceExpensesData(): Promise<
         recordedBy: recorder,
         claimedById: e.claimedBy?.id ?? undefined,
         claimedBy: e.claimedBy ? e.claimedBy.name ?? e.claimedBy.email : undefined,
+        isReimbursementPaid: Boolean(e.isReimbursementPaid),
+        reimbursementPaidAt: e.reimbursementPaidAt
+          ? isoDay(e.reimbursementPaidAt)
+          : undefined,
         date: isoDay(e.expenseDate),
         status: uiStatus,
         reviewedBy: e.reviewedBy ? e.reviewedBy.name ?? e.reviewedBy.email : undefined,
@@ -554,7 +560,7 @@ export async function getFinanceExpensesData(): Promise<
 
     const projects: FinanceProjectOption[] = projectRows.map((p) => {
       const m = computeBudgetMetrics({
-        allocatedBudget: Number(p.allocatedBudget),
+        allocatedBudget: Number(p.budget),
         approvedExpenses: projectApproved.get(p.id) ?? 0,
         pendingExpenses: projectPending.get(p.id) ?? 0,
       });
@@ -583,14 +589,14 @@ export async function getFinanceExpensesData(): Promise<
         organization: { status: "APPROVED" },
         status: { not: "CANCELLED" },
       },
-      select: { budget: true, allocatedBudget: true },
+      select: { budget: true },
     });
 
     const fundingOverview = computeFundingOverview({
       totalConfirmedFunding: Number(orgFundingRows._sum.amount ?? 0),
       projects: orgProjectsAll.map((p) => ({
         plannedBudget: Number(p.budget),
-        allocatedBudget: Number(p.allocatedBudget),
+        allocatedBudget: Number(p.budget),
       })),
       expenses: expenses.map((e) => ({ status: e.status, amount: e.amount })),
       sharedCosts: sharedCostRows.map((s) => ({
@@ -746,6 +752,26 @@ export async function createFinanceExpense(
         return { ok: false, error: "Claiming staff member was not found in your organization." };
       }
       resolvedClaimedById = claimUser.id;
+    }
+
+    const dupBill = await prisma.expense.findFirst({
+      where: {
+        project: { organizationId: me.organizationId },
+        status: { not: "WITHDRAWN" },
+        amount: { gt: 0 },
+        payee: { equals: payee, mode: "insensitive" },
+        invoiceRef: { equals: invoiceRef, mode: "insensitive" },
+        ...(resubmittedFromCode
+          ? { referenceNo: { not: resubmittedFromCode } }
+          : {}),
+      },
+      select: { referenceNo: true, payee: true, invoiceRef: true },
+    });
+    if (dupBill) {
+      return {
+        ok: false,
+        error: `Duplicate bill: "${dupBill.payee ?? payee}" already has invoice "${dupBill.invoiceRef ?? invoiceRef}" (${dupBill.referenceNo}).`,
+      };
     }
 
     if (billFile) {
@@ -993,6 +1019,24 @@ export async function updateFinanceExpense(
       resolvedClaimedById = claimUser.id;
     }
 
+    const dupBill = await prisma.expense.findFirst({
+      where: {
+        id: { not: existing.id },
+        project: { organizationId: me.organizationId },
+        status: { not: "WITHDRAWN" },
+        amount: { gt: 0 },
+        payee: { equals: payee, mode: "insensitive" },
+        invoiceRef: { equals: invoiceRef, mode: "insensitive" },
+      },
+      select: { referenceNo: true, payee: true, invoiceRef: true },
+    });
+    if (dupBill) {
+      return {
+        ok: false,
+        error: `Duplicate bill: "${dupBill.payee ?? payee}" already has invoice "${dupBill.invoiceRef ?? invoiceRef}" (${dupBill.referenceNo}).`,
+      };
+    }
+
     if (billFile) {
       const uploaded = await uploadBillFile(billFile, projectId);
       newUploadedUrl = uploaded.url;
@@ -1232,6 +1276,97 @@ export async function requestExpenseCorrection(
     return { ok: true, data: out };
   } catch (e) {
     console.error("requestExpenseCorrection", e);
+    return { ok: false, error: errMsg(e) };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Mark Reimbursement Paid                                             */
+/* ------------------------------------------------------------------ */
+
+export async function markReimbursementPaid(
+  expenseId: string
+): Promise<ActionResult<{ code: string }>> {
+  try {
+    const me = await requireFinanceUser();
+    if (!me) {
+      return { ok: false, error: "You must be signed in as a Finance Officer." };
+    }
+
+    const out = await prisma.$transaction(async (tx) => {
+      const exp = await tx.expense.findFirst({
+        where: {
+          id: expenseId,
+          project: { organizationId: me.organizationId },
+        },
+        select: {
+          id: true,
+          referenceNo: true,
+          title: true,
+          amount: true,
+          status: true,
+          claimedById: true,
+          isReimbursementPaid: true,
+        },
+      });
+      if (!exp) throw new ActionError("Expense not found.");
+      if (!exp.claimedById) {
+        throw new ActionError("Only staff reimbursements can be marked as paid.");
+      }
+      if (exp.status !== "APPROVED" || Number(exp.amount) <= 0) {
+        throw new ActionError("Reimbursement can be marked paid only after PM approval.");
+      }
+      if (exp.isReimbursementPaid) {
+        throw new ActionError("This reimbursement is already marked as paid.");
+      }
+
+      const now = new Date();
+      const updated = await tx.expense.updateMany({
+        where: { id: exp.id, status: "APPROVED", isReimbursementPaid: false },
+        data: {
+          isReimbursementPaid: true,
+          reimbursementPaidAt: now,
+          reimbursementPaidById: me.id,
+        },
+      });
+      if (updated.count !== 1) {
+        throw new ActionError("This reimbursement was already updated.");
+      }
+
+      await tx.notification.create({
+        data: {
+          userId: exp.claimedById,
+          title: "Reimbursement paid",
+          message: `Your reimbursement claim for ${exp.referenceNo} (${exp.title}, ${npr(
+            Number(exp.amount)
+          )}) has been paid.`,
+          type: "EXPENSE",
+          link: "/staff/dashboard",
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: me.id,
+          action: "MARK_REIMBURSEMENT_PAID",
+          module: "EXPENSE",
+          recordId: exp.id,
+          details: JSON.stringify({
+            code: exp.referenceNo,
+            claimedById: exp.claimedById,
+            amount: Number(exp.amount),
+            paidAt: now.toISOString(),
+          }),
+        },
+      });
+
+      return { code: exp.referenceNo };
+    });
+
+    revalidateFinanceFlowPaths();
+    return { ok: true, data: out };
+  } catch (e) {
+    console.error("markReimbursementPaid", e);
     return { ok: false, error: errMsg(e) };
   }
 }
