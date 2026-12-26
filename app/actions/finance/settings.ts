@@ -116,9 +116,12 @@ export async function getFinanceSettings(): Promise<
           settings: {
             select: {
               emailProjectCompleted: true,
-              emailMonthlySummary: true,
+              emailSharedCostUpdates: true,
               emailFundingConfirmation: true,
               emailDisputedFunding: true,
+              emailOverspendingAlerts: true,
+              emailReportReminders: true,
+              emailMonthlySummary: true,
             },
           },
         },
@@ -148,18 +151,16 @@ export async function getFinanceSettings(): Promise<
         },
         notifications: {
           expenseUpdates: row.settings?.emailProjectCompleted ?? true,
-          sharedCostUpdates: row.settings?.emailMonthlySummary ?? true,
+          sharedCostUpdates: row.settings?.emailSharedCostUpdates ?? true,
           fundingUpdates: row.settings?.emailFundingConfirmation ?? true,
           budgetAlerts: row.settings?.emailDisputedFunding ?? true,
-          // The UserSettings table has no columns for these three yet.
-          overspendingAlerts: true,
-          reportReminders: true,
-          monthlySummary: false,
+          overspendingAlerts: row.settings?.emailOverspendingAlerts ?? true,
+          reportReminders: row.settings?.emailReportReminders ?? true,
+          monthlySummary: row.settings?.emailMonthlySummary ?? false,
         },
         organization: {
           organizationName: row.organization?.name ?? "",
-          organizationId:
-            row.organization?.registrationNo ?? me.organizationId,
+          organizationId: me.organizationId,
           assignedRole: roleLabel(me.role),
           accessLevel: isManager
             ? "Financial Management"
@@ -260,9 +261,12 @@ export async function updateFinanceNotifications(
 
     const values = {
       emailProjectCompleted: Boolean(input.expenseUpdates),
-      emailMonthlySummary: Boolean(input.sharedCostUpdates),
+      emailSharedCostUpdates: Boolean(input.sharedCostUpdates),
       emailFundingConfirmation: Boolean(input.fundingUpdates),
       emailDisputedFunding: Boolean(input.budgetAlerts),
+      emailOverspendingAlerts: Boolean(input.overspendingAlerts),
+      emailReportReminders: Boolean(input.reportReminders),
+      emailMonthlySummary: Boolean(input.monthlySummary),
     };
 
     await prisma.$transaction(async (tx) => {

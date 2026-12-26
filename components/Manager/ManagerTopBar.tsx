@@ -4,38 +4,23 @@ import {
   getMyTopBarState,
   markAllMyNotificationsReadAction,
   markMyNotificationReadAction,
+  type TopBarSearchItem,
+  type TopBarUser,
 } from "@/app/actions/topbar";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { Search, X, Bell, ChevronDown, LogOut, ArrowRight, Settings } from "lucide-react";
 import { logoutAction } from "@/lib/auth-actions";
 import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
-
-const SETTINGS_STORAGE_KEY = "sakshya_user_settings_v1";
-
-function subscribeSettings(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
-}
-
-function getSettingsSnapshot(): string | null {
-  try {
-    return window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function getSettingsServerSnapshot(): string | null {
-  return null;
-}
 
 export type ManagerNotice = {
   id: string;
   text: string;
   time: string;
   read: boolean;
+  link?: string | null;
   type?: "approval" | "activity" | "budget";
 };
 
@@ -60,40 +45,27 @@ export default function ManagerTopBar({
   showSearch = true,
   searchPlaceholder = "Search projects, activities, expenses...",
   onSearch,
-  managerName = "Project Manager",
-  managerRole = "Project Manager",
-  managerInitials = "PM",
+  managerName,
+  managerRole,
+  managerInitials,
   managerAvatarUrl,
   notices: propNotices,
   onMarkAllRead,
   onLogout,
 }: ManagerTopBarProps) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [internalNotices, setInternalNotices] = useState<ManagerNotice[]>([]);
+  const [dbUser, setDbUser] = useState<TopBarUser | null>(null);
+  const [dbSearchItems, setDbSearchItems] = useState<TopBarSearchItem[]>([]);
   const [openNotifications, setOpenNotifications] = useState(false);
   const [openUserMenu, setOpenUserMenu] = useState(false);
 
-  const rawSettings = useSyncExternalStore(
-    subscribeSettings,
-    getSettingsSnapshot,
-    getSettingsServerSnapshot
-  );
-
-  let storedSettings: { name?: string; designation?: string; avatarUrl?: string } = {};
-  if (rawSettings) {
-    try {
-      storedSettings = JSON.parse(rawSettings) as typeof storedSettings;
-    } catch {
-      storedSettings = {};
-    }
-  }
-
-  const activeName =
-    managerName !== "Project Manager" ? managerName : storedSettings.name || managerName;
-  const activeRole =
-    managerRole !== "Project Manager" ? managerRole : storedSettings.designation || managerRole;
+  const activeName = managerName?.trim() || dbUser?.name || "Project Manager";
+  const activeRole = managerRole?.trim() || dbUser?.roleLabel || "Project Manager";
+  const activeInitials = managerInitials?.trim() || dbUser?.initials || "PM";
   const activeAvatar =
-    managerAvatarUrl !== undefined ? managerAvatarUrl : storedSettings.avatarUrl;
+    managerAvatarUrl !== undefined ? managerAvatarUrl : dbUser?.avatarUrl ?? undefined;
 
   const notices = propNotices ?? internalNotices;
 
@@ -115,22 +87,37 @@ export default function ManagerTopBar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const [dbNoticesLoaded, setDbNoticesLoaded] = useState(false);
   const [openSearchDropdown, setOpenSearchDropdown] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (propNotices || dbNoticesLoaded) return;
     let active = true;
     void getMyTopBarState().then((res) => {
       if (!active || !res) return;
-      setDbNoticesLoaded(true);
-      setInternalNotices(res.notices.map((n) => ({ id: n.id, text: n.text, time: n.time, read: n.read })));
+      setDbUser(res.user);
+      setDbSearchItems(res.searchItems ?? []);
+      if (!propNotices) {
+        setInternalNotices(
+          res.notices.map((n) => ({
+            id: n.id,
+            text: n.text,
+            time: n.time,
+            read: n.read,
+            link: n.link,
+            type:
+              n.type === "budget"
+                ? "budget"
+                : n.type === "activity"
+                  ? "activity"
+                  : "approval",
+          }))
+        );
+      }
     });
     return () => {
       active = false;
     };
-  }, [propNotices, dbNoticesLoaded]);
+  }, [propNotices]);
 
   useEffect(() => {
     function handleSearchOutside(e: MouseEvent) {
@@ -161,8 +148,8 @@ export default function ManagerTopBar({
 
   const q = search.trim().toLowerCase();
   const matchingManagerPages = q
-    ? managerPages.filter(
-        (p) => p.label.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q)
+    ? [...dbSearchItems, ...managerPages].filter(
+        (p) => p.label.toLowerCase().includes(q) || (p.sub && p.sub.toLowerCase().includes(q))
       )
     : [];
 
@@ -181,10 +168,17 @@ export default function ManagerTopBar({
     }
   }
 
-  function handleNoticeClick(id: string, read: boolean) {
-    if (propNotices || read) return;
-    setInternalNotices((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    void markMyNotificationReadAction(id);
+  function handleNoticeClick(n: ManagerNotice) {
+    if (!propNotices && !n.read) {
+      setInternalNotices((prev) =>
+        prev.map((item) => (item.id === n.id ? { ...item, read: true } : item))
+      );
+      void markMyNotificationReadAction(n.id);
+    }
+    if (n.link && n.link.startsWith("/")) {
+      setOpenNotifications(false);
+      router.push(n.link);
+    }
   }
 
   function handleLogout() {
@@ -325,7 +319,7 @@ export default function ManagerTopBar({
                   notices.map((n) => (
                     <li
                       key={n.id}
-                      onClick={() => handleNoticeClick(n.id, n.read)}
+                      onClick={() => handleNoticeClick(n)}
                       className={`flex cursor-pointer gap-3 px-4 py-3 text-xs transition-colors hover:bg-slate-50 ${
                         n.read ? "bg-white text-slate-600" : "bg-blue-50/40 text-slate-900 font-medium"
                       }`}
@@ -382,7 +376,7 @@ export default function ManagerTopBar({
                 />
               ) : (
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-slate-900 text-xs font-bold text-white shadow-xs">
-                  {activeName ? activeName.charAt(0) : managerInitials}
+                  {activeInitials}
                 </span>
               )}
               {/* Green active dot */}
@@ -410,8 +404,14 @@ export default function ManagerTopBar({
           {openUserMenu && (
             <div className="absolute right-0 top-12 z-50 w-52 overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xl ring-1 ring-black/5">
               <div className="border-b border-slate-100 px-3 py-2">
-                <p className="text-xs font-bold text-slate-900">{activeName}</p>
-                <p className="text-[10px] text-slate-400">{activeRole}</p>
+                <p className="truncate text-xs font-bold text-slate-900">{activeName}</p>
+                {dbUser?.email && (
+                  <p className="truncate text-[10px] text-slate-500">{dbUser.email}</p>
+                )}
+                <p className="mt-0.5 text-[10px] text-blue-600 font-medium">
+                  {activeRole}
+                  {dbUser?.organizationName ? ` · ${dbUser.organizationName}` : ""}
+                </p>
               </div>
               <div className="py-1">
                 <Link

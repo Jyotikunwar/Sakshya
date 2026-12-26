@@ -26,8 +26,10 @@ import {
   X,
   Loader2,
   ExternalLink,
+  Upload,
 } from "lucide-react";
 import {
+  attachDonorFundingProof,
   confirmFunding,
   disputeFunding,
   getMyFundings,
@@ -173,19 +175,37 @@ function ReviewModal({
   onClose,
   onConfirm,
   onDispute,
+  onAttachProof,
 }: {
   funding: DonorFunding;
   today: string;
   pending: boolean;
   actionError: string;
   onClose: () => void;
-  onConfirm: () => void;
-  onDispute: (comment: string) => void;
+  onConfirm: (proofFile?: File | null) => void;
+  onDispute: (comment: string, proofFile?: File | null) => void;
+  onAttachProof: (proofFile: File) => void;
 }) {
   const [stage, setStage] = useState<Stage>("idle");
   const [comment, setComment] = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [localFileErr, setLocalFileErr] = useState("");
   const st = statusStyles[f.status];
   const waiting = Math.max(daysBetween(f.date, today), 0);
+
+  function pickProof(file: File | null) {
+    if (!file) return;
+    if (!/\.(pdf|jpe?g|png|webp)$/i.test(file.name)) {
+      setLocalFileErr("Use a PDF, JPG, PNG, or WebP file.");
+      return;
+    }
+    if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+      setLocalFileErr("File size must be under 5 MB.");
+      return;
+    }
+    setLocalFileErr("");
+    setProofFile(file);
+  }
 
   return (
     <Modal
@@ -247,35 +267,93 @@ function ReviewModal({
           )}
         </dl>
 
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-              <FileText className="h-4 w-4" />
-            </span>
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-xs font-bold text-slate-900">
-                {f.proof ? f.proof.name : "No payment proof attached"}
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+                <FileText className="h-4 w-4" />
               </span>
-              <span className="text-[11px] text-slate-400">
-                {f.proof
-                  ? `Proof attached by the organization · ${f.proof.type}`
-                  : "The organization did not attach a file for this entry."}
-              </span>
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-xs font-bold text-slate-900">
+                  {proofFile ? proofFile.name : f.proof ? f.proof.name : "No payment proof attached"}
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {proofFile
+                    ? "Selected file ready to upload"
+                    : f.proof
+                    ? `Payment proof · ${f.proof.type}`
+                    : "You or the organization can attach a bank transfer slip / receipt."}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isSafeProofUrl(f.proof?.url) && (
+                <a
+                  href={f.proof.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-50"
+                >
+                  <span>Open</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              {f.status === "Pending" && (
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                  <Upload className="h-3 w-3" />
+                  <span>{f.proof ? "Replace" : "Attach proof"}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      pickProof(e.target.files?.[0] ?? null);
+                      e.target.value = "";
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              )}
             </div>
           </div>
 
-          {isSafeProofUrl(f.proof?.url) && (
-            <a
-              href={f.proof.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-50"
-            >
-              <span>Open</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
+          {localFileErr && (
+            <p className="text-[11px] font-semibold text-rose-600">{localFileErr}</p>
+          )}
+
+          {f.status === "Pending" && proofFile && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-blue-50/70 px-3 py-2 text-[11px] text-blue-900">
+              <span className="truncate">Selected: {proofFile.name}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => onAttachProof(proofFile)}
+                  className="cursor-pointer rounded-md bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  {pending ? "Uploading..." : "Save proof only"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProofFile(null)}
+                  className="cursor-pointer text-slate-600 hover:text-slate-900"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
           )}
         </div>
+
+        {f.managerReply && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-900">
+            <p className="font-bold uppercase tracking-wide text-[10px] text-blue-700">
+              Manager&apos;s Clarification / Response
+              {f.managerRepliedAt ? ` · ${formatDate(f.managerRepliedAt)}` : ""}
+            </p>
+            <p className="mt-1">{f.managerReply}</p>
+          </div>
+        )}
 
         {actionError && (
           <div
@@ -352,7 +430,7 @@ function ReviewModal({
                   <button
                     type="button"
                     disabled={pending}
-                    onClick={onConfirm}
+                    onClick={() => onConfirm(proofFile)}
                     className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-60"
                   >
                     {pending ? (
@@ -392,7 +470,7 @@ function ReviewModal({
                   <button
                     type="button"
                     disabled={pending || comment.trim() === ""}
-                    onClick={() => onDispute(comment.trim())}
+                    onClick={() => onDispute(comment.trim(), proofFile)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {pending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -428,9 +506,13 @@ function ReviewModal({
 export default function DonorConfirmationsClient({
   initialFunding,
   today,
+  donorName,
+  organizationName,
 }: {
   initialFunding: DonorFunding[];
   today: string;
+  donorName?: string;
+  organizationName?: string;
 }) {
   const router = useRouter();
   const statusFilterId = useId();
@@ -470,11 +552,19 @@ export default function DonorConfirmationsClient({
   const viewing = funding.find((f) => f.id === viewingId) ?? null;
   const isDefaultFilters = statusFilter === "All" && projectFilter === "All";
 
-  function handleConfirm(id: string) {
+  function handleConfirm(id: string, proofFile?: File | null) {
     if (isPending) return;
     setActionError("");
     startTransition(async () => {
-      const res = await confirmFunding(id);
+      let res;
+      if (proofFile) {
+        const fd = new FormData();
+        fd.append("id", id);
+        fd.append("proofFile", proofFile);
+        res = await confirmFunding(fd);
+      } else {
+        res = await confirmFunding(id);
+      }
       if (!res.ok) {
         setActionError(res.error);
         const refreshed = await getMyFundings().catch(() => null);
@@ -486,15 +576,41 @@ export default function DonorConfirmationsClient({
     });
   }
 
-  function handleDispute(id: string, comment: string) {
+  function handleDispute(id: string, comment: string, proofFile?: File | null) {
     if (isPending) return;
     setActionError("");
     startTransition(async () => {
-      const res = await disputeFunding(id, comment);
+      let res;
+      if (proofFile) {
+        const fd = new FormData();
+        fd.append("id", id);
+        fd.append("comment", comment);
+        fd.append("proofFile", proofFile);
+        res = await disputeFunding(fd);
+      } else {
+        res = await disputeFunding(id, comment);
+      }
       if (!res.ok) {
         setActionError(res.error);
         const refreshed = await getMyFundings().catch(() => null);
         if (refreshed) setFunding(refreshed);
+        return;
+      }
+      setFunding(res.data);
+      router.refresh();
+    });
+  }
+
+  function handleAttachProof(id: string, proofFile: File) {
+    if (isPending) return;
+    setActionError("");
+    startTransition(async () => {
+      const fd = new FormData();
+      fd.append("id", id);
+      fd.append("proofFile", proofFile);
+      const res = await attachDonorFundingProof(fd);
+      if (!res.ok) {
+        setActionError(res.error);
         return;
       }
       setFunding(res.data);
@@ -507,6 +623,8 @@ export default function DonorConfirmationsClient({
       <PageHeader
         title="Funding Confirmations"
         subtitle="Check the funding the Project Manager recorded for you, then confirm it or dispute it. You cannot create or edit funding."
+        userName={donorName}
+        organizationName={organizationName}
       />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
@@ -660,7 +778,10 @@ export default function DonorConfirmationsClient({
                             <span className="font-semibold text-slate-900">{f.projectName}</span>
                             <span className="text-[11px] text-slate-500">
                               <span className="font-mono font-semibold text-blue-600">{f.code}</span> ·{" "}
-                              {f.label} · {f.reference}
+                              {f.label} ·{" "}
+                              {f.reference && f.reference !== f.code
+                                ? f.reference
+                                : f.paymentMethod}
                             </span>
                           </div>
                         </td>
@@ -740,8 +861,9 @@ export default function DonorConfirmationsClient({
           pending={isPending}
           actionError={actionError}
           onClose={() => setViewingId(null)}
-          onConfirm={() => handleConfirm(viewing.id)}
-          onDispute={(comment) => handleDispute(viewing.id, comment)}
+          onConfirm={(proofFile) => handleConfirm(viewing.id, proofFile)}
+          onDispute={(comment, proofFile) => handleDispute(viewing.id, comment, proofFile)}
+          onAttachProof={(proofFile) => handleAttachProof(viewing.id, proofFile)}
         />
       )}
     </>

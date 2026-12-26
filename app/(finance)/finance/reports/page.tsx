@@ -9,21 +9,19 @@ import { npr as formatNPR } from "@/lib/format";
 import {
   FileBarChart,
   Wallet,
-  CheckCircle2,
   Receipt,
   TrendingUp,
   Download,
+  Printer,
   Search,
-  CalendarDays,
   Filter,
   FileText,
-  ArrowUpRight,
-  Loader2,
   AlertCircle,
 } from "lucide-react";
 import {
   getFinanceReportsData,
   type FinanceReportExpense,
+  type FinanceReportFunding,
   type FinanceReportProject,
   type FinanceReportSharedCost,
 } from "@/app/actions/finance/reports";
@@ -53,6 +51,7 @@ function formatDate(date: string) {
 
 export default function FinancialReportsPage() {
   const [projects, setProjects] = useState<FinanceReportProject[]>([]);
+  const [fundingRecords, setFundingRecords] = useState<FinanceReportFunding[]>([]);
   const [expenses, setExpenses] = useState<FinanceReportExpense[]>([]);
   const [sharedCostRecords, setSharedCostRecords] = useState<
     FinanceReportSharedCost[]
@@ -71,30 +70,95 @@ export default function FinancialReportsPage() {
 
   useEffect(() => {
     let active = true;
-    getFinanceReportsData().then((result) => {
-      if (!active) return;
-      if (result.ok) {
-        setProjects(result.data.projects);
-        setExpenses(result.data.expenses);
-        setSharedCostRecords(result.data.sharedCosts);
-        setLoadError(null);
-      } else {
-        setLoadError(result.error);
-      }
-      setLoading(false);
-    });
+    getFinanceReportsData()
+      .then((result) => {
+        if (!active) return;
+        if (result.ok) {
+          setProjects(result.data.projects);
+          setFundingRecords(result.data.fundingRecords);
+          setExpenses(result.data.expenses);
+          setSharedCostRecords(result.data.sharedCosts);
+          setLoadError(null);
+        } else {
+          setLoadError(result.error);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError("Could not load financial reports. Please refresh.");
+        setLoading(false);
+      });
     return () => {
       active = false;
     };
   }, []);
 
   const filteredProjects = useMemo(() => {
-    return projects.filter(
-      (project) =>
-        projectFilter === "All Projects" ||
-        project.name === projectFilter
-    );
-  }, [projects, projectFilter]);
+    const hasDateFilter = Boolean(startDate || endDate);
+    const matchesSearch = (name: string) =>
+      !search.trim() || name.toLowerCase().includes(search.toLowerCase());
+
+    return projects
+      .filter(
+        (project) =>
+          (projectFilter === "All Projects" || project.name === projectFilter) &&
+          matchesSearch(project.name)
+      )
+      .map((project) => {
+        if (!hasDateFilter) return project;
+
+        const matchingFunds = fundingRecords.filter(
+          (f) =>
+            f.project === project.name &&
+            (!startDate || f.date >= startDate) &&
+            (!endDate || f.date <= endDate)
+        );
+        const matchingExp = expenses.filter(
+          (e) =>
+            e.project === project.name &&
+            e.status === "Approved" &&
+            (!startDate || e.date >= startDate) &&
+            (!endDate || e.date <= endDate)
+        );
+        const matchingSc = sharedCostRecords.filter(
+          (s) =>
+            s.project === project.name &&
+            s.status === "Approved" &&
+            (!startDate || s.date >= startDate) &&
+            (!endDate || s.date <= endDate)
+        );
+
+        const recordedFunding = matchingFunds.reduce((sum, f) => sum + f.amount, 0);
+        const confirmedFunding = matchingFunds
+          .filter((f) => f.status === "Confirmed")
+          .reduce((sum, f) => sum + f.amount, 0);
+        const awaitingFunding = matchingFunds
+          .filter((f) => f.status === "Awaiting")
+          .reduce((sum, f) => sum + f.amount, 0);
+        const disputedFunding = matchingFunds
+          .filter((f) => f.status === "Disputed")
+          .reduce((sum, f) => sum + f.amount, 0);
+        const approvedDirect = matchingExp.reduce((sum, e) => sum + e.amount, 0);
+        const approvedShared = matchingSc.reduce((sum, s) => sum + s.amount, 0);
+        const approvedExpenses = approvedDirect + approvedShared;
+        const actualCostPerUnit =
+          project.verifiedActual > 0
+            ? Math.round((approvedExpenses / project.verifiedActual) * 100) / 100
+            : null;
+
+        return {
+          ...project,
+          recordedFunding,
+          confirmedFunding,
+          awaitingFunding,
+          disputedFunding,
+          approvedExpenses,
+          sharedCosts: approvedShared,
+          actualCostPerUnit,
+        };
+      });
+  }, [projects, fundingRecords, expenses, sharedCostRecords, projectFilter, startDate, endDate, search]);
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((expense) => {
@@ -272,14 +336,122 @@ export default function FinancialReportsPage() {
 
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
+    const slugProject =
+      projectFilter === "All Projects"
+        ? "all-projects"
+        : projectFilter.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
     link.href = url;
     link.download = `${reportType
       .toLowerCase()
-      .replaceAll(" ", "-")}-report.csv`;
+      .replaceAll(" ", "-")}-${slugProject}.csv`;
 
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function exportPDF() {
+    const rows = reportRows;
+    if (rows.length === 0) {
+      alert("No report data available to export.");
+      return;
+    }
+
+    const esc = (v: unknown) =>
+      String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const headers = Object.keys(rows[0]);
+    const headerLabels: Record<string, string> = {
+      id: "Record ID",
+      project: "Project",
+      category: "Category",
+      amount: "Amount (NPR)",
+      date: "Date",
+      status: "Status",
+      budget: "Budget (NPR)",
+      recordedFunding: "Recorded Funding (NPR)",
+      confirmedFunding: "Confirmed Funding (NPR)",
+      awaitingFunding: "Awaiting Funding (NPR)",
+      disputedFunding: "Disputed Funding (NPR)",
+      approvedExpenses: "Approved Spending (NPR)",
+      remainingBudget: "Remaining Budget (NPR)",
+      remainingConfirmed: "Remaining Confirmed (NPR)",
+      unitLabel: "Unit",
+      budgetedCostPerUnit: "Budgeted Cost / Unit",
+      actualCostPerUnit: "Actual Cost / Unit",
+    };
+
+    const periodText =
+      startDate || endDate
+        ? `${startDate || "Start"} to ${endDate || "Today"}`
+        : "All Dates";
+
+    const tableHead = headers
+      .map((h) => `<th>${esc(headerLabels[h] ?? h)}</th>`)
+      .join("");
+    const tableBody = rows
+      .map(
+        (r) =>
+          `<tr>${headers
+            .map((h) => {
+              const raw = (r as Record<string, unknown>)[h];
+              const isNum = typeof raw === "number";
+              return `<td${isNum ? ' style="text-align:right;font-family:monospace"' : ""}>${esc(
+                isNum ? raw.toLocaleString("en-IN") : raw ?? "-"
+              )}</td>`;
+            })
+            .join("")}</tr>`
+      )
+      .join("");
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>SAKSHYA - ${esc(reportType)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    .meta { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; }
+    .kpi .label { font-size: 11px; color: #64748b; }
+    .kpi .val { font-size: 15px; font-weight: 700; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 8px; text-align: left; }
+    th { background: #f8fafc; font-weight: 700; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>SAKSHYA · ${esc(reportType)}</h1>
+  <div class="meta">Project Filter: ${esc(projectFilter)} &nbsp;|&nbsp; Period: ${esc(periodText)} &nbsp;|&nbsp; Generated: ${esc(new Date().toLocaleDateString("en-GB"))}</div>
+  <div class="kpis">
+    <div class="kpi"><div class="label">Total Budget</div><div class="val">${esc(formatNPR(totals.budget))}</div></div>
+    <div class="kpi"><div class="label">Confirmed Funding</div><div class="val">${esc(formatNPR(totals.confirmedFunding))}</div></div>
+    <div class="kpi"><div class="label">Approved Spending</div><div class="val">${esc(formatNPR(totals.approvedExpenses))}</div></div>
+    <div class="kpi"><div class="label">Remaining Confirmed</div><div class="val">${esc(formatNPR(totals.remainingConfirmed))}</div></div>
+  </div>
+  <table><thead><tr>${tableHead}</tr></thead><tbody>${tableBody}</tbody></table>
+</body>
+</html>`;
+
+    const win = window.open("", "_blank", "width=1024,height=768");
+    if (!win) {
+      window.print();
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => {
+      win.print();
+    }, 250);
   }
 
   const expenseTotal = filteredExpenses
@@ -334,14 +506,24 @@ export default function FinancialReportsPage() {
         searchPlaceholder="Search projects or finance pages..."
         onSearch={setSearch}
         rightAction={
-          <button
-            type="button"
-            onClick={exportCSV}
-            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800"
-          >
-            <Download size={15} />
-            Export CSV
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={exportPDF}
+              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+            >
+              <Printer size={15} />
+              Export PDF
+            </button>
+            <button
+              type="button"
+              onClick={exportCSV}
+              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800"
+            >
+              <Download size={15} />
+              Export CSV
+            </button>
+          </div>
         }
       />
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">

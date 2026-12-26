@@ -2,8 +2,22 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireManager } from "@/lib/auth";
+import { getCurrentUser, requireManager } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
+import {
+  computeProjectProgressInt,
+  computeRemainingCash,
+  round2,
+  selectProjectProgressTargets,
+} from "@/lib/metrics";
+import {
+  computeNextProjectCodePreview,
+  createProjectWithMasterTargets,
+} from "@/lib/server/project-create-service";
+import {
+  evidenceFileNameFromUrl,
+  signEvidenceUrlMap,
+} from "@/lib/storage-evidence";
 import type {
   NotificationType,
   ProjectSector,
@@ -28,17 +42,6 @@ const sectorToCategory: Record<ProjectSector, ManagerProjectCategory> = {
   ENVIRONMENT: "Environment",
   GENDER_EQUALITY: "Gender Equality",
   OTHER: "Other",
-};
-
-const categoryToSector: Record<ManagerProjectCategory, ProjectSector> = {
-  "Education & Literacy": "EDUCATION",
-  "Health & Nutrition": "HEALTH",
-  "Skills & Livelihood": "LIVELIHOOD",
-  "Water & Sanitation": "WASH",
-  "Climate & Agriculture": "AGRICULTURE",
-  Environment: "ENVIRONMENT",
-  "Gender Equality": "GENDER_EQUALITY",
-  Other: "OTHER",
 };
 
 // The detail page uses a smaller set of category labels than the project form.
@@ -100,6 +103,7 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
         sector: true,
         status: true,
         province: true,
+        district: true,
         location: true,
         budget: true,
         startDate: true,
@@ -118,6 +122,8 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
           orderBy: { createdAt: "asc" },
           select: {
             targetValue: true,
+            weight: true,
+            isMaster: true,
             updates: {
               where: { status: "VERIFIED" },
               select: { actualValue: true },
@@ -138,6 +144,7 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
       where: {
         organizationId,
         isActive: true,
+        role: "PROJECT_MANAGER",
       },
       orderBy: { name: "asc" },
       select: {
@@ -175,6 +182,11 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
     managerOptions.unshift({ id: manager.id, name: managerDisplayName });
   }
 
+  const nextProjectCodePreview = await computeNextProjectCodePreview(
+    organizationId,
+    projects.map((p) => p.code)
+  );
+
   return {
     manager: {
       id: manager.id,
@@ -191,23 +203,28 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
       type: mapNoticeType(n.type),
     })),
     managers: managerOptions,
+    nextProjectCodePreview,
     projects: projects.map((p) => {
-      const goals = p.targets.map((t) => ({
-        target: Number(t.targetValue),
-        achieved: t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0),
-      }));
-      const ratioSum = goals.reduce(
-        (sum, g) => sum + (g.target > 0 ? Math.min(1, g.achieved / g.target) : 0),
-        0
-      );
-      const computedProgress = goals.length
-        ? Math.round((ratioSum / goals.length) * 100)
-        : p.status === "COMPLETED"
-          ? 100
-          : 0;
+      const masterTargets = p.targets.filter((t) => t.isMaster);
+      const progressTargets = selectProjectProgressTargets(p.targets);
+      const computedProgress =
+        progressTargets.length > 0
+          ? computeProjectProgressInt(
+              progressTargets.map((t) => ({
+                weight: t.weight,
+                targetValue: Number(t.targetValue),
+                verifiedActual: t.updates.reduce(
+                  (sum, u) => sum + Number(u.actualValue),
+                  0
+                ),
+              }))
+            )
+          : p.status === "COMPLETED"
+            ? 100
+            : 0;
 
       const leadUser = p.members[0]?.user ?? p.createdBy;
-      const primaryTarget = goals[0]?.target ?? 0;
+      const primaryTarget = Number(p.targets[0]?.targetValue ?? 0);
 
       return {
         id: p.id,
@@ -216,6 +233,7 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
         description: p.description ?? "",
         category: sectorToCategory[p.sector],
         location: p.location ?? "—",
+        district: p.district ?? "—",
         province: p.province ?? "—",
         budget: Number(p.budget),
         spent: spentByProject.get(p.id) ?? 0,
@@ -225,6 +243,9 @@ export async function getManagerProjectsData(): Promise<ManagerProjectsPageData>
         endDate: p.endDate.toISOString().slice(0, 10),
         projectManager: leadUser.name?.trim() || leadUser.email,
         targetBeneficiaries: primaryTarget,
+        masterTargetCount: masterTargets.length,
+        masterTargetWeightTotal: masterTargets.reduce((sum, t) => sum + t.weight, 0),
+        hasMasterTargets: masterTargets.length > 0,
       };
     }),
   };
@@ -403,19 +424,27 @@ export async function getManagerProjectDetail(
       }),
     ]);
 
+    const masterTargets = row.targets.filter((t) => t.isMaster);
+    const progressTargets = selectProjectProgressTargets(row.targets);
     const goals = row.targets.map((t) => {
       const actual = t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0);
       return { target: Number(t.targetValue), actual };
     });
-    const ratioSum = goals.reduce(
-      (sum, g) => sum + (g.target > 0 ? Math.min(1, g.actual / g.target) : 0),
-      0
-    );
-    const progress = goals.length
-      ? Math.round((ratioSum / goals.length) * 100)
-      : row.status === "COMPLETED"
-        ? 100
-        : 0;
+    const progress =
+      progressTargets.length > 0
+        ? computeProjectProgressInt(
+            progressTargets.map((t) => ({
+              weight: t.weight,
+              targetValue: Number(t.targetValue),
+              verifiedActual: t.updates.reduce(
+                (sum, u) => sum + Number(u.actualValue),
+                0
+              ),
+            }))
+          )
+        : row.status === "COMPLETED"
+          ? 100
+          : 0;
 
     const spent = expenseRows
       .filter((e) => e.status === "APPROVED")
@@ -431,6 +460,7 @@ export async function getManagerProjectDetail(
       description: row.description ?? "No description recorded for this project.",
       category: toProjectCategory(row.sector),
       location: row.location ?? row.district ?? "—",
+      district: row.district ?? undefined,
       province: row.province ?? "—",
       budget: Number(row.budget),
       spent,
@@ -440,6 +470,8 @@ export async function getManagerProjectDetail(
       endDate: fmtDay(row.endDate),
       projectManager: leadMember?.name?.trim() || leadMember?.email || "—",
       targetBeneficiaries: goals[0]?.target ?? 0,
+      hasMasterTargets: masterTargets.length > 0,
+      masterTargetCount: masterTargets.length,
       targets: row.targets.map((t) => {
         const actual = t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0);
         const target = Number(t.targetValue);
@@ -450,6 +482,9 @@ export async function getManagerProjectDetail(
           target,
           actual,
           unit: t.unit,
+          level: t.level === "OUTCOME" ? "Outcome" : "Output",
+          weight: t.weight,
+          isMaster: t.isMaster,
           status:
             target > 0 && actual >= target
               ? "Achieved"
@@ -513,15 +548,17 @@ export async function getManagerProjectDetail(
       })),
     };
 
+    const signedMap = await signEvidenceUrlMap(evidenceRows.map((e) => e.fileUrl));
+
     const fieldEvidence: ProjectEvidenceDoc[] = evidenceRows.map((e) => {
       const activity = e.activity ?? e.activityUpdate?.activity ?? null;
       return {
         id: e.id,
         title: e.title,
-        fileName: fileLabel(e.fileUrl),
+        fileName: evidenceFileNameFromUrl(e.fileUrl),
         fileType: evidenceFileType(e.fileUrl, e.type),
         fileSize: "",
-        url: e.fileUrl,
+        url: signedMap.get(e.fileUrl) ?? e.fileUrl,
         projectName,
         activityCode: activity?.code ?? "Project",
         activityTitle: activity?.title ?? "Project wide",
@@ -537,20 +574,17 @@ export async function getManagerProjectDetail(
       };
     });
 
-    const confirmedFundingTotal =
-      Math.round(
-        fundingRows
-          .filter((f) => f.status === "CONFIRMED")
-          .reduce((sum, f) => sum + Number(f.amount), 0) * 100
-      ) / 100;
-    const approvedSharedTotal =
-      Math.round(
-        sharedCostRows
-          .filter((s) => s.status === "APPROVED")
-          .reduce((sum, s) => sum + Number(s.amount), 0) * 100
-      ) / 100;
-    const approvedSpendingTotal =
-      Math.round((spent + approvedSharedTotal) * 100) / 100;
+    const confirmedFundingTotal = round2(
+      fundingRows
+        .filter((f) => f.status === "CONFIRMED")
+        .reduce((sum, f) => sum + Number(f.amount), 0)
+    );
+    const approvedSharedTotal = round2(
+      sharedCostRows
+        .filter((s) => s.status === "APPROVED")
+        .reduce((sum, s) => sum + Number(s.amount), 0)
+    );
+    const approvedSpendingTotal = round2(spent + approvedSharedTotal);
     const pendingCountTotal =
       expenseRows.filter((e) => e.status === "PENDING").length +
       sharedCostRows.filter((s) => s.status === "PENDING").length;
@@ -558,8 +592,10 @@ export async function getManagerProjectDetail(
     const closureInfo: ProjectClosureDetail = {
       confirmedFunding: confirmedFundingTotal,
       approvedSpending: approvedSpendingTotal,
-      remainingBalance:
-        Math.round((confirmedFundingTotal - approvedSpendingTotal) * 100) / 100,
+      remainingBalance: computeRemainingCash(
+        confirmedFundingTotal,
+        approvedSpendingTotal
+      ),
       pendingCount: pendingCountTotal,
       closedRecord: closureRow
         ? {
@@ -584,112 +620,51 @@ export async function getManagerProjectDetail(
   }
 }
 
+export type CreateProjectActionResult =
+  | {
+      ok: true;
+      data: ManagerProjectsPageData;
+      createdProject: {
+        id: string;
+        code: string;
+        name: string;
+        targetCount: number;
+      };
+    }
+  | {
+      ok: false;
+      error: string;
+      fieldErrors?: Record<string, string>;
+      targetErrors?: Record<number, Record<string, string>>;
+    };
+
 export async function createManagerProjectAction(
   input: CreateProjectInput
-): Promise<{ ok: true; data: ManagerProjectsPageData } | { ok: false; error: string }> {
-  const manager = await requireManager();
-  const { organizationId } = manager;
-
-  const name = input.name.trim();
-  const code = input.code.trim().toUpperCase();
-  const description = input.description.trim();
-  const location = input.location.trim();
-  const province = input.province.trim();
-  const budget = Number(input.budget);
-  const targetBeneficiaries = Number(input.targetBeneficiaries);
-
-  if (!name) return { ok: false, error: "Project name is required." };
-  if (!code) return { ok: false, error: "Project code is required." };
-  if (!description) return { ok: false, error: "Project description is required." };
-  if (!location) return { ok: false, error: "Location is required." };
-  if (!(budget > 0)) return { ok: false, error: "Budget must be greater than 0 NPR." };
-
-  const startDate = new Date(input.startDate);
-  const endDate = new Date(input.endDate);
-  if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-    return { ok: false, error: "Valid start and end dates are required." };
-  }
-  if (endDate < startDate) {
-    return { ok: false, error: "End date must be on or after start date." };
-  }
-
-  const sector = categoryToSector[input.category] ?? "OTHER";
-
-  const existingCode = await prisma.project.findUnique({
-    where: { code },
-    select: { id: true },
-  });
-  if (existingCode) {
-    return { ok: false, error: `Project code "${code}" is already in use.` };
-  }
-
-  let assignedUserId = manager.id;
-  if (input.managerId && input.managerId !== manager.id) {
-    const memberUser = await prisma.user.findFirst({
-      where: { id: input.managerId, organizationId, isActive: true },
-      select: { id: true },
-    });
-    if (memberUser) {
-      assignedUserId = memberUser.id;
-    }
-  }
-
-  await prisma.$transaction(async (tx) => {
-    const created = await tx.project.create({
-      data: {
-        organizationId,
-        createdById: manager.id,
-        code,
-        name,
-        description,
-        sector,
-        status: "ONGOING",
-        province: province || null,
-        location,
-        budget,
-        startDate,
-        endDate,
-      },
-      select: { id: true },
-    });
-
-    await tx.projectMember.create({
-      data: {
-        projectId: created.id,
-        userId: assignedUserId,
-        role: "Project Manager",
-      },
-    });
-
-    if (targetBeneficiaries > 0) {
-      await tx.target.create({
-        data: {
-          projectId: created.id,
-          createdById: manager.id,
-          assignedToId: assignedUserId,
-          code: `${code}-TGT-1`,
-          title: "Direct Target Beneficiaries Reached",
-          targetValue: targetBeneficiaries,
-          unit: "people",
-          deadline: endDate,
-        },
-      });
+): Promise<CreateProjectActionResult> {
+  try {
+    const actor = await getCurrentUser();
+    const result = await createProjectWithMasterTargets(actor, input);
+    if (!result.ok) {
+      return result;
     }
 
-    await tx.auditLog.create({
-      data: {
-        userId: manager.id,
-        action: "Project created",
-        module: "PROJECT",
-        recordId: created.id,
-        details: `${code} · ${name}`,
-      },
-    });
-  });
+    revalidatePath("/manager/projects");
+    revalidatePath("/manager/dashboard");
+    revalidatePath("/manager/target");
+    revalidatePath("/manager/activities");
 
-  revalidatePath("/manager/projects");
-  revalidatePath("/manager/dashboard");
-  return { ok: true, data: await getManagerProjectsData() };
+    return {
+      ok: true,
+      data: await getManagerProjectsData(),
+      createdProject: result.project,
+    };
+  } catch (err) {
+    console.error("createManagerProjectAction", err);
+    return {
+      ok: false,
+      error: "Could not create project. Your entered values are still preserved — please try again.",
+    };
+  }
 }
 
 export async function updateManagerProjectAction(
@@ -700,13 +675,17 @@ export async function updateManagerProjectAction(
 
   const name = input.name.trim();
   const location = input.location.trim();
+  const district = input.district !== undefined ? input.district.trim() : undefined;
   const description = input.description.trim();
   const budget = Number(input.budget);
-  const endDate = new Date(input.endDate);
+  const endDate = new Date(`${input.endDate}T00:00:00.000Z`);
 
   if (!input.id) return { ok: false, error: "Project ID is required." };
   if (!name) return { ok: false, error: "Project title is required." };
   if (!location) return { ok: false, error: "Location is required." };
+  if (district !== undefined && !district) {
+    return { ok: false, error: "District is required." };
+  }
   if (!(budget > 0)) return { ok: false, error: "Budget must be greater than 0 NPR." };
   if (isNaN(endDate.getTime())) {
     return { ok: false, error: "Valid target completion date is required." };
@@ -714,10 +693,24 @@ export async function updateManagerProjectAction(
 
   const existing = await prisma.project.findFirst({
     where: { id: input.id, organizationId },
-    select: { id: true, code: true, budget: true, allocatedBudget: true },
+    select: {
+      id: true,
+      code: true,
+      budget: true,
+      allocatedBudget: true,
+      startDate: true,
+      district: true,
+    },
   });
   if (!existing) {
     return { ok: false, error: "Project not found in your organization." };
+  }
+
+  if (endDate <= existing.startDate) {
+    return {
+      ok: false,
+      error: "Project end date must be after the project start date.",
+    };
   }
 
   const [approvedExpenseAgg, activityAgg] = await Promise.all([
@@ -762,6 +755,7 @@ export async function updateManagerProjectAction(
         status: uiStatusToDb(input.status),
         budget,
         location,
+        ...(district ? { district } : {}),
         endDate,
         description: description || null,
       },

@@ -6,19 +6,11 @@ import {
   FolderKanban,
   Target,
   CheckCircle2,
-  Clock,
   MapPin,
-  Calendar,
   User,
   Mail,
-  Phone,
-  ArrowRight,
   TrendingUp,
-  ListTodo,
-  ExternalLink,
   ChevronRight,
-  ShieldCheck,
-  Search,
 } from "lucide-react";
 import StaffTopBar from "@/components/Staff/StaffTopBar";
 import StatCard from "@/components/StatCard";
@@ -278,7 +270,26 @@ export default function StaffProjectsPage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                       {project.targets.map((tgt, i) => {
-                        const isDone = tgt.progressPercent >= 100;
+                        const badgeCls =
+                          tgt.status === "Achieved"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : tgt.status === "Delayed"
+                            ? "bg-rose-100 text-rose-800"
+                            : tgt.status === "Not Started"
+                            ? "bg-slate-100 text-slate-700"
+                            : tgt.status === "In Progress"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-blue-100 text-blue-800";
+                        const barCls =
+                          tgt.status === "Achieved"
+                            ? "bg-emerald-500"
+                            : tgt.status === "Delayed"
+                            ? "bg-rose-500"
+                            : tgt.status === "Not Started"
+                            ? "bg-slate-300"
+                            : tgt.status === "In Progress"
+                            ? "bg-amber-500"
+                            : "bg-blue-600";
 
                         return (
                           <div
@@ -287,13 +298,9 @@ export default function StaffProjectsPage() {
                           >
                             <div className="flex items-center justify-between text-xs">
                               <span
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                  isDone
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-blue-100 text-blue-800"
-                                }`}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badgeCls}`}
                               >
-                                {isDone ? "Achieved" : "On Track"}
+                                {tgt.status}
                               </span>
                               <span className="font-extrabold text-slate-900">
                                 {tgt.progressPercent}%
@@ -314,9 +321,7 @@ export default function StaffProjectsPage() {
 
                             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                               <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  isDone ? "bg-emerald-500" : "bg-blue-600"
-                                }`}
+                                className={`h-full rounded-full transition-all duration-300 ${barCls}`}
                                 style={{ width: `${Math.min(100, tgt.progressPercent)}%` }}
                               />
                             </div>

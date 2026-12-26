@@ -56,11 +56,35 @@ type StagedFile = {
   fileType: StaffEvidenceType;
   caption: string;
   location: string;
+  containsFaces: boolean;
+  faceConsentGranted: boolean;
   previewUrl: string | null; // only for images
 };
 
 const IMAGE_RE = /\.(jpe?g|png|webp|gif)$/i;
 const PDF_RE = /\.pdf$/i;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILES = 8;
+
+function getNepalTodayIso(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kathmandu",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function clampSubmissionDate(
+  startIso?: string | null,
+  maxIso?: string | null
+): string {
+  const today = getNepalTodayIso();
+  const upper = maxIso && maxIso < today ? maxIso : today;
+  if (startIso && upper < startIso) return startIso;
+  if (startIso && today < startIso) return startIso;
+  return upper;
+}
 
 function StaffActivitiesContent() {
   const searchParams = useSearchParams();
@@ -84,7 +108,7 @@ function StaffActivitiesContent() {
   const [activeActivity, setActiveActivity] = useState<StaffActivity | null>(null);
   const [activeTarget, setActiveTarget] = useState<StaffTargetItem | null>(null);
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
-  const [isEvidenceModalOpen, setIsEvidenceModalOpen] = useState(false);
+  const [submitMode, setSubmitMode] = useState<"new" | "attach">("new");
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [detailsTab, setDetailsTab] = useState<"overview" | "documents" | "history">("overview");
   const [previewEvidence, setPreviewEvidence] = useState<StaffEvidence | null>(null);
@@ -103,9 +127,14 @@ function StaffActivitiesContent() {
   // Form state for submission
   const [selectedTargetId, setSelectedTargetId] = useState<string>("");
   const [actualIncrement, setActualIncrement] = useState<number>(0);
-  const [submissionDate, setSubmissionDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [participantsCount, setParticipantsCount] = useState<number>(0);
+  const [maleCount, setMaleCount] = useState<number>(0);
+  const [femaleCount, setFemaleCount] = useState<number>(0);
+  const [otherGenderCount, setOtherGenderCount] = useState<number>(0);
+  const [childrenCount, setChildrenCount] = useState<number>(0);
+  const [youthCount, setYouthCount] = useState<number>(0);
+  const [adultCount, setAdultCount] = useState<number>(0);
+  const [submissionDate, setSubmissionDate] = useState<string>(() => getNepalTodayIso());
   const [submissionNote, setSubmissionNote] = useState<string>("");
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
   const [newFile, setNewFile] = useState<File | null>(null);
@@ -113,6 +142,8 @@ function StaffActivitiesContent() {
   const [newFileType, setNewFileType] = useState<StaffEvidenceType>("Photo");
   const [newFileCaption, setNewFileCaption] = useState("");
   const [newFileLocation, setNewFileLocation] = useState("");
+  const [newContainsFaces, setNewContainsFaces] = useState(false);
+  const [newFaceConsentGranted, setNewFaceConsentGranted] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastIsError, setToastIsError] = useState(false);
@@ -231,21 +262,38 @@ function StaffActivitiesContent() {
     setNewFileCaption("");
     setNewFileType("Photo");
     setNewFileLocation(location);
+    setNewContainsFaces(false);
+    setNewFaceConsentGranted(false);
+  }
+
+  function resetDemographics() {
+    setParticipantsCount(0);
+    setMaleCount(0);
+    setFemaleCount(0);
+    setOtherGenderCount(0);
+    setChildrenCount(0);
+    setYouthCount(0);
+    setAdultCount(0);
   }
 
   function openSubmitModal(
     act: StaffActivity,
-    prefill?: { increment?: number; note?: string; reason?: string }
+    prefill?: { increment?: number; note?: string; reason?: string; mode?: "new" | "attach" }
   ) {
+    const pendingMine = act.workUpdates.filter((w) => w.status === "Pending Review");
+    const mode = prefill?.mode === "attach" && pendingMine.length > 0 ? "attach" : "new";
     setActiveTarget(null);
     setActiveActivity(act);
+    setSubmitMode(mode);
+    setEvidenceUpdateId(pendingMine[0]?.id ?? "");
     setSelectedTargetId(act.availableTargets[0]?.id ?? act.targetId ?? "");
     setActualIncrement(prefill?.increment ?? 0);
-    setSubmissionDate(new Date().toISOString().slice(0, 10));
+    resetDemographics();
+    setSubmissionDate(clampSubmissionDate(act.startDateIso, act.maxSubmissionDateIso));
     setResubmitReason(prefill?.reason ?? (act.status === "Needs Correction" ? act.correctionNote ?? "" : ""));
     setSubmissionNote(
       prefill?.note ??
-        (act.status === "Needs Correction"
+        (mode === "new" && act.status === "Needs Correction"
           ? "Revised submission addressing PM remarks: uploaded updated and clear verification evidence."
           : "")
     );
@@ -262,9 +310,12 @@ function StaffActivitiesContent() {
   ) {
     setActiveActivity(null);
     setActiveTarget(tgt);
+    setSubmitMode("new");
+    setEvidenceUpdateId("");
     setSelectedTargetId(tgt.id);
     setActualIncrement(prefill?.increment ?? 0);
-    setSubmissionDate(new Date().toISOString().slice(0, 10));
+    resetDemographics();
+    setSubmissionDate(getNepalTodayIso());
     setResubmitReason(prefill?.reason ?? "");
     setSubmissionNote(prefill?.note ?? "");
     clearStaged(stagedFiles);
@@ -279,28 +330,9 @@ function StaffActivitiesContent() {
     setStagedFiles([]);
     setIsSubmitModalOpen(false);
     setActiveTarget(null);
-    setResubmitReason("");
-  }
-
-  function openUploadEvidenceModal(act: StaffActivity) {
-    setActiveTarget(null);
-    setActiveActivity(act);
-    setSelectedTargetId(act.availableTargets[0]?.id ?? act.targetId ?? "");
-    const pendingMine = act.workUpdates.filter((w) => w.status === "Pending Review");
-    setEvidenceUpdateId(pendingMine[0]?.id ?? "");
-    setSubmissionNote("");
-    clearStaged(stagedFiles);
-    setStagedFiles([]);
-    setSubmitError("");
-    resetStagingInputs(act.location === "Location not set" ? "" : act.location);
-    setIsEvidenceModalOpen(true);
-  }
-
-  function closeEvidenceModal() {
-    clearStaged(stagedFiles);
-    setStagedFiles([]);
-    setIsEvidenceModalOpen(false);
+    setSubmitMode("new");
     setEvidenceUpdateId("");
+    setResubmitReason("");
   }
 
   function openReplaceModal(ev: StaffEvidence) {
@@ -323,6 +355,10 @@ function StaffActivitiesContent() {
     const file = e.target.files?.[0];
     e.target.value = ""; // lets the same file be picked again later
     if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setSubmitError(`${file.name} exceeds the 10 MB file size limit.`);
+      return;
+    }
     setSubmitError("");
     setNewFile(file);
     if (!newFileTitle) {
@@ -334,6 +370,14 @@ function StaffActivitiesContent() {
   function handleStageFile() {
     if (!newFile) {
       setSubmitError("Choose a file first.");
+      return;
+    }
+    if (stagedFiles.length >= MAX_FILES) {
+      setSubmitError(`You can attach up to ${MAX_FILES} files per submission.`);
+      return;
+    }
+    if (newFile.size > MAX_FILE_BYTES) {
+      setSubmitError(`${newFile.name} exceeds the 10 MB file size limit.`);
       return;
     }
     if (!newFileTitle.trim()) {
@@ -348,6 +392,10 @@ function StaffActivitiesContent() {
       setSubmitError("Location is required for field photos.");
       return;
     }
+    if (newFileType === "Photo" && newContainsFaces && !newFaceConsentGranted) {
+      setSubmitError("Please confirm informed consent before staging a photo that shows a person's face.");
+      return;
+    }
 
     const item: StagedFile = {
       id: `staged-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -356,6 +404,8 @@ function StaffActivitiesContent() {
       fileType: newFileType,
       caption: newFileCaption.trim(),
       location: newFileLocation.trim(),
+      containsFaces: newFileType === "Photo" && newContainsFaces,
+      faceConsentGranted: newFileType === "Photo" && newContainsFaces && newFaceConsentGranted,
       previewUrl: newFile.type.startsWith("image/") ? URL.createObjectURL(newFile) : null,
     };
 
@@ -374,6 +424,55 @@ function StaffActivitiesContent() {
     e.preventDefault();
     if (!activeActivity && !activeTarget) return;
 
+    if (newFile) {
+      setSubmitError("You picked a file but did not stage it. Press Stage File or remove it.");
+      return;
+    }
+    if (stagedFiles.length === 0) {
+      setSubmitError("Stage at least one supporting document or photo.");
+      return;
+    }
+
+    if (submitMode === "attach" && activeActivity && evidenceUpdateId) {
+      const fd = new FormData();
+      fd.set("activityId", activeActivity.id);
+      if (selectedTargetId) fd.set("targetId", selectedTargetId);
+      fd.set("activityUpdateId", evidenceUpdateId);
+      if (submissionNote.trim()) fd.set("note", submissionNote.trim());
+      fd.set(
+        "meta",
+        JSON.stringify(
+          stagedFiles.map((s) => ({
+            title: s.title,
+            category: s.fileType,
+            caption: s.caption,
+            location: s.location,
+            containsFaces: s.containsFaces,
+            faceConsentGranted: s.faceConsentGranted,
+          }))
+        )
+      );
+      stagedFiles.forEach((s) => fd.append("files", s.file));
+
+      const actCode = activeActivity.code;
+      setSubmitError("");
+      startSubmitting(async () => {
+        const res = await uploadActivityEvidence(fd);
+        if (!res.ok) return setSubmitError(res.error);
+
+        clearStaged(stagedFiles);
+        setStagedFiles([]);
+        setIsSubmitModalOpen(false);
+        setSubmitMode("new");
+        setEvidenceUpdateId("");
+        await loadData();
+        showToast(
+          `Attached ${res.data.count} evidence file(s) to pending submission for ${actCode}.`
+        );
+      });
+      return;
+    }
+
     if (!submissionNote.trim()) {
       setSubmitError("Please write the field progress note.");
       return;
@@ -382,25 +481,67 @@ function StaffActivitiesContent() {
       setSubmitError("Please select the submission date.");
       return;
     }
+    const todayNepal = getNepalTodayIso();
+    if (submissionDate > todayNepal) {
+      setSubmitError("Submission date cannot be in the future.");
+      return;
+    }
+    if (activeActivity?.startDateIso && submissionDate < activeActivity.startDateIso) {
+      setSubmitError(
+        `Submission date cannot be before activity start date (${activeActivity.startDateIso}).`
+      );
+      return;
+    }
+    if (activeActivity?.endDateIso && submissionDate > activeActivity.endDateIso) {
+      setSubmitError(
+        `Submission date cannot be after activity end date (${activeActivity.endDateIso}).`
+      );
+      return;
+    }
+
     if ((activeTarget || activeActivity?.hasTarget) && actualIncrement <= 0) {
       setSubmitError("Enter actual beneficiaries / achievement value greater than 0.");
       return;
     }
-    if (activeTarget && stagedFiles.length === 0) {
-      setSubmitError("Upload at least one supporting document or photo.");
+    if (
+      (activeTarget || activeActivity?.hasTarget) &&
+      activeTargetGoal > 0 &&
+      activeTargetBaseline + activeTargetPending + actualIncrement > activeTargetGoal + 1e-6
+    ) {
+      const capacityLeft = Math.max(
+        0,
+        activeTargetGoal - activeTargetBaseline - activeTargetPending
+      );
+      setSubmitError(
+        `Cannot submit ${actualIncrement} ${activeTargetUnit}. Only ${capacityLeft} ${activeTargetUnit} remaining after verified and pending submissions.`
+      );
       return;
     }
-    if (!activeTarget && !activeActivity?.hasTarget && stagedFiles.length === 0) {
-      setSubmitError("Stage at least one evidence file.");
+
+    const genderSum = maleCount + femaleCount + otherGenderCount;
+    if (genderSum !== participantsCount) {
+      setSubmitError(
+        `Gender counts (${maleCount} + ${femaleCount} + ${otherGenderCount} = ${genderSum}) must equal Total beneficiaries (${participantsCount}).`
+      );
       return;
     }
-    if (newFile) {
-      setSubmitError("You picked a file but did not stage it. Press Stage File or remove it.");
+    const ageSum = childrenCount + youthCount + adultCount;
+    if (ageSum !== participantsCount) {
+      setSubmitError(
+        `Age group counts (${childrenCount} + ${youthCount} + ${adultCount} = ${ageSum}) must equal Total beneficiaries (${participantsCount}).`
+      );
       return;
     }
 
     const fd = new FormData();
     fd.set("submissionDate", submissionDate);
+    fd.set("participants", String(participantsCount));
+    fd.set("maleCount", String(maleCount));
+    fd.set("femaleCount", String(femaleCount));
+    fd.set("otherGenderCount", String(otherGenderCount));
+    fd.set("childrenCount", String(childrenCount));
+    fd.set("youthCount", String(youthCount));
+    fd.set("adultCount", String(adultCount));
     fd.set(
       "meta",
       JSON.stringify(
@@ -409,6 +550,8 @@ function StaffActivitiesContent() {
           category: s.fileType,
           caption: s.caption,
           location: s.location,
+          containsFaces: s.containsFaces,
+          faceConsentGranted: s.faceConsentGranted,
         }))
       )
     );
@@ -468,52 +611,6 @@ function StaffActivitiesContent() {
     setIsDetailsModalOpen(true);
   }
 
-  function handleUploadEvidenceOnly(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeActivity) return;
-    if (newFile) {
-      setSubmitError("You picked a file but did not stage it. Press Stage File or remove it.");
-      return;
-    }
-    if (stagedFiles.length === 0) {
-      setSubmitError("Stage at least one photo or document to upload.");
-      return;
-    }
-
-    const fd = new FormData();
-    fd.set("activityId", activeActivity.id);
-    if (selectedTargetId) fd.set("targetId", selectedTargetId);
-    if (evidenceUpdateId) fd.set("activityUpdateId", evidenceUpdateId);
-    if (submissionNote.trim()) fd.set("note", submissionNote.trim());
-    fd.set(
-      "meta",
-      JSON.stringify(
-        stagedFiles.map((s) => ({
-          title: s.title,
-          category: s.fileType,
-          caption: s.caption,
-          location: s.location,
-        }))
-      )
-    );
-    stagedFiles.forEach((s) => fd.append("files", s.file));
-
-    const actCode = activeActivity.code;
-    setSubmitError("");
-    startSubmitting(async () => {
-      const res = await uploadActivityEvidence(fd);
-      if (!res.ok) return setSubmitError(res.error);
-
-      clearStaged(stagedFiles);
-      setStagedFiles([]);
-      setIsEvidenceModalOpen(false);
-      await loadData();
-      showToast(
-        `Uploaded ${res.data.count} evidence file(s) for ${actCode} (Pending PM Review).`
-      );
-    });
-  }
-
   function handleDeleteEvidence(ev: StaffEvidence) {
     if (!ev.canModify) return;
     setDeletingEvidenceId(ev.id);
@@ -536,6 +633,10 @@ function StaffActivitiesContent() {
     if (!replaceTarget) return;
     if (!replaceFile) {
       setReplaceError("Choose a replacement file.");
+      return;
+    }
+    if (replaceFile.size > MAX_FILE_BYTES) {
+      setReplaceError(`${replaceFile.name} exceeds the 10 MB file size limit.`);
       return;
     }
     if (!replaceTitle.trim()) {
@@ -613,6 +714,10 @@ function StaffActivitiesContent() {
     ? selectedActivityTarget.targetValue
     : activeActivity?.targetValue ?? 0;
   const activeTargetRemaining = Math.max(activeTargetGoal - activeTargetBaseline, 0);
+  const activeTargetCapacityLeft = Math.max(
+    activeTargetGoal - activeTargetBaseline - activeTargetPending,
+    0
+  );
   const activeTargetUnit = activeTarget
     ? activeTarget.unit
     : selectedActivityTarget
@@ -821,17 +926,6 @@ function StaffActivitiesContent() {
                           className="h-full bg-emerald-500 transition-all"
                           style={{ width: `${barPct}%` }}
                         />
-                        {tgt.pendingActual > 0 && tgt.targetValue > 0 && (
-                          <div
-                            className="h-full bg-amber-300 transition-all"
-                            style={{
-                              width: `${Math.min(
-                                100 - barPct,
-                                Math.round((tgt.pendingActual / tgt.targetValue) * 100)
-                              )}%`,
-                            }}
-                          />
-                        )}
                       </div>
                     </div>
 
@@ -1228,17 +1322,6 @@ function StaffActivitiesContent() {
                               }`}
                               style={{ width: `${barPercent}%` }}
                             />
-                            {act.pendingActual > 0 && act.targetValue > 0 && (
-                              <div
-                                className="h-full bg-purple-400 transition-all duration-300"
-                                style={{
-                                  width: `${Math.min(
-                                    100 - barPercent,
-                                    Math.round((act.pendingActual / act.targetValue) * 100)
-                                  )}%`,
-                                }}
-                              />
-                            )}
                           </div>
 
                           <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
@@ -1282,14 +1365,16 @@ function StaffActivitiesContent() {
                             ? "No documents attached yet"
                             : `${act.evidenceFiles.length} file(s) attached`}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => openUploadEvidenceModal(act)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition cursor-pointer"
-                        >
-                          <Upload className="h-3 w-3" />
-                          <span>Upload Evidence</span>
-                        </button>
+                        {isPending && (
+                          <button
+                            type="button"
+                            onClick={() => openSubmitModal(act, { mode: "attach" })}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition cursor-pointer"
+                          >
+                            <Upload className="h-3 w-3" />
+                            <span>Attach to Pending</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1424,15 +1509,6 @@ function StaffActivitiesContent() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openUploadEvidenceModal(act)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-                      >
-                        <Plus className="h-3.5 w-3.5 text-emerald-600" />
-                        <span>Upload Evidence</span>
-                      </button>
-
                       {isCompleted ? (
                         <button
                           type="button"
@@ -1521,137 +1597,398 @@ function StaffActivitiesContent() {
             </div>
 
             <form onSubmit={handleSubmitForReview} className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
-              {/* PM correction callout */}
-              {resubmitReason && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-rose-900 space-y-1">
-                  <p className="text-xs font-bold flex items-center gap-1.5 text-rose-700">
-                    <AlertCircle className="h-4 w-4" />
-                    Correction feedback from PM{activeActivity ? ` ${activeActivity.projectManager}` : ""}:
-                  </p>
-                  <p className="text-xs font-medium leading-relaxed">{resubmitReason}</p>
-                  <p className="text-[11px] text-rose-700">
-                    Resubmitting creates a new review entry while preserving prior history without double-counting.
-                  </p>
-                </div>
-              )}
-
-              {/* Target selector if activity has multiple targets */}
-              {activeActivity && activeActivity.availableTargets.length > 1 && (
-                <div className="space-y-1.5">
-                  <label htmlFor="target-select" className="text-xs font-bold text-slate-800">
-                    Target Indicator <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    id="target-select"
-                    value={selectedTargetId}
-                    onChange={(e) => setSelectedTargetId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+              {/* Unified mode switch when this activity already has pending updates */}
+              {activeActivity && activeActivity.workUpdates.some((w) => w.status === "Pending Review") && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitMode("new");
+                      setSubmitError("");
+                    }}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      submitMode === "new"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
                   >
-                    {activeActivity.availableTargets.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.code} · {t.title} ({t.currentActual}/{t.targetValue} {t.unit})
-                      </option>
-                    ))}
-                  </select>
+                    Submit Progress &amp; Evidence
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitMode("attach");
+                      setSubmitError("");
+                      if (!evidenceUpdateId) {
+                        const firstPending = activeActivity.workUpdates.find(
+                          (w) => w.status === "Pending Review"
+                        );
+                        setEvidenceUpdateId(firstPending?.id ?? "");
+                      }
+                    }}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      submitMode === "attach"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Attach Extra Files to Pending
+                  </button>
                 </div>
               )}
 
-              {/* 1. Actual result increment */}
-              {(activeTarget || activeActivity?.hasTarget) && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="increment" className="text-xs font-bold text-slate-800">
-                      Actual Beneficiaries / Target Output Achieved{" "}
-                      {(activeTarget || activeActivity?.hasTarget) && (
-                        <span className="text-rose-500">*</span>
-                      )}
+              {submitMode === "attach" && activeActivity ? (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                  <div className="space-y-1.5">
+                    <label htmlFor="ev-update-select" className="text-xs font-bold text-slate-800">
+                      Attach to Pending Submission <span className="text-rose-500">*</span>
                     </label>
-                    <span className="text-xs text-slate-500 font-medium">
-                      Indicator: <strong>{activeTargetName}</strong>
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-500 block mb-1">
-                        New Units Achieved In This Session ({activeTargetUnit})
-                      </span>
-                      <div className="relative">
-                        <input
-                          id="increment"
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={actualIncrement || ""}
-                          onChange={(e) => setActualIncrement(Math.max(0, Number(e.target.value) || 0))}
-                          placeholder="e.g. 25"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                        />
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                          {activeTargetUnit}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg bg-white border border-slate-200 p-2.5 text-xs space-y-1">
-                      <div className="flex justify-between text-slate-500 font-medium">
-                        <span>Verified / Goal:</span>
-                        <span className="font-bold text-slate-800">
-                          {activeTargetBaseline} / {activeTargetGoal} {activeTargetUnit}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-slate-500 font-medium">
-                        <span>Pending / Remaining:</span>
-                        <span className="font-bold text-slate-700">
-                          +{activeTargetPending} / {activeTargetRemaining} {activeTargetUnit}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-emerald-700 font-bold border-t border-slate-100 pt-1">
-                        <span>If approved:</span>
-                        <span>
-                          {projectedActual} / {activeTargetGoal} {activeTargetUnit} (
-                          {activeTargetGoal > 0
-                            ? Math.min(100, Math.round((projectedActual / activeTargetGoal) * 100))
-                            : 0}
-                          %)
-                        </span>
-                      </div>
-                    </div>
+                    <select
+                      id="ev-update-select"
+                      value={evidenceUpdateId}
+                      onChange={(e) => setEvidenceUpdateId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    >
+                      {activeActivity.workUpdates
+                        .filter((w) => w.status === "Pending Review")
+                        .map((w) => (
+                          <option key={w.id} value={w.id}>
+                            Pending: {w.submissionDate}
+                            {w.resultIncrement !== undefined ? ` (+${w.resultIncrement} ${activeActivity.unit})` : ""} —{" "}
+                            {w.note.slice(0, 60)}
+                          </option>
+                        ))}
+                    </select>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    The number is added to the target only after your PM approves it.
+                    Extra photos, attendance sheets, or reports added below will join the selected pending submission for PM verification.
                   </p>
                 </div>
+              ) : (
+                <>
+                  {/* PM correction callout */}
+                  {resubmitReason && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-rose-900 space-y-1">
+                      <p className="text-xs font-bold flex items-center gap-1.5 text-rose-700">
+                        <AlertCircle className="h-4 w-4" />
+                        Correction feedback from PM{activeActivity ? ` ${activeActivity.projectManager}` : ""}:
+                      </p>
+                      <p className="text-xs font-medium leading-relaxed">{resubmitReason}</p>
+                      <p className="text-[11px] text-rose-700">
+                        Resubmitting creates a new review entry while preserving prior history without double-counting.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Target selector if activity has multiple targets */}
+                  {activeActivity && activeActivity.availableTargets.length > 1 && (
+                    <div className="space-y-1.5">
+                      <label htmlFor="target-select" className="text-xs font-bold text-slate-800">
+                        Target Indicator <span className="text-rose-500">*</span>
+                      </label>
+                      <select
+                        id="target-select"
+                        value={selectedTargetId}
+                        onChange={(e) => setSelectedTargetId(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                      >
+                        {activeActivity.availableTargets.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.code} · {t.title} ({t.currentActual}/{t.targetValue} {t.unit})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* 1. Actual result increment */}
+                  {(activeTarget || activeActivity?.hasTarget) && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <label htmlFor="increment" className="text-xs font-bold text-slate-800">
+                          Actual Target Output Achieved{" "}
+                          <span className="text-rose-500">*</span>
+                        </label>
+                        <span className="text-xs text-slate-500 font-medium">
+                          Indicator: <strong>{activeTargetName}</strong>
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-500 block mb-1">
+                            New Units Achieved In This Session ({activeTargetUnit})
+                          </span>
+                          <div className="relative">
+                            <input
+                              id="increment"
+                              type="number"
+                              min="0"
+                              max={activeTargetGoal > 0 ? activeTargetCapacityLeft : undefined}
+                              step="any"
+                              value={actualIncrement || ""}
+                              onChange={(e) => setActualIncrement(Math.max(0, Number(e.target.value) || 0))}
+                              placeholder="e.g. 25"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                              {activeTargetUnit}
+                            </span>
+                          </div>
+                          {activeTargetGoal > 0 && activeTargetCapacityLeft <= 0 ? (
+                            <p className="mt-1 text-[11px] font-semibold text-amber-700">
+                              All remaining units ({activeTargetRemaining} {activeTargetUnit}) are already pending PM review.
+                            </p>
+                          ) : activeTargetGoal > 0 && actualIncrement > activeTargetCapacityLeft ? (
+                            <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                              Exceeds available capacity ({activeTargetCapacityLeft} {activeTargetUnit} after pending).
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="rounded-lg bg-white border border-slate-200 p-2.5 text-xs space-y-1">
+                          <div className="flex justify-between text-slate-500 font-medium">
+                            <span>Verified / Goal:</span>
+                            <span className="font-bold text-slate-800">
+                              {activeTargetBaseline} / {activeTargetGoal} {activeTargetUnit}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-slate-500 font-medium">
+                            <span>Pending / Remaining:</span>
+                            <span className="font-bold text-slate-700">
+                              +{activeTargetPending} / {activeTargetRemaining} {activeTargetUnit}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-slate-500 font-medium">
+                            <span>Submittable Now:</span>
+                            <span className="font-bold text-blue-700">
+                              {activeTargetCapacityLeft} {activeTargetUnit}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-emerald-700 font-bold border-t border-slate-100 pt-1">
+                            <span>If approved:</span>
+                            <span>
+                              {projectedActual} / {activeTargetGoal} {activeTargetUnit} (
+                              {activeTargetGoal > 0
+                                ? Math.min(100, Math.round((projectedActual / activeTargetGoal) * 100))
+                                : 0}
+                              %)
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Submitted values remain pending until verified by your Project Manager.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* 1b. Beneficiary Demographics (Gender & Age Breakdown) */}
+                  {(() => {
+                    const genderTotal = maleCount + femaleCount + otherGenderCount;
+                    const ageTotal = childrenCount + youthCount + adultCount;
+                    const genderOk = genderTotal === participantsCount;
+                    const ageOk = ageTotal === participantsCount;
+                    return (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs font-bold text-slate-800">
+                              Beneficiaries &amp; Demographic Breakdown
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Male + Female + Other and Children + Youth + Adult must each match Total Beneficiaries.
+                            </p>
+                          </div>
+                          <div className="w-36">
+                            <label htmlFor="total-beneficiaries" className="text-[11px] font-semibold text-slate-600 block mb-1">
+                              Total Beneficiaries
+                            </label>
+                            <input
+                              id="total-beneficiaries"
+                              type="number"
+                              min="0"
+                              step="1"
+                              value={participantsCount}
+                              onChange={(e) =>
+                                setParticipantsCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                              }
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-slate-700">By Gender</span>
+                              <span
+                                className={`text-[10px] font-bold ${
+                                  genderOk ? "text-emerald-700" : "text-rose-600"
+                                }`}
+                              >
+                                {genderTotal} / {participantsCount}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label htmlFor="demo-male" className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                                  Male
+                                </label>
+                                <input
+                                  id="demo-male"
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={maleCount}
+                                  onChange={(e) =>
+                                    setMaleCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="demo-female" className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                                  Female
+                                </label>
+                                <input
+                                  id="demo-female"
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={femaleCount}
+                                  onChange={(e) =>
+                                    setFemaleCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="demo-other-gender" className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                                  Other
+                                </label>
+                                <input
+                                  id="demo-other-gender"
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={otherGenderCount}
+                                  onChange={(e) =>
+                                    setOtherGenderCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-slate-700">By Age Group</span>
+                              <span
+                                className={`text-[10px] font-bold ${
+                                  ageOk ? "text-emerald-700" : "text-rose-600"
+                                }`}
+                              >
+                                {ageTotal} / {participantsCount}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label htmlFor="demo-children" className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                                  Children
+                                </label>
+                                <input
+                                  id="demo-children"
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={childrenCount}
+                                  onChange={(e) =>
+                                    setChildrenCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="demo-youth" className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                                  Youth
+                                </label>
+                                <input
+                                  id="demo-youth"
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={youthCount}
+                                  onChange={(e) =>
+                                    setYouthCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="demo-adult" className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                                  Adult
+                                </label>
+                                <input
+                                  id="demo-adult"
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={adultCount}
+                                  onChange={(e) =>
+                                    setAdultCount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Submission Date */}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="submission-date" className="text-xs font-bold text-slate-800">
+                        Submission / Activity Date <span className="text-rose-500">*</span>
+                      </label>
+                      {activeActivity && (activeActivity.startDateIso || activeActivity.endDateIso) && (
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Allowed window: {activeActivity.startDateIso ?? "Any"} to{" "}
+                          {activeActivity.maxSubmissionDateIso}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      id="submission-date"
+                      type="date"
+                      min={activeActivity?.startDateIso ?? undefined}
+                      max={activeActivity?.maxSubmissionDateIso ?? getNepalTodayIso()}
+                      value={submissionDate}
+                      onChange={(e) => setSubmissionDate(e.target.value)}
+                      className="w-full sm:w-56 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                    />
+                  </div>
+
+                  {/* 2. Narrative */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="note" className="text-xs font-bold text-slate-800">
+                      Field Progress &amp; Narrative Report <span className="text-rose-500">*</span>
+                    </label>
+                    <textarea
+                      id="note"
+                      rows={3}
+                      value={submissionNote}
+                      onChange={(e) => setSubmissionNote(e.target.value)}
+                      placeholder="Describe the activity conducted, number of participants, challenges encountered, and training topics covered..."
+                      className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                    />
+                  </div>
+                </>
               )}
-
-              {/* Submission Date */}
-              <div className="space-y-1.5">
-                <label htmlFor="submission-date" className="text-xs font-bold text-slate-800">
-                  Submission / Activity Date <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  id="submission-date"
-                  type="date"
-                  value={submissionDate}
-                  onChange={(e) => setSubmissionDate(e.target.value)}
-                  className="w-full sm:w-56 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                />
-              </div>
-
-              {/* 2. Narrative */}
-              <div className="space-y-1.5">
-                <label htmlFor="note" className="text-xs font-bold text-slate-800">
-                  Field Progress & Narrative Report <span className="text-rose-500">*</span>
-                </label>
-                <textarea
-                  id="note"
-                  rows={3}
-                  value={submissionNote}
-                  onChange={(e) => setSubmissionNote(e.target.value)}
-                  placeholder="Describe the activity conducted, number of participants, challenges encountered, and training topics covered..."
-                  className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                />
-              </div>
 
               {/* 3. Evidence uploader */}
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
@@ -1772,6 +2109,38 @@ function StaffActivitiesContent() {
                     />
                   </div>
                 </div>
+
+                {newFileType === "Photo" && (
+                  <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 space-y-2">
+                    <label className="flex items-start gap-2 cursor-pointer text-xs text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={newContainsFaces}
+                        onChange={(e) => {
+                          setNewContainsFaces(e.target.checked);
+                          if (!e.target.checked) setNewFaceConsentGranted(false);
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600"
+                      />
+                      <span className="font-semibold">
+                        This photo clearly shows a person&apos;s face (identifiable beneficiary or community member)
+                      </span>
+                    </label>
+                    {newContainsFaces && (
+                      <label className="flex items-start gap-2 pl-6 cursor-pointer text-[11px] text-amber-900">
+                        <input
+                          type="checkbox"
+                          checked={newFaceConsentGranted}
+                          onChange={(e) => setNewFaceConsentGranted(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-amber-400 text-emerald-600"
+                        />
+                        <span>
+                          <strong>Informed consent confirmed *</strong> — I confirm consent was obtained from all identifiable individuals (or parent/guardian for minors) to capture and display this photo.
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
                   <label className="flex-1 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white py-2.5 px-3 text-xs font-medium text-slate-600 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer transition">
@@ -2004,17 +2373,29 @@ function StaffActivitiesContent() {
                         <span>Pending files can be replaced or deleted. Verified files are locked for audit integrity.</span>
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsDetailsModalOpen(false);
-                        openUploadEvidenceModal(activeActivity);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Upload Evidence</span>
-                    </button>
+                    {activeActivity.status !== "Completed" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const hasPending = activeActivity.workUpdates.some(
+                            (w) => w.status === "Pending Review"
+                          );
+                          setIsDetailsModalOpen(false);
+                          openSubmitModal(
+                            activeActivity,
+                            hasPending ? { mode: "attach" } : undefined
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {activeActivity.workUpdates.some((w) => w.status === "Pending Review")
+                            ? "Attach to Pending"
+                            : "Update Progress & Evidence"}
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   {activeActivity.evidenceFiles.length === 0 ? (
@@ -2170,17 +2551,6 @@ function StaffActivitiesContent() {
               >
                 Close
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDetailsModalOpen(false);
-                  openUploadEvidenceModal(activeActivity);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <Upload className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Upload Evidence</span>
-              </button>
               {activeActivity.status !== "Completed" && (
                 <button
                   type="button"
@@ -2272,246 +2642,6 @@ function StaffActivitiesContent() {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 4: Upload Supporting Evidence (Standalone or Pending Update)         */}
-      {/* ========================================================================= */}
-      {isEvidenceModalOpen && activeActivity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs overflow-y-auto">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Upload supporting evidence"
-            className="relative w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-8"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-6 py-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-slate-900 px-2 py-0.5 text-xs font-bold text-white">
-                    {activeActivity.code}
-                  </span>
-                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
-                    Upload Supporting Evidence
-                  </span>
-                </div>
-                <h3 className="text-base font-bold text-slate-900 mt-1">{activeActivity.title}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={closeEvidenceModal}
-                aria-label="Close dialog"
-                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleUploadEvidenceOnly} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
-              {activeActivity.workUpdates.some((w) => w.status === "Pending Review") && (
-                <div className="space-y-1.5">
-                  <label htmlFor="ev-update-select" className="text-xs font-bold text-slate-800">
-                    Attach to Submission (optional)
-                  </label>
-                  <select
-                    id="ev-update-select"
-                    value={evidenceUpdateId}
-                    onChange={(e) => setEvidenceUpdateId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none"
-                  >
-                    <option value="">Create new evidence review entry</option>
-                    {activeActivity.workUpdates
-                      .filter((w) => w.status === "Pending Review")
-                      .map((w) => (
-                        <option key={w.id} value={w.id}>
-                          Pending: {w.submissionDate}
-                          {w.resultIncrement !== undefined ? ` (+${w.resultIncrement} ${activeActivity.unit})` : ""} —{" "}
-                          {w.note.slice(0, 60)}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-
-              {!evidenceUpdateId && (
-                <div className="space-y-1.5">
-                  <label htmlFor="ev-note" className="text-xs font-bold text-slate-800">
-                    Document Description / Note (optional)
-                  </label>
-                  <input
-                    id="ev-note"
-                    type="text"
-                    value={submissionNote}
-                    onChange={(e) => setSubmissionNote(e.target.value)}
-                    placeholder="e.g. Attendance register and field photos from Ward 4 training"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900">
-                      Photos, Attendance Sheets, Reports & PDFs
-                    </h4>
-                    <p className="text-[11px] text-slate-500 font-medium">
-                      Files remain Pending until PM review. You can delete or replace pending files anytime.
-                    </p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                    {stagedFiles.length} staged
-                  </span>
-                </div>
-
-                {stagedFiles.length > 0 && (
-                  <div className="space-y-2 border-b border-slate-200 pb-3">
-                    {stagedFiles.map((sf) => (
-                      <div
-                        key={sf.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {sf.previewUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={sf.previewUrl}
-                              alt={sf.title}
-                              className="h-10 w-10 rounded-lg object-cover border border-emerald-300"
-                            />
-                          ) : (
-                            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100 text-blue-700 font-bold text-xs">
-                              DOC
-                            </span>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-800 truncate">{sf.title}</p>
-                            <p className="text-[10px] text-slate-500 font-medium truncate">
-                              {sf.file.name} • {sf.fileType}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStaged(sf.id)}
-                          aria-label={`Remove ${sf.title}`}
-                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label htmlFor="ev-title" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Document Title
-                    </label>
-                    <input
-                      id="ev-title"
-                      type="text"
-                      value={newFileTitle}
-                      onChange={(e) => setNewFileTitle(e.target.value)}
-                      placeholder="e.g. Signed Attendance Sheet"
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ev-type" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Category
-                    </label>
-                    <select
-                      id="ev-type"
-                      value={newFileType}
-                      onChange={(e) => setNewFileType(e.target.value as StaffEvidenceType)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
-                    >
-                      <option value="Photo">Field Photo (.jpg, .png)</option>
-                      <option value="Attendance Sheet">Participant Attendance Sheet</option>
-                      <option value="PDF Document">PDF Report / MOU</option>
-                      <option value="Voucher / Bill">Stamped Voucher / Bill</option>
-                      <option value="Spreadsheet">Spreadsheet Data</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="ev-caption" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Caption (optional)
-                    </label>
-                    <input
-                      id="ev-caption"
-                      type="text"
-                      value={newFileCaption}
-                      onChange={(e) => setNewFileCaption(e.target.value)}
-                      placeholder="Short description"
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ev-loc" className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      {newFileType === "Photo" ? "Location * (required for photo)" : "Location (optional)"}
-                    </label>
-                    <input
-                      id="ev-loc"
-                      type="text"
-                      value={newFileLocation}
-                      onChange={(e) => setNewFileLocation(e.target.value)}
-                      placeholder="e.g. Ward 4, Bidur"
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
-                  <label className="flex-1 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white py-2.5 px-3 text-xs font-medium text-slate-600 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer transition">
-                    <Upload className="h-4 w-4 text-emerald-600" />
-                    <span className="truncate">{newFile ? newFile.name : "Choose image or document file..."}</span>
-                    <input
-                      type="file"
-                      onChange={handleFileSelect}
-                      className="hidden"
-                      accept="image/jpeg,image/png,image/webp,.pdf,.doc,.docx,.xls,.xlsx"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleStageFile}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer shadow-xs"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Stage File
-                  </button>
-                </div>
-              </div>
-
-              {submitError && (
-                <p role="alert" className="flex items-start gap-1.5 text-xs font-semibold text-rose-600">
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  {submitError}
-                </p>
-              )}
-
-              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={closeEvidenceModal}
-                  className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shadow-md transition disabled:opacity-60"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>{isSubmitting ? "Uploading…" : "Submit for Review"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
       {/* MODAL 5: Replace Pending Evidence File                                     */}
       {/* ========================================================================= */}
       {replaceTarget && (
@@ -2557,6 +2687,10 @@ function StaffActivitiesContent() {
                       const f = e.target.files?.[0];
                       e.target.value = "";
                       if (!f) return;
+                      if (f.size > MAX_FILE_BYTES) {
+                        setReplaceError(`${f.name} exceeds the 10 MB file size limit.`);
+                        return;
+                      }
                       setReplaceError("");
                       setReplaceFile(f);
                     }}

@@ -2,24 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Settings,
   User,
   Bell,
   Building,
   Shield,
   Check,
   Save,
-  Globe,
-  Lock,
   KeyRound,
-  Coins,
   CheckCircle2,
   AlertCircle,
-  Clock,
   Camera,
   Trash2,
   X,
-  FileCheck2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 

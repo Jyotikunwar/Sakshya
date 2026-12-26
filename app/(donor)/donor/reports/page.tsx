@@ -350,7 +350,8 @@ export default function DonorReportsPage() {
       <PageHeader
         title="Project Reports"
         subtitle="View, download or print reports about the projects you support."
-        organizationName={donorOrganization}
+        userName={data.donor.name}
+        organizationName={donorOrganization || undefined}
       />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8 print:p-0">
@@ -603,8 +604,8 @@ export default function DonorReportsPage() {
                       Nothing to show for the chosen projects.
                     </p>
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-slate-200/80">
-                      <table className="w-full min-w-[720px] text-left text-xs">
+                    <div className="overflow-x-auto rounded-xl border border-slate-200/80 print:overflow-visible">
+                      <table className="w-full min-w-[720px] text-left text-xs print:min-w-0">
                         <thead>
                           <tr className="border-b border-slate-200/80 bg-slate-50/70 font-semibold uppercase tracking-wider text-slate-500">
                             {table.cols.map((col) => (

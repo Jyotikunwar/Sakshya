@@ -155,7 +155,8 @@ export default function DonorResultsPage() {
       <PageHeader
         title="Results"
         subtitle="Track the verified targets and achievements of the projects you support."
-        organizationName={data.donor.organizationName}
+        userName={data.donor.name}
+        organizationName={data.donor.organizationName || undefined}
       />
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
@@ -261,11 +262,6 @@ export default function DonorResultsPage() {
                 (target) => levelFilter === "All" || target.level === levelFilter
               );
 
-              const weightTotal = project.targets.reduce(
-                (total, target) => total + target.weight,
-                0
-              );
-
               return (
                 <section
                   key={project.id}
@@ -334,12 +330,6 @@ export default function DonorResultsPage() {
                           ? "Not started yet"
                           : `${project.timePassed}% of the period has passed`}
                       </span>
-
-                      {weightTotal !== 100 && project.targets.length > 0 && (
-                        <span className="font-semibold text-amber-700">
-                          Target weights add up to {weightTotal}%, not 100%
-                        </span>
-                      )}
                     </div>
                   </div>
 
@@ -513,6 +503,11 @@ export default function DonorResultsPage() {
                                       <span className="absolute right-2 top-2 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
                                         Verified Photo
                                       </span>
+                                      {photo.faceConsentGranted && (
+                                        <span className="absolute left-2 top-2 rounded-full bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                          Consent Verified
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="p-3 space-y-1">
                                       <p className="text-xs font-bold text-slate-900 truncate">

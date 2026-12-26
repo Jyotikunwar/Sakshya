@@ -2,7 +2,13 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { pct } from "@/lib/format";
+import {
+  computeIndicatorDeliveryStatus,
+  computeProjectProgressInt,
+  computeTargetProgressInt,
+  selectProjectProgressTargets,
+  type IndicatorDeliveryStatus,
+} from "@/lib/metrics";
 import { getStaffActivities, type StaffTaskStatus } from "./activities";
 import type { ProjectSector } from "@/app/generated/prisma/client";
 
@@ -16,6 +22,7 @@ export type StaffProjectTarget = {
   actual: number;
   unit: string;
   progressPercent: number;
+  status: IndicatorDeliveryStatus;
 };
 
 export type StaffProjectActivity = {
@@ -169,6 +176,9 @@ export async function getStaffProjectsData(): Promise<StaffProjectsResult> {
               title: true,
               unit: true,
               targetValue: true,
+              weight: true,
+              isMaster: true,
+              deadline: true,
               updates: {
                 where: { status: "VERIFIED" },
                 select: { actualValue: true },
@@ -204,29 +214,58 @@ export async function getStaffProjectsData(): Promise<StaffProjectsResult> {
       activityResult.data.activities.map((a) => [a.id, a.status])
     );
 
+    const now = new Date();
+
     const projects: StaffProjectDetail[] = rows.map((p) => {
       const pmMember = p.members.find((m) => m.user.role === "PROJECT_MANAGER");
       const pmUser = pmMember?.user ?? p.createdBy;
       const myMembership = p.members.find((m) => m.userId === me.id);
 
-      const targets: StaffProjectTarget[] = p.targets.map((t) => {
+      const targetsWithMeta = p.targets.map((t) => {
         const target = Number(t.targetValue);
         const actual = t.updates.reduce(
           (sum, u) => sum + Number(u.actualValue),
           0
         );
+        const progressPercent = computeTargetProgressInt(actual, target);
+        const status = computeIndicatorDeliveryStatus({
+          progressPct: progressPercent,
+          actual,
+          target,
+          deadline: t.deadline,
+          projectStartDate: p.startDate,
+          projectEndDate: p.endDate,
+          now,
+        });
         return {
           indicator: t.title,
           target,
           actual,
           unit: t.unit,
-          progressPercent: pct(actual, target),
+          progressPercent,
+          status,
+          weight: Number(t.weight ?? 0),
+          isMaster: Boolean(t.isMaster),
         };
       });
 
-      const ratioSum = targets.reduce(
-        (sum, t) => sum + (t.target > 0 ? Math.min(1, t.actual / t.target) : 0),
-        0
+      const progressTargets = selectProjectProgressTargets(targetsWithMeta).map(
+        (t) => ({
+          weight: t.weight,
+          targetValue: t.target,
+          verifiedActual: t.actual,
+        })
+      );
+
+      const targets: StaffProjectTarget[] = targetsWithMeta.map(
+        ({ indicator, target, actual, unit, progressPercent, status }) => ({
+          indicator,
+          target,
+          actual,
+          unit,
+          progressPercent,
+          status,
+        })
       );
 
       const objectives =
@@ -244,16 +283,17 @@ export async function getStaffProjectsData(): Promise<StaffProjectsResult> {
         name: p.name,
         category: sectorLabel[p.sector],
         description: p.description?.trim() || "No description recorded yet.",
-        location: locationParts[0] ?? p.district ?? "Location not set",
+        location: locationParts[0] ?? p.district ?? "Field site",
         province: p.province ?? "",
-        locationLine: [...new Set(locationParts)].join(", ") || "Location not set",
+        locationLine:
+          [...new Set(locationParts)].join(", ") ||
+          userRow?.location?.trim() ||
+          "Assigned field area",
         projectManager: pmUser.name?.trim() || pmUser.email,
         pmEmail: pmUser.email,
         pmPhone: pmUser.phone ?? "",
         staffRole: myMembership?.role?.trim() || "Field Staff",
-        progress: targets.length
-          ? Math.round((ratioSum / targets.length) * 100)
-          : 0,
+        progress: computeProjectProgressInt(progressTargets),
         startDate: fmtDate(p.startDate),
         endDate: fmtDate(p.endDate),
         objectives,
@@ -285,9 +325,15 @@ export async function getStaffProjectsData(): Promise<StaffProjectsResult> {
 
     const places = [
       ...new Set(
-        rows.flatMap((p) => [p.district, p.municipality].filter(Boolean) as string[])
+        rows.flatMap((p) =>
+          [p.location, p.municipality, p.district, p.province].filter(
+            (v): v is string => Boolean(v && v.trim())
+          )
+        )
       ),
     ];
+
+    const stationText = userRow?.location?.trim() || "";
 
     return {
       ok: true,
@@ -297,9 +343,13 @@ export async function getStaffProjectsData(): Promise<StaffProjectsResult> {
           totalProjects,
           averageProgress,
           totalTargets,
-          stationLabel: userRow?.location?.trim() || "Station not set",
+          stationLabel: stationText || places[0] || "Station not set",
           stationDetail:
-            places.length > 0 ? places.join(", ") : "No project location set",
+            places.length > 0
+              ? places.join(", ")
+              : stationText
+              ? `Assigned station: ${stationText}`
+              : "Project coverage area",
         },
       },
     };

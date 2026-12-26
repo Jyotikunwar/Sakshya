@@ -3,11 +3,14 @@
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser as getAuthUser } from "@/lib/auth";
 import { revalidateTargetFlowPaths } from "@/lib/revalidation";
+import { signEvidenceUrlMap } from "@/lib/storage-evidence";
 import {
+  computeProjectProgress,
   computeTargetMetrics,
-  round1,
+  summarizeTargetsByUnit,
   type TargetDynamicStatus,
-} from "@/lib/target-metrics";
+  type UnitAggregateRow,
+} from "@/lib/metrics";
 
 /* ------------------------------------------------------------------ */
 /* Types (page.tsx imports these with `import type`)                   */
@@ -103,6 +106,8 @@ export type ActivityComparisonRow = {
   pendingCount: number;
   achievementPct: number;
   unit: string;
+  hasMixedUnits: boolean;
+  unitBreakdown: UnitAggregateRow[];
   status: TargetDynamicStatus;
   deadline: string;
 };
@@ -140,19 +145,6 @@ export type TargetPageData = {
 export type ActionResult<T = null> =
   | { ok: true; data: T }
   | { ok: false; error: string };
-
-export type NewTargetInput = {
-  projectId: string;
-  activityId?: string;
-  title: string;
-  description?: string;
-  level: TargetLevel;
-  weight: number;
-  targetValue: number;
-  unit: string;
-  assignedToId: string;
-  deadline: string; // yyyy-mm-dd
-};
 
 /* ------------------------------------------------------------------ */
 /* Helpers (private to server module)                                  */
@@ -246,7 +238,8 @@ function mapEvidenceList(
     description: string | null;
     location: string | null;
     createdAt: Date;
-  }>
+  }>,
+  signedMap: Map<string, string>
 ): { photos: EvidencePhoto[]; documents: EvidencePhoto[] } {
   const seenUrls = new Set<string>();
   const photos: EvidencePhoto[] = [];
@@ -259,7 +252,7 @@ function mapEvidenceList(
     const item: EvidencePhoto = {
       id: e.id,
       title: e.title,
-      url: e.fileUrl,
+      url: signedMap.get(e.fileUrl) ?? e.fileUrl,
       caption: e.caption ?? "",
       timestamp: fmtDateTime(e.takenAt ?? e.createdAt),
       location: e.location ?? undefined,
@@ -279,7 +272,7 @@ function mapEvidenceList(
     const item: EvidencePhoto = {
       id: e.id,
       title: e.title,
-      url: e.fileUrl,
+      url: signedMap.get(e.fileUrl) ?? e.fileUrl,
       caption: e.description ?? "",
       timestamp: fmtDateTime(e.createdAt),
       location: e.location ?? undefined,
@@ -458,6 +451,16 @@ export async function getTargetPageData(): Promise<
       return names.size > 0 ? [...names].join(", ") : "Unassigned";
     };
 
+    const rawEvidenceUrls = projectRows.flatMap((p) =>
+      p.targets.flatMap((t) =>
+        t.updates.flatMap((u) => [
+          ...u.evidence.map((e) => e.fileUrl),
+          ...u.evidenceFiles.map((e) => e.fileUrl),
+        ])
+      )
+    );
+    const signedMap = await signEvidenceUrlMap(rawEvidenceUrls);
+
     const now = new Date();
 
     for (const p of projectRows) {
@@ -486,7 +489,8 @@ export async function getTargetPageData(): Promise<
 
         const verifiedEvidence = mapEvidenceList(
           verified.flatMap((u) => u.evidence),
-          verified.flatMap((u) => u.evidenceFiles)
+          verified.flatMap((u) => u.evidenceFiles),
+          signedMap
         );
 
         const linkedMap = new Map<string, LinkedActivitySummary>();
@@ -585,7 +589,7 @@ export async function getTargetPageData(): Promise<
             continue;
           }
 
-          const mapped = mapEvidenceList(u.evidence, u.evidenceFiles);
+          const mapped = mapEvidenceList(u.evidence, u.evidenceFiles, signedMap);
           const totalFiles = mapped.photos.length + mapped.documents.length;
 
           staffUpdates.push({
@@ -622,32 +626,49 @@ export async function getTargetPageData(): Promise<
     const activityComparisons: ActivityComparisonRow[] = [
       ...activityTargetBucket.values(),
     ].map((bucket) => {
-      const targetValue = bucket.targets.reduce((s, t) => s + t.target, 0);
-      const verifiedActual = bucket.targets.reduce((s, t) => s + t.actual, 0);
-      const pendingValue = bucket.targets.reduce(
-        (s, t) => s + t.pendingValue,
-        0
-      );
+      const unitSummary = summarizeTargetsByUnit(bucket.targets);
       const pendingCount = bucket.targets.reduce(
         (s, t) => s + t.pendingCount,
         0
       );
-      const units = [...new Set(bucket.targets.map((t) => t.unit))];
-      const unitLabel = units.length === 1 ? units[0] : "units";
+      const single = unitSummary.singleUnitTotals;
+      const targetValue = single?.target ?? 0;
+      const verifiedActual = single?.actual ?? 0;
+      const pendingValue = single?.pending ?? 0;
+      const unitLabel = unitSummary.hasMixedUnits
+        ? "Multiple units"
+        : (unitSummary.unit ?? "Items");
+
+      const achievementPct = computeProjectProgress(
+        bucket.targets.map((t) => ({
+          weight: t.weight,
+          targetValue: t.target,
+          verifiedActual: t.actual,
+        }))
+      );
+
+      const hasVerifiedAny = bucket.targets.some((t) => t.actual > 0);
+      const allAchieved =
+        bucket.targets.length > 0 &&
+        bucket.targets.every((t) => t.status === "Achieved");
+      const anyDelayed = bucket.targets.some((t) => t.status === "Delayed");
+
       const metrics = computeTargetMetrics({
-        targetValue,
-        verifiedActual,
+        targetValue: single ? targetValue : 100,
+        verifiedActual: single ? verifiedActual : achievementPct,
         pendingActual: pendingValue,
         deadline: bucket.dueDate,
+        dbStatus: allAchieved ? "ACHIEVED" : undefined,
         now,
       });
-      const avgAchievement =
-        bucket.targets.length > 0
-          ? round1(
-              bucket.targets.reduce((s, t) => s + t.achievementPct, 0) /
-                bucket.targets.length
-            )
-          : 0;
+
+      const status = allAchieved
+        ? "Achieved"
+        : anyDelayed
+        ? "Delayed"
+        : hasVerifiedAny
+        ? "In Progress"
+        : "Not Started";
 
       return {
         activityId: bucket.activityId,
@@ -659,13 +680,14 @@ export async function getTargetPageData(): Promise<
         targetCount: bucket.targets.length,
         targetValue,
         verifiedActual,
-        remaining: metrics.remaining,
+        remaining: single ? metrics.remaining : 0,
         pendingValue,
         pendingCount,
-        achievementPct:
-          units.length === 1 ? metrics.achievementPct : avgAchievement,
+        achievementPct,
         unit: unitLabel,
-        status: metrics.status,
+        hasMixedUnits: unitSummary.hasMixedUnits,
+        unitBreakdown: unitSummary.unitBreakdown,
+        status,
         deadline: bucket.dueDate ? fmtDate(bucket.dueDate) : "No deadline",
       };
     });
@@ -684,177 +706,6 @@ export async function getTargetPageData(): Promise<
     };
   } catch (e) {
     console.error("getTargetPageData", e);
-    return { ok: false, error: errMsg(e) };
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* Create target                                                       */
-/* ------------------------------------------------------------------ */
-
-export async function createTarget(
-  input: NewTargetInput
-): Promise<ActionResult<{ code: string; title: string }>> {
-  try {
-    const auth = await requireManagerUser();
-    if (!auth) return { ok: false, error: "You must be signed in." };
-    if ("unauthorized" in auth) {
-      return { ok: false, error: "Only a Project Manager can add targets." };
-    }
-    if ("noOrg" in auth) {
-      return {
-        ok: false,
-        error: "Your account is not linked to an organization.",
-      };
-    }
-    const me = auth.user;
-
-    const title = input.title.trim();
-    const description =
-      input.description?.trim() ||
-      "Planned target added by the Project Manager.";
-    if (!title) return { ok: false, error: "Target title is required." };
-    if (!(input.targetValue > 0) || !Number.isFinite(input.targetValue)) {
-      return { ok: false, error: "Target value must be greater than 0." };
-    }
-    if (
-      !Number.isInteger(input.weight) ||
-      input.weight < 1 ||
-      input.weight > 100
-    ) {
-      return {
-        ok: false,
-        error: "Weight must be a whole number from 1 to 100.",
-      };
-    }
-    if (!input.deadline) return { ok: false, error: "Deadline is required." };
-
-    const created = await prisma.$transaction(async (tx) => {
-      const project = await tx.project.findFirst({
-        where: { id: input.projectId, ...projectScope(me) },
-        select: { id: true, code: true, name: true, mainTargetId: true },
-      });
-      if (!project) throw new ActionError("Project not found.");
-
-      const staff = await tx.user.findFirst({
-        where: {
-          id: input.assignedToId,
-          role: "STAFF",
-          isActive: true,
-          ...staffScope(me),
-        },
-        select: { id: true, name: true },
-      });
-      if (!staff) throw new ActionError("Choose a valid staff member.");
-
-      let linkedActivity: {
-        id: string;
-        code: string;
-        linkedTargetId: string | null;
-      } | null = null;
-      if (input.activityId) {
-        linkedActivity = await tx.activity.findFirst({
-          where: {
-            id: input.activityId,
-            projectId: project.id,
-            project: projectScope(me),
-          },
-          select: { id: true, code: true, linkedTargetId: true },
-        });
-        if (!linkedActivity) {
-          throw new ActionError(
-            "Selected activity does not belong to this project."
-          );
-        }
-      }
-
-      const used = await tx.target.aggregate({
-        where: { projectId: project.id, status: { not: "CANCELLED" } },
-        _sum: { weight: true },
-      });
-      const usedWeight = used._sum.weight ?? 0;
-      if (input.weight > 100 - usedWeight) {
-        throw new ActionError(
-          `Weights in this project add up to ${usedWeight}% already. Only ${Math.max(
-            0,
-            100 - usedWeight
-          )}% is left, so this weight is too high.`
-        );
-      }
-
-      let n = (await tx.target.count({ where: { projectId: project.id } })) + 1;
-      let code = `${project.code}-T${String(n).padStart(2, "0")}`;
-      while (
-        await tx.target.findUnique({ where: { code }, select: { id: true } })
-      ) {
-        n += 1;
-        code = `${project.code}-T${String(n).padStart(2, "0")}`;
-      }
-
-      const target = await tx.target.create({
-        data: {
-          projectId: project.id,
-          activityId: linkedActivity?.id ?? null,
-          createdById: me.id,
-          assignedToId: staff.id,
-          code,
-          title,
-          description,
-          level: input.level === "Outcome" ? "OUTCOME" : "OUTPUT",
-          weight: input.weight,
-          targetValue: input.targetValue,
-          unit: input.unit.trim() || "units",
-          deadline: new Date(`${input.deadline}T00:00:00.000Z`),
-        },
-      });
-
-      if (linkedActivity && !linkedActivity.linkedTargetId) {
-        await tx.activity.update({
-          where: { id: linkedActivity.id },
-          data: { linkedTargetId: target.id },
-        });
-      }
-
-      if (!project.mainTargetId) {
-        await tx.project.update({
-          where: { id: project.id },
-          data: { mainTargetId: target.id },
-        });
-      }
-
-      await tx.notification.create({
-        data: {
-          userId: staff.id,
-          title: "New target assigned",
-          message: `${code}: ${title} (${input.targetValue} ${input.unit.trim() || "units"}) under ${project.name}.`,
-          type: "TARGET",
-          link: "/staff/activities",
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          userId: me.id,
-          action: "CREATE_TARGET",
-          module: "TARGET",
-          recordId: target.id,
-          details: JSON.stringify({
-            code,
-            title,
-            weight: input.weight,
-            level: input.level,
-            activityId: linkedActivity?.id ?? null,
-          }),
-        },
-      });
-
-      return { code, title };
-    });
-
-    revalidateTargetFlowPaths();
-    return { ok: true, data: created };
-  } catch (e) {
-    console.error("createTarget", e);
     return { ok: false, error: errMsg(e) };
   }
 }

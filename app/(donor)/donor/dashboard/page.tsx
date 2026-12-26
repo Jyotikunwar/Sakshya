@@ -177,11 +177,17 @@ export default function DonorDashboardPage() {
   const projectName = (id: string) =>
     projects.find((p) => p.id === id)?.name ?? id;
 
+  const hasDistinctOrg =
+    Boolean(donor.organization?.trim()) &&
+    donor.organization.trim().toLowerCase() !== donor.name.trim().toLowerCase();
+
   return (
     <>
       <PageHeader
         title="Dashboard"
-        subtitle={`Welcome, ${donor.name} (${donor.organization}). See how your funding is used and what it achieved. You see approved spending, verified target progress, and confirmed funding only.`}
+        subtitle={`Welcome, ${donor.name}${hasDistinctOrg ? ` (${donor.organization})` : ""}. See how your funding is used and what it achieved. You see approved spending, verified target progress, and confirmed funding only.`}
+        userName={donor.name}
+        organizationName={hasDistinctOrg ? donor.organization : undefined}
       />
 
       <main className="flex flex-col gap-6 p-6 sm:p-8 min-w-0 w-full overflow-x-hidden">
@@ -534,7 +540,7 @@ export default function DonorDashboardPage() {
                               {projectName(f.projectId)}
                             </span>
                             <span className="text-[11px] text-slate-500">
-                              {f.label} · {f.reference}
+                              {f.label}{f.reference ? ` · ${f.reference}` : ""}
                             </span>
                           </div>
                         </td>

@@ -179,6 +179,7 @@ export default function TopBarControls({
   const [fetchedNotices, setFetchedNotices] = useState<TopBarNotice[] | null>(
     null
   );
+  const [fetchedSearchItems, setFetchedSearchItems] = useState<QuickSearchItem[]>([]);
 
   const searchRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -191,6 +192,7 @@ export default function TopBarControls({
         if (!active || !res) return;
         setFetchedUser(res.user);
         setFetchedNotices(res.notices);
+        setFetchedSearchItems(res.searchItems ?? []);
       })
       .catch(() => {
         // Ignore transient hydration failures; fallback display remains intact.
@@ -221,10 +223,15 @@ export default function TopBarControls({
   const resolvedName = userName?.trim() || fetchedUser?.name || fallback.name;
   const resolvedRole = userRole?.trim() || fetchedUser?.roleLabel || fallback.roleLabel;
   const resolvedEmail = userEmail?.trim() || fetchedUser?.email || "";
+  const derivedInitials = (() => {
+    const parts = resolvedName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return fallback.initials;
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  })();
   const resolvedInitials =
     userInitials?.trim() ||
-    fetchedUser?.initials ||
-    fallback.initials;
+    (userName?.trim() ? derivedInitials : fetchedUser?.initials || derivedInitials);
   const resolvedAvatar = userAvatarUrl || fetchedUser?.avatarUrl || null;
   const settingsHref = fetchedUser?.settingsHref || fallback.settingsHref;
   const notificationsHref =
@@ -235,6 +242,7 @@ export default function TopBarControls({
 
   const searchCatalog: QuickSearchItem[] = [
     ...(extraSearchItems ?? []),
+    ...fetchedSearchItems,
     ...PORTAL_SEARCH_LINKS[role],
   ];
 
@@ -532,6 +540,7 @@ export default function TopBarControls({
               ) : null}
               <p className="mt-0.5 text-[10px] font-medium text-blue-600">
                 {resolvedRole}
+                {fetchedUser?.organizationName ? ` · ${fetchedUser.organizationName}` : ""}
               </p>
             </div>
             <div className="py-1">

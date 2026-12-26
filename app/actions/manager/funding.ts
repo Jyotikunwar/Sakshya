@@ -8,6 +8,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import {
+  signEvidenceUrlMap,
+  uploadPrivateProofFile,
+} from "@/lib/storage-evidence";
 
 /* ================================================================== */
 /* Types                                                              */
@@ -36,11 +40,14 @@ export type FundingRecord = {
   paymentMethod: PaymentMethod;
   paymentReference: string;
   paymentProofFileName: string;
+  paymentProofUrl?: string | null;
   notes?: string;
   addedBy: string; // "Project Manager"
   status: FundingConfirmationStatus;
   confirmationDate?: string;
   donorResponseText?: string;
+  managerReply?: string;
+  managerRepliedAt?: string;
 };
 
 export type FundingProjectOption = { id: string; code: string; name: string };
@@ -50,6 +57,7 @@ export type FundingPageData = {
   records: FundingRecord[];
   projects: FundingProjectOption[];
   donors: FundingDonorOption[];
+  approvedExpenses: number;
   currentUser: { name: string; role: string };
 };
 
@@ -62,7 +70,9 @@ export type NewFundingInput = {
   paymentMethod: PaymentMethod;
   paymentReference: string;
   paymentProofFileName: string;
+  paymentProofUrl?: string | null;
   notes: string;
+  managerReply?: string;
 };
 
 export type AddFundingResult =
@@ -171,12 +181,15 @@ const managerSelect = {
   description: true,
   status: true,
   donorResponse: true,
+  managerReply: true,
+  managerRepliedAt: true,
   confirmedAt: true,
   disputedAt: true,
   createdAt: true,
   paymentMethod: true,
   paymentReference: true,
   paymentProofName: true,
+  paymentProofUrl: true,
   donor: { select: { name: true, email: true } },
   project: { select: { id: true, code: true, name: true } },
   createdBy: { select: { name: true, role: true } },
@@ -190,12 +203,15 @@ type ManagerRow = {
   description: string | null;
   status: string;
   donorResponse: string | null;
+  managerReply: string | null;
+  managerRepliedAt: Date | null;
   confirmedAt: Date | null;
   disputedAt: Date | null;
   createdAt: Date;
   paymentMethod: string;
   paymentReference: string | null;
   paymentProofName: string | null;
+  paymentProofUrl: string | null;
   donor: { name: string; email: string | null };
   project: { id: string; code: string; name: string };
   createdBy: { name: string | null; role: string };
@@ -214,7 +230,11 @@ function managerResponseText(status: FundingConfirmationStatus, response: string
   }
 }
 
-function toManagerView(r: ManagerRow, trancheLabel?: string): FundingRecord {
+function toManagerView(
+  r: ManagerRow,
+  trancheLabel?: string,
+  signedProofMap?: Map<string, string>
+): FundingRecord {
   const status = STATUS_LABEL[r.status] ?? "Waiting";
   const responseDate = r.confirmedAt ?? r.disputedAt;
 
@@ -238,11 +258,18 @@ function toManagerView(r: ManagerRow, trancheLabel?: string): FundingRecord {
     paymentMethod: METHOD_LABEL[r.paymentMethod] ?? "Bank Transfer",
     paymentReference: r.paymentReference ?? "",
     paymentProofFileName: r.paymentProofName ?? "",
+    paymentProofUrl: r.paymentProofUrl
+      ? signedProofMap?.get(r.paymentProofUrl) ?? r.paymentProofUrl
+      : null,
     notes: r.description ?? undefined,
     addedBy: `${r.createdBy.name ?? "Unknown"} (${roleLabel(r.createdBy.role)})`,
     status,
     confirmationDate: responseDate ? fmtDate(responseDate, "Asia/Kathmandu") : undefined,
     donorResponseText: managerResponseText(status, r.donorResponse),
+    managerReply: r.managerReply ?? undefined,
+    managerRepliedAt: r.managerRepliedAt
+      ? fmtDate(r.managerRepliedAt, "Asia/Kathmandu")
+      : undefined,
   };
 }
 
@@ -250,7 +277,7 @@ export async function getFundingPageData(): Promise<FundingPageData> {
   const { user, organizationId } = await requireManager();
 
   // Prisma le Supabase RLS bypass garchha, so organizationId filter nabhulne.
-  const [rows, projects, registeredDonorUsers, existingDonors] = await Promise.all([
+  const [rows, projects, registeredDonorUsers, existingDonors, approvedExpenseAgg, approvedSharedAgg] = await Promise.all([
     prisma.fundingRecord.findMany({
       where: { project: { organizationId } },
       orderBy: { createdAt: "asc" },
@@ -271,6 +298,14 @@ export async function getFundingPageData(): Promise<FundingPageData> {
       orderBy: { name: "asc" },
       select: { name: true, email: true },
     }),
+    prisma.expense.aggregate({
+      where: { status: "APPROVED", project: { organizationId } },
+      _sum: { amount: true },
+    }),
+    prisma.sharedCost.aggregate({
+      where: { status: "APPROVED", project: { organizationId } },
+      _sum: { amount: true },
+    }),
   ]);
 
   const donorMap = new Map<string, FundingDonorOption>();
@@ -282,6 +317,10 @@ export async function getFundingPageData(): Promise<FundingPageData> {
     }
   }
 
+  const signedProofMap = await signEvidenceUrlMap(
+    rows.map((r) => r.paymentProofUrl).filter((u): u is string => Boolean(u))
+  );
+
   // Match tranche numbering per project (oldest non-withdrawn first) with Donor Confirmations.
   const counters = new Map<string, number>();
   const recordsAsc = rows.map((r) => {
@@ -291,13 +330,18 @@ export async function getFundingPageData(): Promise<FundingPageData> {
       counters.set(r.project.id, n);
       trancheLabel = `Tranche ${n}`;
     }
-    return toManagerView(r, trancheLabel);
+    return toManagerView(r, trancheLabel, signedProofMap);
   });
+
+  const approvedExpenses =
+    Number(approvedExpenseAgg._sum.amount ?? 0) +
+    Number(approvedSharedAgg._sum.amount ?? 0);
 
   return {
     records: recordsAsc.reverse(),
     projects,
     donors: Array.from(donorMap.values()),
+    approvedExpenses: Math.round(approvedExpenses * 100) / 100,
     currentUser: { name: user.name ?? user.email, role: roleLabel(user.role) },
   };
 }
@@ -481,7 +525,8 @@ export async function addFunding(input: NewFundingInput): Promise<AddFundingResu
             status: "WAITING",
             paymentMethod: data.method,
             paymentReference: data.reference || null,
-            paymentProofName: data.proofName || null,
+  paymentProofName: data.proofName || null,
+  paymentProofUrl: input.paymentProofUrl?.trim() || null,
           },
           select: managerSelect,
         });
@@ -525,7 +570,7 @@ export async function updateFunding(
 
   const existing = await prisma.fundingRecord.findFirst({
     where: { id, project: { organizationId } },
-    select: { id: true, referenceNo: true, status: true },
+    select: { id: true, referenceNo: true, status: true, paymentProofUrl: true },
   });
   if (!existing) return { ok: false, error: "Funding record not found." };
   if (existing.status === "CONFIRMED") {
@@ -553,6 +598,7 @@ export async function updateFunding(
         updateNameIfExisting: true,
       });
 
+      const replyClean = String(input.managerReply ?? "").trim();
       const updated = await tx.fundingRecord.update({
         where: { id: existing.id },
         data: {
@@ -564,6 +610,12 @@ export async function updateFunding(
           paymentMethod: data.method,
           paymentReference: data.reference || null,
           paymentProofName: data.proofName || null,
+          ...(input.paymentProofUrl !== undefined
+            ? { paymentProofUrl: input.paymentProofUrl?.trim() || null }
+            : {}),
+          ...(replyClean
+            ? { managerReply: replyClean, managerRepliedAt: new Date() }
+            : {}),
           status: "WAITING",
           disputedAt: null,
           donorResponse: null,
@@ -632,5 +684,88 @@ export async function deleteFunding(id: string): Promise<DeleteFundingResult> {
   } catch (e) {
     console.error("deleteFunding failed:", e);
     return { ok: false, error: "Could not delete the funding record. Please try again." };
+  }
+}
+
+export async function uploadManagerFundingProof(
+  formData: FormData
+): Promise<{ ok: true; uri: string; fileName: string } | { ok: false; error: string }> {
+  const { organizationId } = await requireManager();
+  const maybeFile = formData.get("proofFile");
+  if (!(maybeFile instanceof File) || maybeFile.size <= 0) {
+    return { ok: false, error: "Choose a PDF, JPG, PNG, or WebP payment proof file." };
+  }
+  return uploadPrivateProofFile(maybeFile, `funding-proofs/${organizationId}`);
+}
+
+export async function replyToDisputedFunding(
+  id: string,
+  reply: string
+): Promise<AddFundingResult> {
+  const { user, organizationId } = await requireManager();
+  const cleaned = String(reply ?? "").trim();
+  if (!cleaned) return { ok: false, error: "Enter a reply or clarification for the donor." };
+  if (cleaned.length > 1000) return { ok: false, error: "Reply must be 1000 characters or less." };
+
+  const existing = await prisma.fundingRecord.findFirst({
+    where: { id, project: { organizationId } },
+    select: {
+      id: true,
+      referenceNo: true,
+      donorId: true,
+      amount: true,
+      project: { select: { name: true } },
+    },
+  });
+  if (!existing) return { ok: false, error: "Funding record not found." };
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.fundingRecord.update({
+        where: { id: existing.id },
+        data: {
+          managerReply: cleaned,
+          managerRepliedAt: new Date(),
+        },
+        select: managerSelect,
+      });
+
+      const donorUser = await tx.donorUser.findUnique({
+        where: { donorId: existing.donorId },
+        select: { userId: true },
+      });
+      if (donorUser) {
+        await tx.notification.create({
+          data: {
+            userId: donorUser.userId,
+            type: "FUNDING",
+            title: "Project Manager replied on funding record",
+            message: `${existing.referenceNo} (${existing.project.name}): "${cleaned.slice(0, 140)}"`,
+            link: "/donor/confirmations",
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "FUNDING_DISPUTE_REPLY",
+          module: "FUNDING",
+          recordId: existing.id,
+          details: `${existing.referenceNo}: ${cleaned.slice(0, 200)}`,
+        },
+      });
+
+      return row;
+    });
+
+    const signed = updated.paymentProofUrl
+      ? await signEvidenceUrlMap([updated.paymentProofUrl])
+      : undefined;
+    revalidateFundingPaths();
+    return { ok: true, record: toManagerView(updated, undefined, signed) };
+  } catch (e) {
+    console.error("replyToDisputedFunding failed:", e);
+    return { ok: false, error: "Could not send reply. Please try again." };
   }
 }

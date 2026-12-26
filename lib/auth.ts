@@ -227,6 +227,51 @@ export const getCurrentUser = cache(async (): Promise<AppSessionUser | null> => 
   return user;
 });
 
+export type PortalGuardState =
+  | { ok: true; user: AppSessionUser }
+  | { ok: false; redirectTo: string; errorMessage?: never }
+  | { ok: false; errorMessage: string; redirectTo?: never };
+
+export async function getPortalGuardState(
+  allowedRoles: readonly AppUserRole[]
+): Promise<PortalGuardState> {
+  let result: { user: AppSessionUser | null; accessError: AuthAccessError | null };
+  try {
+    result = await syncAndGetAppUser();
+  } catch (err) {
+    console.error("getPortalGuardState failed:", err);
+    return {
+      ok: false,
+      errorMessage: "Unable to verify your session right now. Please refresh and try again.",
+    };
+  }
+
+  const { user, accessError } = result;
+  if (accessError) {
+    if (accessError !== "Configuration") {
+      return {
+        ok: false,
+        redirectTo: `/auth/signout?error=${encodeURIComponent(accessError)}`,
+      };
+    }
+    return { ok: false, redirectTo: `/login?error=${accessError}` };
+  }
+
+  if (!user) {
+    return { ok: false, redirectTo: "/login" };
+  }
+
+  if (!allowedRoles.includes(user.role)) {
+    return { ok: false, redirectTo: destinationForRole(user.role) };
+  }
+
+  if (user.role === "PROJECT_MANAGER" && !user.organizationId) {
+    return { ok: false, redirectTo: "/auth/signout?error=ORG_PENDING" };
+  }
+
+  return { ok: true, user };
+}
+
 export async function requirePortalRole(
   allowedRoles: readonly AppUserRole[]
 ): Promise<AppSessionUser> {
@@ -234,8 +279,7 @@ export async function requirePortalRole(
 
   if (accessError) {
     if (accessError !== "Configuration") {
-      const supabase = await createClient();
-      await supabase.auth.signOut();
+      redirect(`/auth/signout?error=${encodeURIComponent(accessError)}`);
     }
     redirect(`/login?error=${accessError}`);
   }

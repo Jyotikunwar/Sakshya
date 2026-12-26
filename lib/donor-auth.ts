@@ -57,11 +57,7 @@ export async function getCurrentDonor(): Promise<AuthenticatedDonor | null> {
   }
 
   let donorId = user.donorAccount?.donorId ?? null;
-  let orgName =
-    user.donorAccount?.donor?.organizationName ??
-    user.donorAccount?.donor?.name ??
-    user.name ??
-    "Donor Portal";
+  let orgName = user.donorAccount?.donor?.organizationName?.trim() ?? "";
 
   if (!donorId && authUser.email) {
     const emailVerified = Boolean(
@@ -91,7 +87,7 @@ export async function getCurrentDonor(): Promise<AuthenticatedDonor | null> {
           data: { donorId: donor.id, userId: user.id },
         });
         donorId = donor.id;
-        orgName = donor.organizationName ?? donor.name ?? orgName;
+        orgName = donor.organizationName?.trim() || orgName;
       } catch {
         const again = await prisma.donorUser.findUnique({
           where: { userId: user.id },
@@ -102,7 +98,7 @@ export async function getCurrentDonor(): Promise<AuthenticatedDonor | null> {
         });
         donorId = again?.donorId ?? null;
         if (again?.donor) {
-          orgName = again.donor.organizationName ?? again.donor.name ?? orgName;
+          orgName = again.donor.organizationName?.trim() || orgName;
         }
       }
     }

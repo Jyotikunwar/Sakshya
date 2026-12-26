@@ -1,10 +1,16 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { getPortalGuardState } from "@/lib/auth";
 import { getManagerProjectsData } from "@/app/actions/manager/project";
 import ManagerProjectsClient from "@/components/Manager/ManagerProjectsClient";
+import PortalRedirect from "@/components/auth/PortalRedirect";
 
 async function ManagerProjectsLoader() {
   await connection();
+  const guard = await getPortalGuardState(["PROJECT_MANAGER"]);
+  if (!guard.ok) {
+    return guard.redirectTo ? <PortalRedirect to={guard.redirectTo} /> : null;
+  }
   const data = await getManagerProjectsData();
   return <ManagerProjectsClient initialData={data} />;
 }

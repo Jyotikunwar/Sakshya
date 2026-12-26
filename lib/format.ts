@@ -49,3 +49,109 @@ export function timeAgo(date: Date, now: Date = new Date()): string {
   const diffYears = Math.floor(diffMonths / 12);
   return `${diffYears} ${diffYears === 1 ? "year" : "years"} ago`;
 }
+
+const HIDDEN_AUDIT_KEYS = new Set([
+  "projectId",
+  "activityId",
+  "targetId",
+  "donorId",
+  "userId",
+  "organizationId",
+  "recordId",
+]);
+
+const AUDIT_KEY_LABELS: Record<string, string> = {
+  code: "Code",
+  groupCode: "Code",
+  projectCode: "Project",
+  projectName: "Project",
+  activityCode: "Activity",
+  activityTitle: "Activity",
+  title: "Title",
+  name: "Name",
+  fullName: "Name",
+  description: "Details",
+  reason: "Reason",
+  note: "Note",
+  decisionNotes: "Decision",
+  amount: "Amount",
+  previousBudget: "Previous Budget",
+  newBudget: "New Budget",
+  category: "Category",
+  method: "Method",
+  role: "Role",
+  status: "Status",
+  phone: "Phone",
+  department: "Department",
+  resubmittedFromCode: "Resubmitted From",
+  overspendAcknowledged: "Overrun Acknowledged",
+};
+
+function formatAuditValue(key: string, val: unknown): string {
+  if (val === null || val === undefined || val === "") return "";
+  if (typeof val === "number") {
+    if (
+      key.toLowerCase().includes("amount") ||
+      key.toLowerCase().includes("budget")
+    ) {
+      return npr(val);
+    }
+    return val.toLocaleString("en-IN");
+  }
+  if (typeof val === "boolean") return val ? "Yes" : "No";
+  if (Array.isArray(val)) return `${val.length} item(s)`;
+  if (typeof val === "object") return "Updated details";
+  return String(val);
+}
+
+export function parseAuditEntries(
+  details: string | null | undefined
+): { label: string; value: string }[] {
+  const raw = String(details ?? "").trim();
+  if (!raw) return [];
+  if (!raw.startsWith("{") && !raw.startsWith("[")) {
+    return [{ label: "Summary", value: raw }];
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return [{ label: "Summary", value: raw }];
+    }
+    const entries: { label: string; value: string }[] = [];
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (HIDDEN_AUDIT_KEYS.has(k)) continue;
+      const formatted = formatAuditValue(k, v);
+      if (!formatted) continue;
+      const label =
+        AUDIT_KEY_LABELS[k] ??
+        k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+      entries.push({ label, value: formatted });
+    }
+    return entries;
+  } catch {
+    return [{ label: "Summary", value: raw }];
+  }
+}
+
+export function formatAuditDetails(
+  action: string,
+  details: string | null | undefined
+): string {
+  const entries = parseAuditEntries(details);
+  if (entries.length === 0) return action.replaceAll("_", " ");
+  if (entries.length === 1 && entries[0].label === "Summary") {
+    return entries[0].value;
+  }
+  const byLabel = new Map(entries.map((e) => [e.label, e.value]));
+  const title = byLabel.get("Title") || byLabel.get("Name") || byLabel.get("Code");
+  const desc =
+    byLabel.get("Details") ||
+    byLabel.get("Reason") ||
+    byLabel.get("Note") ||
+    byLabel.get("Amount");
+  if (title && desc && title !== desc) return `${title} — ${desc}`;
+  return entries
+    .slice(0, 3)
+    .map((e) => `${e.label}: ${e.value}`)
+    .join(" · ");
+}

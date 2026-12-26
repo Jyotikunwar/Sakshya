@@ -1,10 +1,10 @@
-
 "use client";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ElementType } from "react";
+import { useEffect, useState, type ElementType } from "react";
 import { logoutAction } from "@/lib/auth-actions";
+import { getPortalSidebarState, type PortalSidebarState } from "@/app/actions/topbar";
 import { ResponsiveSidebarAside } from "@/components/shared/PortalSidebarContext";
 import {
   LayoutDashboard,
@@ -56,11 +56,26 @@ const menuGroups: MenuGroup[] = [
 ];
 
 export default function FinanceSidebar({
-  rejectedCount = 0,
+  rejectedCount: propRejectedCount,
+  initialState = null,
 }: {
   rejectedCount?: number;
+  initialState?: PortalSidebarState | null;
 }) {
   const pathname = usePathname();
+  const [sidebarState, setSidebarState] = useState<PortalSidebarState | null>(initialState);
+
+  useEffect(() => {
+    let active = true;
+    void getPortalSidebarState().then((res) => {
+      if (active && res) setSidebarState(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  const rejectedCount = propRejectedCount ?? sidebarState?.rejectedExpenses ?? 0;
 
   function handleLogout() {
     if (!window.confirm("Log out of the finance portal?")) return;
@@ -75,12 +90,12 @@ export default function FinanceSidebar({
           S
         </span>
 
-        <div>
+        <div className="min-w-0">
           <h1 className="text-base font-bold leading-tight tracking-tight text-white">
             SAKSHYA
           </h1>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Finance Officer
+          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            {sidebarState?.organizationName || "Finance Officer"}
           </p>
         </div>
       </div>
@@ -124,7 +139,7 @@ export default function FinanceSidebar({
                     {item.badge && rejectedCount > 0 && (
                       <span
                         className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-xs"
-                        title={`${rejectedCount} rejected expenses need your fix`}
+                        title={`${rejectedCount} rejected expense${rejectedCount === 1 ? "" : "s"} need correction`}
                       >
                         {rejectedCount}
                       </span>

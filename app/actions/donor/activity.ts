@@ -16,6 +16,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentDonor } from "@/lib/donor-auth";
+import { signEvidenceUrlMap } from "@/lib/storage-evidence";
 import {
   FundingStatus,
   ProjectStatus,
@@ -35,7 +36,7 @@ export type DonorActivity = {
   description: string;
   date: string; // YYYY-MM-DD
   location: string;
-  participants: number;
+  participants: number | null;
   status: "Verified";
   evidence: string[];
 };
@@ -45,6 +46,8 @@ export type DonorActivityReview = {
   rating: number;
   comment: string;
   date: string; // YYYY-MM-DD
+  managerReply?: string;
+  repliedAt?: string;
 };
 
 export type DonorActivityReviewProject = { id: string; name: string };
@@ -78,7 +81,31 @@ const SUPPORTED_FUNDING = [
   FundingStatus.DISPUTED,
 ];
 
-const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+const PEOPLE_UNITS = new Set([
+  "people",
+  "students",
+  "beneficiaries",
+  "participants",
+  "women",
+  "children",
+  "patients",
+  "youth",
+  "farmers",
+]);
+
+function cleanActivityDescription(
+  rawDesc: string | null | undefined,
+  updateDescs: Array<string | null | undefined>
+): string {
+  const trimmed = rawDesc?.trim() ?? "";
+  const isDefault =
+    trimmed.toLowerCase() ===
+    "project operational activity configured by project manager.";
+  const fromUpdates = updateDescs.find((d) => d?.trim())?.trim() ?? "";
+  if (fromUpdates && (!trimmed || isDefault)) return fromUpdates;
+  if (trimmed && !isDefault) return trimmed;
+  return "";
+}
 
 // "en-CA" gives YYYY-MM-DD. Nepal time so a late-night save shows the right day.
 const isoDay = (d: Date, timeZone = "Asia/Kathmandu") =>
@@ -150,7 +177,22 @@ export async function getDonorActivityReviewsData(): Promise<DonorActivityReview
           updates: {
             where: { status: VerificationStatus.VERIFIED },
             orderBy: { updateDate: "desc" },
-            select: { description: true, participants: true },
+            select: {
+              description: true,
+              participants: true,
+              maleCount: true,
+              femaleCount: true,
+              otherGenderCount: true,
+            },
+          },
+          targetUpdates: {
+            where: { status: VerificationStatus.VERIFIED },
+            orderBy: { updateDate: "desc" },
+            select: {
+              actualValue: true,
+              description: true,
+              target: { select: { unit: true } },
+            },
           },
         },
       },
@@ -161,6 +203,11 @@ export async function getDonorActivityReviewsData(): Promise<DonorActivityReview
     id: p.id,
     name: p.name,
   }));
+
+  const rawEvidenceUrls = projectRows.flatMap((p) =>
+    p.activities.flatMap((a) => a.evidence.map((ev) => ev.fileUrl))
+  );
+  const signedMap = await signEvidenceUrlMap(rawEvidenceUrls);
 
   const activities: DonorActivity[] = [];
 
@@ -178,13 +225,26 @@ export async function getDonorActivityReviewsData(): Promise<DonorActivityReview
       for (const ev of a.evidence) {
         if (seen.has(ev.fileUrl)) continue;
         seen.add(ev.fileUrl);
-        evidence.push(ev.fileUrl);
+        evidence.push(signedMap.get(ev.fileUrl) ?? ev.fileUrl);
       }
 
-      const participants = a.updates.reduce(
-        (sum, u) => sum + (u.participants ?? 0),
-        0
-      );
+      const updateParticipants = a.updates.reduce((sum, u) => {
+        const direct = u.participants ?? 0;
+        if (direct > 0) return sum + direct;
+        return sum + (u.maleCount ?? 0) + (u.femaleCount ?? 0) + (u.otherGenderCount ?? 0);
+      }, 0);
+
+      const targetPeople = a.targetUpdates.reduce((sum, tu) => {
+        const unit = tu.target.unit.trim().toLowerCase();
+        return PEOPLE_UNITS.has(unit) ? sum + Math.round(Number(tu.actualValue)) : sum;
+      }, 0);
+
+      const resolvedParticipants =
+        updateParticipants > 0
+          ? updateParticipants
+          : targetPeople > 0
+          ? targetPeople
+          : null;
 
       const dateSource = a.endDate ?? a.startDate ?? a.createdAt;
 
@@ -194,13 +254,13 @@ export async function getDonorActivityReviewsData(): Promise<DonorActivityReview
         projectId: p.id,
         projectName: p.name,
         title: a.title,
-        description:
-          a.description?.trim() ||
-          a.updates.find((u) => u.description?.trim())?.description?.trim() ||
-          "",
-        date: isoDate(dateSource),
+        description: cleanActivityDescription(a.description, [
+          ...a.updates.map((u) => u.description),
+          ...a.targetUpdates.map((tu) => tu.description),
+        ]),
+        date: dateSource.toISOString().slice(0, 10),
         location: a.location?.trim() || projectLocation,
-        participants,
+        participants: resolvedParticipants,
         status: "Verified",
         evidence,
       });
@@ -219,6 +279,8 @@ export async function getDonorActivityReviewsData(): Promise<DonorActivityReview
             activityId: true,
             rating: true,
             comment: true,
+            managerReply: true,
+            repliedAt: true,
             updatedAt: true,
           },
         })
@@ -229,6 +291,8 @@ export async function getDonorActivityReviewsData(): Promise<DonorActivityReview
     rating: r.rating,
     comment: r.comment ?? "",
     date: isoDay(r.updatedAt),
+    managerReply: r.managerReply?.trim() || undefined,
+    repliedAt: r.repliedAt ? isoDay(r.repliedAt) : undefined,
   }));
 
   return { donor: donorMeta, projects, activities, reviews };
@@ -281,7 +345,13 @@ export async function saveDonorActivityReview(
           },
         },
       },
-      select: { id: true, code: true, title: true, projectId: true },
+      select: {
+        id: true,
+        code: true,
+        title: true,
+        projectId: true,
+        project: { select: { organizationId: true, name: true } },
+      },
     });
 
     if (!activity) {
@@ -309,6 +379,26 @@ export async function saveDonorActivityReview(
         update: { rating, comment },
       });
 
+      const managers = await tx.user.findMany({
+        where: {
+          organizationId: activity.project.organizationId,
+          role: "PROJECT_MANAGER",
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      if (managers.length > 0) {
+        await tx.notification.createMany({
+          data: managers.map((m) => ({
+            userId: m.id,
+            type: "ACTIVITY" as const,
+            title: existing ? "Donor updated activity review" : "New donor activity review",
+            message: `${donor.name} rated ${activity.code} (${activity.title}) ${rating}/5: "${comment.slice(0, 120)}"`,
+            link: "/manager/activities",
+          })),
+        });
+      }
+
       await tx.auditLog.create({
         data: {
           userId: donor.userId,
@@ -323,6 +413,7 @@ export async function saveDonorActivityReview(
     });
 
     revalidatePath("/donor/activity");
+    revalidatePath("/manager/activities");
     return { ok: true, data: await getDonorActivityReviewsData() };
   } catch (err) {
     console.error("saveDonorActivityReview failed", err);

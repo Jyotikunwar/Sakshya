@@ -16,7 +16,10 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentDonor } from "@/lib/donor-auth";
-import { computeProjectProgress } from "@/lib/target-metrics";
+import {
+  computeProjectProgress,
+  selectProjectProgressTargets,
+} from "@/lib/target-metrics";
 import {
   ExpenseStatus,
   FundingStatus,
@@ -209,6 +212,7 @@ export async function getDonorReportsData(): Promise<DonorReportsData> {
             title: true,
             level: true,
             weight: true,
+            isMaster: true,
             targetValue: true,
             unit: true,
             updates: {
@@ -264,30 +268,37 @@ export async function getDonorReportsData(): Promise<DonorReportsData> {
       };
     });
 
+    const progressTargets = selectProjectProgressTargets(p.targets);
     const progress = Math.round(
       computeProjectProgress(
-        targets.map((t) => ({
-          weight: p.targets.find((x) => x.id === t.id)?.weight ?? 0,
-          targetValue: t.target,
-          verifiedActual: t.actual,
-        }))
+        progressTargets.map((pt) => {
+          const match = targets.find((x) => x.id === pt.id);
+          return {
+            weight: pt.weight,
+            targetValue: match?.target ?? Number(pt.targetValue),
+            verifiedActual: match?.actual ?? 0,
+          };
+        })
       )
     );
 
     const spent = spentByProject.get(p.id) ?? 0;
     const confirmed = confirmedByProject.get(p.id) ?? 0;
 
-    let cost: DonorReportCost | null = null;
-    if (p.mainTargetId) {
-      const main = targets.find((t) => t.id === p.mainTargetId);
-      if (main && main.actual > 0 && spent > 0) {
-        cost = {
-          amount: Math.round(spent / main.actual),
-          unit: main.unit,
-          basedOn: main.title,
-        };
-      }
-    }
+    const main =
+      (p.mainTargetId
+        ? targets.find((t) => t.id === p.mainTargetId)
+        : undefined) ??
+      targets[0] ??
+      null;
+    const cost: DonorReportCost | null =
+      main && main.actual > 0 && spent > 0
+        ? {
+            amount: Math.round(spent / main.actual),
+            unit: main.unit,
+            basedOn: main.title,
+          }
+        : null;
 
     return {
       id: p.id,

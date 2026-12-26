@@ -2,11 +2,15 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireManager } from "@/lib/auth";
-import { npr, pct, timeAgo } from "@/lib/format";
+import { formatAuditDetails, npr, pct, timeAgo } from "@/lib/format";
 import {
   computeBudgetedCostPerUnit,
+  computeCostPerBeneficiary,
   computeCostPerResult,
-} from "@/lib/budget-metrics";
+  computeProjectProgressInt,
+  computeRemainingCash,
+  selectProjectProgressTargets,
+} from "@/lib/metrics";
 import type {
   DonorType,
   FundingStatus,
@@ -107,6 +111,8 @@ export async function getDashboardData(): Promise<DashboardData> {
           select: {
             id: true,
             unit: true,
+            weight: true,
+            isMaster: true,
             targetValue: true,
             updates: {
               where: { status: "VERIFIED" },
@@ -233,27 +239,29 @@ export async function getDashboardData(): Promise<DashboardData> {
   const verifiedBeneficiaries = verifiedBeneficiariesAgg._sum.participants ?? 0;
 
   // ---------- Projects + target achievement ----------
-  let targetSum = 0;
-  let achievedSum = 0;
+  const projectProgressValues: number[] = [];
 
   const projectRows = projects.map((p) => {
     const goals = p.targets.map((t) => ({
       id: t.id,
       unit: t.unit,
-      target: Number(t.targetValue),
-      achieved: t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0),
+      weight: t.weight,
+      isMaster: t.isMaster,
+      targetValue: Number(t.targetValue),
+      verifiedActual: t.updates.reduce((sum, u) => sum + Number(u.actualValue), 0),
     }));
 
-    for (const g of goals) {
-      targetSum += g.target;
-      achievedSum += Math.min(g.achieved, g.target);
-    }
+    const progressTargets = selectProjectProgressTargets(goals);
+    const progress =
+      progressTargets.length > 0
+        ? computeProjectProgressInt(progressTargets)
+        : p.status === "COMPLETED"
+          ? 100
+          : 0;
 
-    const ratioSum = goals.reduce(
-      (sum, g) => sum + (g.target > 0 ? Math.min(1, g.achieved / g.target) : 0),
-      0
-    );
-    const progress = goals.length ? Math.round((ratioSum / goals.length) * 100) : 0;
+    if (progressTargets.length > 0) {
+      projectProgressValues.push(progress);
+    }
 
     const primary =
       (p.mainTargetId ? goals.find((g) => g.id === p.mainTargetId) : undefined) ??
@@ -268,13 +276,23 @@ export async function getDashboardData(): Promise<DashboardData> {
       budgetUsed: pct(spent, Number(p.budget)),
       unit: primary?.unit ?? "result",
       costPerResult: primary
-        ? computeCostPerResult(spent, primary.achieved)
+        ? computeCostPerResult(spent, primary.verifiedActual)
         : null,
       budgetedCostPerUnit: primary
-        ? computeBudgetedCostPerUnit(Number(p.budget), primary.target)
+        ? computeBudgetedCostPerUnit(Number(p.budget), primary.targetValue)
         : null,
     };
   });
+
+  // Never sum raw quantities across different target units (e.g. Units + Students);
+  // average the unitless project progress percentages instead.
+  const overallTargetAchievement =
+    projectProgressValues.length > 0
+      ? Math.round(
+          projectProgressValues.reduce((s, v) => s + v, 0) /
+            projectProgressValues.length
+        )
+      : 0;
 
   // ---------- Funding ----------
   const fundingSum = (s: FundingStatus) =>
@@ -282,6 +300,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const confirmed = fundingSum("CONFIRMED");
   const pending = fundingSum("WAITING");
   const disputed = fundingSum("DISPUTED");
+  const remainingCash = computeRemainingCash(confirmed, totalExpenses);
 
   // ---------- Approvals ----------
   const approvalItems: DashboardApproval[] = [
@@ -342,16 +361,20 @@ export async function getDashboardData(): Promise<DashboardData> {
       ongoingProjects: projects.filter((p) => p.status === "ONGOING").length,
       completedProjects: projects.filter((p) => p.status === "COMPLETED").length,
       totalExpenses,
-      targetAchievement: pct(achievedSum, targetSum),
+      targetAchievement: overallTargetAchievement,
       pendingApprovals: expenseCount + reportCount + goalCount,
       verifiedBeneficiaries,
-      costPerBeneficiary: computeCostPerResult(totalExpenses, verifiedBeneficiaries),
+      costPerBeneficiary: computeCostPerBeneficiary(
+        totalExpenses,
+        verifiedBeneficiaries
+      ),
     },
     funding: {
       recorded: confirmed + pending + disputed,
       confirmed,
       pending,
       disputed,
+      remainingCash,
     },
     projects: projectRows,
     approvals: { items: approvalItems, expenseCount, reportCount, goalCount },
@@ -364,8 +387,8 @@ export async function getDashboardData(): Promise<DashboardData> {
     })),
     recentActivities: logs.map((l) => ({
       id: l.id,
-      title: l.action,
-      detail: l.details ? l.details : l.module,
+      title: l.action.replaceAll("_", " "),
+      detail: formatAuditDetails(l.action, l.details || l.module),
       time: timeAgo(l.createdAt, now),
     })),
   };

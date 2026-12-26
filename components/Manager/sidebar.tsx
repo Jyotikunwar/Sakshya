@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ElementType } from "react";
+import { useEffect, useState, type ElementType } from "react";
 import { logoutAction } from "@/lib/auth-actions";
+import { getPortalSidebarState, type PortalSidebarState } from "@/app/actions/topbar";
 import { ResponsiveSidebarAside } from "@/components/shared/PortalSidebarContext";
 import {
   LayoutDashboard,
@@ -20,7 +21,8 @@ import {
   LogOut,
 } from "lucide-react";
 
-type Item = { label: string; href: string; icon: ElementType; badge?: number };
+type BadgeKey = "pendingTargetReviews" | "pendingExpenses" | "disputedFunding";
+type Item = { label: string; href: string; icon: ElementType; badgeKey?: BadgeKey };
 type Group = { title: string; items: Item[] };
 
 const groups: Group[] = [
@@ -29,10 +31,25 @@ const groups: Group[] = [
     items: [
       { label: "Dashboard", href: "/manager/dashboard", icon: LayoutDashboard },
       { label: "Projects", href: "/manager/projects", icon: FolderKanban },
-      { label: "Target vs Actual", href: "/manager/target", icon: Target },
+      {
+        label: "Target vs Actual",
+        href: "/manager/target",
+        icon: Target,
+        badgeKey: "pendingTargetReviews",
+      },
       { label: "Activities", href: "/manager/activities", icon: ListTodo },
-      { label: "Expenses", href: "/manager/expenses", icon: Receipt },
-      { label: "Funding", href: "/manager/funding", icon: Coins },
+      {
+        label: "Expenses",
+        href: "/manager/expenses",
+        icon: Receipt,
+        badgeKey: "pendingExpenses",
+      },
+      {
+        label: "Funding",
+        href: "/manager/funding",
+        icon: Coins,
+        badgeKey: "disputedFunding",
+      },
     ],
   },
   {
@@ -46,14 +63,27 @@ const groups: Group[] = [
   },
   {
     title: "Preferences",
-    items: [
-      { label: "Settings", href: "/manager/settings", icon: Settings },
-    ],
+    items: [{ label: "Settings", href: "/manager/settings", icon: Settings }],
   },
 ];
 
-export default function Sidebar() {
+export default function Sidebar({
+  initialState = null,
+}: {
+  initialState?: PortalSidebarState | null;
+}) {
   const pathname = usePathname();
+  const [sidebarState, setSidebarState] = useState<PortalSidebarState | null>(initialState);
+
+  useEffect(() => {
+    let active = true;
+    void getPortalSidebarState().then((res) => {
+      if (active && res) setSidebarState(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   function handleLogout() {
     if (!window.confirm("Log out of the project manager portal?")) return;
@@ -66,10 +96,10 @@ export default function Sidebar() {
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 font-bold text-base text-white shadow-xs">
           S
         </span>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-base font-bold tracking-tight text-white leading-tight">SAKSHYA</h1>
-          <p className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-            Project Manager
+          <p className="truncate text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            {sidebarState?.organizationName || "Project Manager"}
           </p>
         </div>
       </div>
@@ -85,7 +115,7 @@ export default function Sidebar() {
                 const active =
                   pathname === item.href || pathname.startsWith(`${item.href}/`);
                 const IconComponent = item.icon;
-                const badge = item.badge;
+                const badge = item.badgeKey ? (sidebarState?.[item.badgeKey] ?? 0) : 0;
                 return (
                   <Link
                     key={item.href}
@@ -98,8 +128,12 @@ export default function Sidebar() {
                   >
                     <IconComponent className="h-4.5 w-4.5 shrink-0" />
                     <span className="flex-1">{item.label}</span>
-                    {badge !== undefined && badge > 0 && (
-                      <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-xs">
+                    {badge > 0 && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold text-white shadow-xs ${
+                          item.badgeKey === "disputedFunding" ? "bg-rose-600" : "bg-amber-500"
+                        }`}
+                      >
                         {badge}
                       </span>
                     )}

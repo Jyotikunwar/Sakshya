@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   useTransition,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
@@ -15,7 +14,6 @@ import {
   Target,
   CheckCircle2,
   Clock,
-  Plus,
   Eye,
   X,
   Check,
@@ -35,8 +33,13 @@ import StatCard from "@/components/StatCard";
 import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
 import { npr } from "@/lib/format";
 import {
+  computeBudgetedCostPerUnit,
+  computeCostPerResult,
+  computeProjectProgress,
+  computeTargetProgressPct,
+} from "@/lib/metrics";
+import {
   getTargetPageData,
-  createTarget,
   approveUpdate,
   rejectUpdate,
 } from "@/app/actions/manager/target";
@@ -47,9 +50,7 @@ import type {
   StaffUpdate,
   TargetItem,
   ProjectInfo,
-  ActivityOption,
   ActivityComparisonRow,
-  StaffMember,
 } from "@/app/actions/manager/target";
 import { FileText, ExternalLink } from "lucide-react";
 /* ------------------------------------------------------------------ */
@@ -67,29 +68,24 @@ const rejectionPresets = [
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-const inputCls =
-  "mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100";
-const labelCls = "text-xs font-bold text-slate-700 uppercase tracking-wide";
-
 // NPR in lakh/crore format, for example NPR 1,923
-const round1 = (n: number) => Math.round(n * 10) / 10;
 const singular = (unit: string) => (unit.endsWith("s") ? unit.slice(0, -1) : unit);
 const shortName = (name: string) =>
   name.replace("Community ", "").replace(" Initiative", "");
 
 function rawPercent(t: TargetItem) {
-  return t.target > 0 ? round1((t.actual / t.target) * 100) : 0;
+  return computeTargetProgressPct(t.actual, t.target);
 }
 
-// Overall progress = weighted average of each target's achievement, capped at 100% per target.
+// Overall progress = weighted average (equal weight when total weight is 0), capped at 100% per target.
 function overallProgress(list: TargetItem[]) {
-  const totalWeight = list.reduce((s, t) => s + t.weight, 0);
-  if (totalWeight === 0) return 0;
-  const sum = list.reduce(
-    (s, t) => s + t.weight * Math.min(t.target > 0 ? t.actual / t.target : 0, 1),
-    0
+  return computeProjectProgress(
+    list.map((t) => ({
+      weight: t.weight,
+      targetValue: t.target,
+      verifiedActual: t.actual,
+    }))
   );
-  return round1((sum / totalWeight) * 100);
 }
 
 // How much of the project time has passed (informational only, not an alert).
@@ -291,9 +287,7 @@ export default function TargetVsActualPage() {
   const [targets, setTargets] = useState<TargetItem[]>([]);
   const [staffUpdates, setStaffUpdates] = useState<StaffUpdate[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
-  const [activities, setActivities] = useState<ActivityOption[]>([]);
   const [activityComparisons, setActivityComparisons] = useState<ActivityComparisonRow[]>([]);
-  const [staff, setStaff] = useState<StaffMember[]>([]);
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -306,7 +300,6 @@ export default function TargetVsActualPage() {
   const [chartView, setChartView] = useState<"column" | "horizontal">("column");
 
   // Modals
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [reviewingUpdate, setReviewingUpdate] = useState<StaffUpdate | null>(null);
   const [reviewFeedback, setReviewFeedback] = useState("");
   const [reviewError, setReviewError] = useState("");
@@ -321,19 +314,6 @@ export default function TargetVsActualPage() {
     message: string;
   } | null>(null);
 
-  // New target form (newStaff holds the staff user id)
-  const [newTitle, setNewTitle] = useState("");
-  const [newDescription, setNewDescription] = useState("");
-  const [newProject, setNewProject] = useState("");
-  const [newActivityId, setNewActivityId] = useState("");
-  const [newLevel, setNewLevel] = useState<TargetLevel>("Output");
-  const [newTargetVal, setNewTargetVal] = useState("");
-  const [newUnit, setNewUnit] = useState("students");
-  const [newWeight, setNewWeight] = useState("");
-  const [newStaff, setNewStaff] = useState("");
-  const [newDeadline, setNewDeadline] = useState("2026-12-31");
-  const [formError, setFormError] = useState("");
-
   // Load everything from the database
   async function loadData() {
     const res = await getTargetPageData();
@@ -344,14 +324,10 @@ export default function TargetVsActualPage() {
     }
     const d = res.data;
     setProjects(d.projects);
-    setActivities(d.activities);
     setActivityComparisons(d.activityComparisons);
-    setStaff(d.staff);
     setTargets(d.targets);
     setStaffUpdates(d.staffUpdates);
     setCurrentUser(d.currentUser);
-    setNewProject((p) => p || d.projects[0]?.name || "");
-    setNewStaff((s) => s || d.staff[0]?.id || "");
     setLoadError("");
     setLoading(false);
   }
@@ -367,14 +343,10 @@ export default function TargetVsActualPage() {
       }
       const d = res.data;
       setProjects(d.projects);
-      setActivities(d.activities);
       setActivityComparisons(d.activityComparisons);
-      setStaff(d.staff);
       setTargets(d.targets);
       setStaffUpdates(d.staffUpdates);
       setCurrentUser(d.currentUser);
-      setNewProject((p) => p || d.projects[0]?.name || "");
-      setNewStaff((s) => s || d.staff[0]?.id || "");
       setLoadError("");
       setLoading(false);
     });
@@ -435,9 +407,10 @@ export default function TargetVsActualPage() {
         weightTotal,
         expected: expectedPct(p.start, p.end),
         spent: p.spent,
-        costPerResult: main && main.actual > 0 && p.spent > 0 ? Math.round(p.spent / main.actual) : null,
-        budgetedCostPerUnit:
-          main && main.target > 0 && p.budget > 0 ? Math.round(p.budget / main.target) : null,
+        costPerResult: main ? computeCostPerResult(p.spent, main.actual) : null,
+        budgetedCostPerUnit: main
+          ? computeBudgetedCostPerUnit(p.budget, main.target)
+          : null,
         costUnit: main ? singular(main.unit) : "result",
         mainTitle: main?.title ?? "",
       };
@@ -496,82 +469,6 @@ export default function TargetVsActualPage() {
             };
           });
 
-  const selectedProjectObj = useMemo(
-    () => projects.find((p) => p.name === newProject) ?? null,
-    [projects, newProject]
-  );
-  const activitiesForNewProject = useMemo(
-    () =>
-      selectedProjectObj
-        ? activities.filter((a) => a.projectId === selectedProjectObj.id)
-        : [],
-    [activities, selectedProjectObj]
-  );
-
-  // Add target
-  function weightUsed(project: string) {
-    return targets.filter((t) => t.projectName === project).reduce((s, t) => s + t.weight, 0);
-  }
-  const weightLeft = Math.max(0, 100 - weightUsed(newProject));
-
-  function openAddModal() {
-    if (selectedProject !== "All Projects") setNewProject(selectedProject);
-    setNewActivityId("");
-    setNewDescription("");
-    setFormError("");
-    setIsAddModalOpen(true);
-  }
-
-  function handleSaveNewTarget(e: FormEvent) {
-    e.preventDefault();
-    const value = Number(newTargetVal);
-    const weight = Number(newWeight);
-    const project = projects.find((p) => p.name === newProject);
-    if (!project) return setFormError("Select a project.");
-    if (!newTitle.trim()) return setFormError("Target title is required.");
-    if (!(value > 0)) return setFormError("Target value must be greater than 0.");
-    if (!Number.isInteger(weight) || weight < 1 || weight > 100) {
-      return setFormError("Weight must be a whole number from 1 to 100.");
-    }
-    if (weight > weightLeft) {
-      return setFormError(
-        `Weights in this project add up to ${weightUsed(newProject)}% already. Only ${weightLeft}% is left, so this weight is too high.`
-      );
-    }
-    if (!newStaff) return setFormError("Choose a staff member.");
-    if (!newDeadline) return setFormError("Deadline is required.");
-
-    startSaving(async () => {
-      const res = await createTarget({
-        projectId: project.id,
-        activityId: newActivityId || undefined,
-        title: newTitle,
-        description: newDescription,
-        level: newLevel,
-        weight,
-        targetValue: value,
-        unit: newUnit,
-        assignedToId: newStaff,
-        deadline: newDeadline,
-      });
-      if (!res.ok) return setFormError(res.error);
-
-      await loadData();
-      setIsAddModalOpen(false);
-      setNewTitle("");
-      setNewDescription("");
-      setNewActivityId("");
-      setNewTargetVal("");
-      setNewWeight("");
-      setFormError("");
-      setNotice({
-        type: "success",
-        title: `${res.data.code} added`,
-        message: `${res.data.title} (${newLevel}, weight ${weight}%) was added to ${newProject}. It is recorded in the Audit Log.`,
-      });
-    });
-  }
-
   // Review, approve, reject
   function openReview(update: StaffUpdate) {
     setReviewError("");
@@ -601,8 +498,9 @@ export default function TargetVsActualPage() {
       setNotice({
         type: "success",
         title: `Approved: +${update.submittedActual} ${update.unit}`,
-        message: `${target.title} went from ${previous.toLocaleString()} to ${updated.toLocaleString()} ${update.unit} (${round1(
-          target.target > 0 ? (updated / target.target) * 100 : 0
+        message: `${target.title} went from ${previous.toLocaleString()} to ${updated.toLocaleString()} ${update.unit} (${computeTargetProgressPct(
+          updated,
+          target.target
         )}% of target). The graph, overall progress and cost per result now include it. The approval is recorded in the Audit Log.`,
       });
     });
@@ -644,8 +542,9 @@ export default function TargetVsActualPage() {
     : undefined;
   const reviewAfter =
     reviewingUpdate && reviewTarget ? reviewTarget.actual + reviewingUpdate.submittedActual : 0;
-  const reviewAfterPct =
-    reviewTarget && reviewTarget.target > 0 ? round1((reviewAfter / reviewTarget.target) * 100) : 0;
+  const reviewAfterPct = reviewTarget
+    ? computeTargetProgressPct(reviewAfter, reviewTarget.target)
+    : 0;
   const reviewIsOwn = !!reviewingUpdate && reviewingUpdate.staffId === currentUser?.id;
   const reviewMissingLocation = reviewingUpdate
     ? reviewingUpdate.evidencePhotos.filter((p) => !p.location).length
@@ -718,7 +617,7 @@ export default function TargetVsActualPage() {
           </div>
         )}
 
-        {/* Filters and Add Target */}
+        {/* Filters */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
@@ -759,21 +658,11 @@ export default function TargetVsActualPage() {
               </select>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={openAddModal}
-            disabled={projects.length === 0}
-            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Plus className="h-4 w-4" />
-            Add Target
-          </button>
         </div>
 
         {projects.length === 0 && (
           <p className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center text-xs text-slate-500">
-            No projects yet. Create a project first, then add its targets here.
+            No projects yet. Create a project with master targets from the Projects page first.
           </p>
         )}
 
@@ -1301,19 +1190,64 @@ export default function TargetVsActualPage() {
                           {row.assignedStaff}
                         </td>
                         <td className="py-3 pr-4 font-semibold text-slate-900 whitespace-nowrap">
-                          {row.targetValue.toLocaleString()} {row.unit}
+                          {row.hasMixedUnits ? (
+                            <div className="flex flex-col gap-0.5">
+                              {row.unitBreakdown.map((u) => (
+                                <span key={u.unit}>
+                                  {u.target.toLocaleString()} {u.unit}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            `${row.targetValue.toLocaleString()} ${row.unit}`
+                          )}
                         </td>
                         <td className="py-3 pr-4 font-bold text-emerald-700 whitespace-nowrap">
-                          {row.verifiedActual.toLocaleString()} {row.unit}
+                          {row.hasMixedUnits ? (
+                            <div className="flex flex-col gap-0.5">
+                              {row.unitBreakdown.map((u) => (
+                                <span key={u.unit}>
+                                  {u.actual.toLocaleString()} {u.unit}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            `${row.verifiedActual.toLocaleString()} ${row.unit}`
+                          )}
                         </td>
                         <td className="py-3 pr-4 font-semibold text-slate-700 whitespace-nowrap">
-                          {row.remaining.toLocaleString()} {row.unit}
+                          {row.hasMixedUnits ? (
+                            <div className="flex flex-col gap-0.5">
+                              {row.unitBreakdown.map((u) => (
+                                <span key={u.unit}>
+                                  {u.remaining.toLocaleString()} {u.unit}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            `${row.remaining.toLocaleString()} ${row.unit}`
+                          )}
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap">
                           {row.pendingCount > 0 ? (
-                            <span className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 border border-amber-200">
-                              +{row.pendingValue.toLocaleString()} ({row.pendingCount})
-                            </span>
+                            row.hasMixedUnits ? (
+                              <div className="flex flex-col gap-0.5">
+                                {row.unitBreakdown
+                                  .filter((u) => u.pending > 0)
+                                  .map((u) => (
+                                    <span
+                                      key={u.unit}
+                                      className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 border border-amber-200"
+                                    >
+                                      +{u.pending.toLocaleString()} {u.unit}
+                                    </span>
+                                  ))}
+                              </div>
+                            ) : (
+                              <span className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 border border-amber-200">
+                                +{row.pendingValue.toLocaleString()} ({row.pendingCount})
+                              </span>
+                            )
                           ) : (
                             <span className="text-slate-400">None</span>
                           )}
@@ -1588,199 +1522,7 @@ export default function TargetVsActualPage() {
         </section>
       </main>
 
-      {/* MODAL 1: Add Target */}
-      {isAddModalOpen && (
-        <Modal
-          title="Add Target"
-          subtitle="Set a planned target, its level and weight"
-          onClose={() => setIsAddModalOpen(false)}
-        >
-          <form
-            onSubmit={handleSaveNewTarget}
-            className="flex flex-1 flex-col gap-4 overflow-y-auto p-6"
-          >
-            <label className="block">
-              <span className={labelCls}>
-                Project <span className="text-rose-500">*</span>
-              </span>
-              <select
-                value={newProject}
-                onChange={(e) => {
-                  setNewProject(e.target.value);
-                  setNewActivityId("");
-                }}
-                className={`${inputCls} cursor-pointer`}
-              >
-                {PROJECTS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className={labelCls}>Linked Activity (optional)</span>
-              <select
-                value={newActivityId}
-                onChange={(e) => setNewActivityId(e.target.value)}
-                className={`${inputCls} cursor-pointer`}
-              >
-                <option value="">
-                  {activitiesForNewProject.length > 0
-                    ? "Link to project activity..."
-                    : "No activities in this project yet"}
-                </option>
-                {activitiesForNewProject.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} · {a.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className={labelCls}>
-                Target title / indicator <span className="text-rose-500">*</span>
-              </span>
-              <input
-                type="text"
-                placeholder="e.g. Students Trained in Coding"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                className={inputCls}
-              />
-            </label>
-
-            <label className="block">
-              <span className={labelCls}>Description</span>
-              <textarea
-                rows={2}
-                placeholder="Describe what this target measures and how it will be verified..."
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-                className={`${inputCls} resize-none`}
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-4">
-              <label className="block">
-                <span className={labelCls}>Level</span>
-                <select
-                  value={newLevel}
-                  onChange={(e) => setNewLevel(e.target.value as TargetLevel)}
-                  className={`${inputCls} cursor-pointer`}
-                >
-                  <option value="Output">Output (what was delivered)</option>
-                  <option value="Outcome">Outcome (lasting change)</option>
-                </select>
-              </label>
-
-              <label className="block">
-                <span className={labelCls}>
-                  Weight (%) <span className="text-rose-500">*</span>
-                </span>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  placeholder={`Up to ${weightLeft}`}
-                  value={newWeight}
-                  onChange={(e) => setNewWeight(e.target.value)}
-                  className={inputCls}
-                />
-                <span className={`mt-1 block text-[11px] ${weightLeft === 0 ? "font-semibold text-rose-600" : "text-slate-400"}`}>
-                  {weightLeft === 0
-                    ? "Weights already add up to 100%. Lower another target's weight first."
-                    : `${weightLeft}% left in this project (weights should add up to 100%).`}
-                </span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <label className="block">
-                <span className={labelCls}>
-                  Target value <span className="text-rose-500">*</span>
-                </span>
-                <input
-                  type="number"
-                  min="1"
-                  placeholder="e.g. 500"
-                  value={newTargetVal}
-                  onChange={(e) => setNewTargetVal(e.target.value)}
-                  className={inputCls}
-                />
-              </label>
-
-              <label className="block">
-                <span className={labelCls}>Unit</span>
-                <input
-                  type="text"
-                  placeholder="e.g. students, schools"
-                  value={newUnit}
-                  onChange={(e) => setNewUnit(e.target.value)}
-                  className={inputCls}
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <label className="block">
-                <span className={labelCls}>Assigned staff</span>
-                <select
-                  value={newStaff}
-                  onChange={(e) => setNewStaff(e.target.value)}
-                  className={`${inputCls} cursor-pointer`}
-                >
-                  {staff.length === 0 && <option value="">No staff available</option>}
-                  {staff.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block">
-                <span className={labelCls}>Deadline</span>
-                <input
-                  type="date"
-                  value={newDeadline}
-                  onChange={(e) => setNewDeadline(e.target.value)}
-                  className={inputCls}
-                />
-              </label>
-            </div>
-
-            {formError && (
-              <p role="alert" className="flex items-start gap-1.5 text-xs font-semibold text-rose-600">
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                {formError}
-              </p>
-            )}
-
-            <div className="mt-2 flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setIsAddModalOpen(false)}
-                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isSaving}
-                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Check className="h-4 w-4" />
-                {isSaving ? "Saving…" : "Save Target"}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
-
-      {/* MODAL 2: Review staff update */}
+      {/* MODAL: Review staff update */}
       {reviewingUpdate && reviewTarget && (
         <Modal
           title="Review Staff Update"

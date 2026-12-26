@@ -216,6 +216,7 @@ export default function FinanceDashboardPage() {
   const overspentProjects = projects.filter(
     (p) => p.approvedSpending > p.confirmedFunding
   );
+  const unfundedProjects = projects.filter((p) => p.confirmedFunding <= 0);
 
   return (
     <>
@@ -228,6 +229,21 @@ export default function FinanceDashboardPage() {
 
       <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
         {/* Urgent Alerts */}
+        {unfundedProjects.length > 0 && (
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+            <div>
+              <p className="text-sm font-bold">
+                Funding chhaina: {unfundedProjects.length} active{" "}
+                {unfundedProjects.length === 1 ? "project has" : "projects have"} no donor-confirmed funding yet
+              </p>
+              <p className="mt-1 text-xs text-amber-800">
+                {unfundedProjects.map((p) => `${p.code} (${p.name})`).join(", ")} — remaining cash is NPR 0 until a donor confirms funding.
+              </p>
+            </div>
+          </div>
+        )}
+
         {overspentProjects.length > 0 && (
           <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
@@ -449,10 +465,21 @@ export default function FinanceDashboardPage() {
                       <thead>
                         <tr className="border-b border-slate-200/80 text-xs font-semibold uppercase tracking-wider text-slate-400">
                           <th className="pb-2.5 pr-4">Project</th>
+                          <th className="pb-2.5 pr-4 text-right">Project Budget</th>
                           <th className="pb-2.5 pr-4 text-right">Approved</th>
                           <th className="pb-2.5 pr-4 text-right">Pending</th>
-                          <th className="pb-2.5 pr-4 text-right">Remaining Funding</th>
-                          <th className="pb-2.5 pr-4 text-right">Budget Remaining</th>
+                          <th className="pb-2.5 pr-4 text-right">
+                            Remaining Funding
+                            <span className="block text-[9px] font-medium normal-case tracking-normal text-slate-400">
+                              Cash (Confirmed - Approved)
+                            </span>
+                          </th>
+                          <th className="pb-2.5 pr-4 text-right">
+                            Budget Remaining
+                            <span className="block text-[9px] font-medium normal-case tracking-normal text-slate-400">
+                              Budget - Approved
+                            </span>
+                          </th>
                           <th className="pb-2.5 text-right">Cost / Unit</th>
                         </tr>
                       </thead>
@@ -460,6 +487,7 @@ export default function FinanceDashboardPage() {
                         {projects.map((p) => {
                           const overFunding = p.remainingFunding < 0;
                           const overBudget = p.remainingBudget < 0;
+                          const noFunding = p.confirmedFunding <= 0;
                           return (
                             <tr key={p.id} className="align-middle">
                               <td className="max-w-[240px] py-3 pr-4">
@@ -470,6 +498,9 @@ export default function FinanceDashboardPage() {
                                   {p.name}
                                 </p>
                               </td>
+                              <td className="whitespace-nowrap py-3 pr-4 text-right text-xs font-semibold text-slate-700 tabular-nums">
+                                {npr(p.plannedBudget)}
+                              </td>
                               <td className="whitespace-nowrap py-3 pr-4 text-right text-xs font-bold text-emerald-700 tabular-nums">
                                 {npr(p.approvedSpending)}
                               </td>
@@ -478,10 +509,16 @@ export default function FinanceDashboardPage() {
                               </td>
                               <td
                                 className={`whitespace-nowrap py-3 pr-4 text-right text-xs font-bold tabular-nums ${
-                                  overFunding ? "text-rose-600" : "text-slate-900"
+                                  overFunding ? "text-rose-600" : noFunding ? "text-amber-700" : "text-slate-900"
                                 }`}
                               >
-                                {npr(p.remainingFunding)}
+                                {noFunding ? (
+                                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                    Funding chhaina
+                                  </span>
+                                ) : (
+                                  npr(p.remainingFunding)
+                                )}
                               </td>
                               <td
                                 className={`whitespace-nowrap py-3 pr-4 text-right text-xs font-semibold tabular-nums ${

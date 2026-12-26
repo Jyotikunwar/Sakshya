@@ -2,7 +2,10 @@
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentDonor } from "@/lib/donor-auth";
-import { computeProjectProgress } from "@/lib/target-metrics";
+import {
+  computeProjectProgress,
+  selectProjectProgressTargets,
+} from "@/lib/target-metrics";
 import { computeCostPerResult } from "@/lib/budget-metrics";
 import {
   ExpenseStatus,
@@ -127,8 +130,7 @@ export async function getDonorDashboardData(): Promise<DonorDashboardData> {
       id: r.id,
       projectId: r.projectId,
       label: `Tranche ${n}`,
-      reference:
-        r.paymentReference?.trim() || r.description?.trim() || r.referenceNo,
+      reference: r.paymentReference?.trim() || r.description?.trim() || "",
       amount: Number(r.amount),
       date: r.receivedDate ? isoDay(r.receivedDate, "UTC") : isoDay(r.createdAt),
       recordedBy: r.createdBy.name ?? "Project team",
@@ -168,6 +170,7 @@ export async function getDonorDashboardData(): Promise<DonorDashboardData> {
               id: true,
               unit: true,
               weight: true,
+              isMaster: true,
               targetValue: true,
               updates: {
                 where: { status: VerificationStatus.VERIFIED },
@@ -225,13 +228,14 @@ export async function getDonorDashboardData(): Promise<DonorDashboardData> {
       id: t.id,
       unit: t.unit,
       weight: t.weight,
+      isMaster: t.isMaster,
       targetValue: Number(t.targetValue),
       verifiedActual: t.updates.reduce(
         (sum, u) => sum + Number(u.actualValue),
         0
       ),
     }));
-    const progress = computeProjectProgress(targetViews);
+    const progress = computeProjectProgress(selectProjectProgressTargets(targetViews));
     const approvedSpending = spentByProj.get(p.id) ?? 0;
     const mainTarget =
       (p.mainTargetId

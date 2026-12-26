@@ -15,7 +15,6 @@ import {
   Check,
   AlertCircle,
   ExternalLink,
-  Loader2,
 } from "lucide-react";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";

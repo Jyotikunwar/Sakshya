@@ -1,8 +1,13 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser as getAuthUser } from "@/lib/auth";
 import { revalidateTargetFlowPaths } from "@/lib/revalidation";
+import {
+  evidenceFileNameFromUrl,
+  signEvidenceUrlMap,
+} from "@/lib/storage-evidence";
 
 /* ------------------------------------------------------------------ */
 /* Types (page.tsx imports these with `import type`)                   */
@@ -39,6 +44,17 @@ export type HistoryItem = {
   description: string;
 };
 
+export type DonorReviewItem = {
+  id: string;
+  donorName: string;
+  donorOrg?: string;
+  rating: number;
+  comment: string;
+  date: string;
+  managerReply?: string;
+  repliedAt?: string;
+};
+
 export type StaffOption = { id: string; name: string };
 
 export type ActivityItem = {
@@ -66,6 +82,7 @@ export type ActivityItem = {
   workUpdates: WorkUpdate[];
   pendingUpdates: number;
   evidencePhotos: EvidenceItem[];
+  donorReviews: DonorReviewItem[];
   history: HistoryItem[];
 };
 
@@ -197,18 +214,21 @@ function toUiStatus(dbStatus: string, endDate: Date | null): ActivityStatus {
   return "In Progress";
 }
 
-function toEvidence(e: {
-  id: string;
-  title: string;
-  fileUrl: string;
-  description: string | null;
-  location: string | null;
-  createdAt: Date;
-}): EvidenceItem {
+function toEvidence(
+  e: {
+    id: string;
+    title: string;
+    fileUrl: string;
+    description: string | null;
+    location: string | null;
+    createdAt: Date;
+  },
+  signedMap?: Map<string, string>
+): EvidenceItem {
   return {
     id: e.id,
     title: e.title,
-    url: e.fileUrl,
+    url: signedMap?.get(e.fileUrl) ?? e.fileUrl,
     caption: e.description ?? "",
     timestamp: fmtDateTime(e.createdAt),
     location: e.location ?? undefined,
@@ -356,6 +376,12 @@ export async function getActivityPageData(): Promise<
                 evidence: { orderBy: { createdAt: "asc" } },
               },
             },
+            reviews: {
+              orderBy: { updatedAt: "desc" },
+              include: {
+                donor: { select: { name: true, organizationName: true } },
+              },
+            },
           },
         }),
       ]
@@ -377,6 +403,12 @@ export async function getActivityPageData(): Promise<
         l,
       ]);
     }
+
+    const rawEvidenceUrls = activityRows.flatMap((a) => [
+      ...a.evidence.map((e) => e.fileUrl),
+      ...a.updates.flatMap((u) => u.evidence.map((e) => e.fileUrl)),
+    ]);
+    const signedMap = await signEvidenceUrlMap(rawEvidenceUrls);
 
     const activities: ActivityItem[] = activityRows.map((a) => {
       const history: HistoryItem[] = (logsByActivity.get(a.id) ?? []).map(
@@ -470,20 +502,28 @@ export async function getActivityPageData(): Promise<
             u.status === "REJECTED" ? u.reviewNote ?? undefined : undefined,
           photos: u.evidence
             .filter((e) => e.type === "PHOTO")
-            .map(toEvidence),
+            .map((e) => toEvidence(e, signedMap)),
           files: u.evidence
             .filter((e) => e.type !== "PHOTO")
             .map((e) => ({
               id: e.id,
               title: e.title,
-              url: e.fileUrl,
-              fileName: decodeURIComponent(
-                e.fileUrl.split("?")[0].split("/").pop() ?? "file"
-              ).replace(/^[0-9a-f-]{36}-/, ""),
+              url: signedMap.get(e.fileUrl) ?? e.fileUrl,
+              fileName: evidenceFileNameFromUrl(e.fileUrl),
             })),
         })),
         pendingUpdates: a.updates.filter((u) => u.status === "PENDING").length,
-        evidencePhotos: a.evidence.map(toEvidence),
+        evidencePhotos: a.evidence.map((e) => toEvidence(e, signedMap)),
+        donorReviews: a.reviews.map((r) => ({
+          id: r.id,
+          donorName: r.donor.name,
+          donorOrg: r.donor.organizationName ?? undefined,
+          rating: r.rating,
+          comment: r.comment ?? "",
+          date: fmtDate(r.updatedAt),
+          managerReply: r.managerReply ?? undefined,
+          repliedAt: r.repliedAt ? fmtDate(r.repliedAt) : undefined,
+        })),
         history,
       };
     });
@@ -1347,6 +1387,33 @@ export async function editWorkUpdate(
         );
       }
 
+      if (input.targetIncrement !== null && effectiveTargetId) {
+        const [targetRow, otherUsed] = await Promise.all([
+          tx.target.findUnique({
+            where: { id: effectiveTargetId },
+            select: { targetValue: true, unit: true },
+          }),
+          tx.targetUpdate.aggregate({
+            where: {
+              targetId: effectiveTargetId,
+              status: { in: ["VERIFIED", "PENDING"] },
+              ...(u.targetUpdate ? { id: { not: u.targetUpdate.id } } : {}),
+            },
+            _sum: { actualValue: true },
+          }),
+        ]);
+        if (targetRow) {
+          const targetGoal = Number(targetRow.targetValue);
+          const usedOther = Number(otherUsed._sum.actualValue ?? 0);
+          if (targetGoal > 0 && usedOther + input.targetIncrement > targetGoal + 1e-6) {
+            const left = Math.max(0, targetGoal - usedOther);
+            throw new ActionError(
+              `Cannot set ${input.targetIncrement} ${targetRow.unit}. Only ${left} ${targetRow.unit} remaining after verified and other pending submissions.`
+            );
+          }
+        }
+      }
+
       const changed = await tx.activityUpdate.updateMany({
         where: { id: u.id, status: "PENDING" },
         data: { description: note, targetIncrement: input.targetIncrement },
@@ -1404,6 +1471,95 @@ export async function editWorkUpdate(
     return { ok: true, data: null };
   } catch (e) {
     console.error("editWorkUpdate", e);
+    return { ok: false, error: errMsg(e) };
+  }
+}
+
+export async function replyToDonorReview(
+  reviewId: string,
+  reply: string
+): Promise<ActionResult<{ managerReply: string; repliedAt: string }>> {
+  try {
+    const auth = await requireManagerUser();
+    if (!auth) return { ok: false, error: "You must be signed in." };
+    if ("unauthorized" in auth) {
+      return { ok: false, error: "Only a Project Manager can reply to donor reviews." };
+    }
+    if ("noOrg" in auth) {
+      return { ok: false, error: "Your account is not linked to an organization." };
+    }
+    const me = auth.user;
+
+    const cleaned = String(reply ?? "").trim();
+    if (!cleaned) return { ok: false, error: "Write a reply before submitting." };
+    if (cleaned.length > 1000) {
+      return { ok: false, error: "Reply must be 1000 characters or less." };
+    }
+
+    const review = await prisma.donorReview.findFirst({
+      where: {
+        id: reviewId,
+        project: projectScope(me),
+      },
+      select: {
+        id: true,
+        donorId: true,
+        activity: { select: { id: true, code: true, title: true } },
+      },
+    });
+    if (!review) {
+      return { ok: false, error: "Donor review not found in your organization." };
+    }
+
+    const now = new Date();
+    await prisma.$transaction(async (tx) => {
+      await tx.donorReview.update({
+        where: { id: review.id },
+        data: {
+          managerReply: cleaned,
+          repliedAt: now,
+          repliedById: me.id,
+        },
+      });
+
+      const donorUser = await tx.donorUser.findUnique({
+        where: { donorId: review.donorId },
+        select: { userId: true },
+      });
+      if (donorUser) {
+        await tx.notification.create({
+          data: {
+            userId: donorUser.userId,
+            type: "ACTIVITY",
+            title: "Project Manager replied to your review",
+            message: `${me.name ?? me.email} replied on ${review.activity.code} (${review.activity.title}): "${cleaned.slice(0, 140)}"`,
+            link: "/donor/activity",
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: me.id,
+          action: "REPLY_DONOR_REVIEW",
+          module: "ACTIVITY",
+          recordId: review.activity.id,
+          details: JSON.stringify({
+            title: "Replied to Donor Review",
+            description: cleaned.slice(0, 200),
+          }),
+        },
+      });
+    });
+
+    revalidatePath("/manager/activities");
+    revalidatePath("/donor/activity");
+    return {
+      ok: true,
+      data: { managerReply: cleaned, repliedAt: fmtDate(now) },
+    };
+  } catch (e) {
+    console.error("replyToDonorReview", e);
     return { ok: false, error: errMsg(e) };
   }
 }

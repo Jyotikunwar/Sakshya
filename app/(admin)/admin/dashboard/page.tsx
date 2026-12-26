@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { getPortalGuardState } from "@/lib/auth";
 import { getAdminDashboardData } from "@/app/actions/admin/dashboard";
 import AdminDashboardView from "./AdminDashboardView";
+import PortalRedirect from "@/components/auth/PortalRedirect";
 
 async function AdminDashboardLoader({
   searchParams,
@@ -9,6 +11,10 @@ async function AdminDashboardLoader({
   searchParams: Promise<{ q?: string }>;
 }) {
   await connection();
+  const guard = await getPortalGuardState(["SUPER_ADMIN"]);
+  if (!guard.ok) {
+    return guard.redirectTo ? <PortalRedirect to={guard.redirectTo} /> : null;
+  }
   const { q = "" } = await searchParams;
   const query = q.trim().slice(0, 100);
   const data = await getAdminDashboardData();

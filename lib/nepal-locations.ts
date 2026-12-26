@@ -105,8 +105,20 @@ export const NEPAL_DISTRICTS_BY_PROVINCE: Record<NepalProvince, readonly string[
 };
 
 export function getDistrictsForProvince(province: string): readonly string[] {
-  if (province in NEPAL_DISTRICTS_BY_PROVINCE) {
-    return NEPAL_DISTRICTS_BY_PROVINCE[province as NepalProvince];
+  const normalized = province.trim().replace(/\s+Province$/i, "");
+  if (normalized in NEPAL_DISTRICTS_BY_PROVINCE) {
+    return NEPAL_DISTRICTS_BY_PROVINCE[normalized as NepalProvince];
   }
   return [];
+}
+
+export function isValidDistrictForProvince(
+  province: string,
+  district: string
+): boolean {
+  const target = district.trim().toLowerCase();
+  if (!target) return false;
+  return getDistrictsForProvince(province).some(
+    (d) => d.toLowerCase() === target
+  );
 }

@@ -64,6 +64,7 @@ export type DashboardData = {
     confirmed: number;
     pending: number;
     disputed: number;
+    remainingCash: number;
   };
   projects: DashboardProjectRow[];
   approvals: {

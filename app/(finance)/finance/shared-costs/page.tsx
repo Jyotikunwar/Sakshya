@@ -17,15 +17,39 @@ import {
   Building2,
   Loader2,
   AlertCircle,
+  AlertTriangle,
   Scale,
+  Upload,
+  Eye,
+  Trash2,
+  Edit3,
+  RotateCcw,
+  FileText,
+  Lock,
 } from "lucide-react";
 import {
   getFinanceSharedCostsData,
   createFinanceSharedCost,
+  updateFinanceSharedCost,
   type FinanceAllocationMethod,
   type FinanceSharedCost,
   type FinanceSharedCostProject,
 } from "@/app/actions/finance/shared-costs";
+
+const MAX_BILL_BYTES = 5 * 1024 * 1024;
+const ALLOWED_BILL_TYPES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
+
+function isPdfBill(url: string | null, fileName: string) {
+  const lowerUrl = (url ?? "").split("?")[0].toLowerCase();
+  const lowerName = fileName.toLowerCase();
+  return lowerUrl.endsWith(".pdf") || lowerName.endsWith(".pdf");
+}
 
 const categories = [
   "Salary",
@@ -79,7 +103,11 @@ export default function SharedCostsPage() {
 
   const [search, setSearch] = useState("");
   const [projectFilter, setProjectFilter] = useState("All Projects");
+  const [statusFilter, setStatusFilter] = useState("All Statuses");
   const [showForm, setShowForm] = useState(false);
+  const [formMode, setFormMode] = useState<"new" | "edit" | "fix">("new");
+  const [editingCostId, setEditingCostId] = useState<string | null>(null);
+  const [resubmittingFromCode, setResubmittingFromCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -96,6 +124,18 @@ export default function SharedCostsPage() {
   const [date, setDate] = useState("");
   const [notes, setNotes] = useState("");
   const [allocations, setAllocations] = useState<Record<string, string>>({});
+
+  // Mandatory Bill Upload & Preview
+  const [billFile, setBillFile] = useState<File | null>(null);
+  const [billPreviewUrl, setBillPreviewUrl] = useState<string | null>(null);
+  const [existingBillUrl, setExistingBillUrl] = useState<string | null>(null);
+  const [existingBillName, setExistingBillName] = useState<string | null>(null);
+  const [viewBill, setViewBill] = useState<{
+    title: string;
+    code: string;
+    fileName: string;
+    url: string;
+  } | null>(null);
 
   const loadData = async () => {
     const result = await getFinanceSharedCostsData();
@@ -127,6 +167,12 @@ export default function SharedCostsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (billPreviewUrl) URL.revokeObjectURL(billPreviewUrl);
+    };
+  }, [billPreviewUrl]);
+
   const totalAmount = round2(costs.reduce((sum, cost) => sum + cost.amount, 0));
   const approvedAmount = round2(
     costs
@@ -146,17 +192,26 @@ export default function SharedCostsPage() {
         cost.project === projectFilter ||
         cost.projectShares.some((s) => s.projectName === projectFilter);
 
+      const matchesStatus =
+        statusFilter === "All Statuses" || cost.status === statusFilter;
+
       const matchesSearch =
         cost.title.toLowerCase().includes(search.toLowerCase()) ||
         cost.code.toLowerCase().includes(search.toLowerCase()) ||
         cost.category.toLowerCase().includes(search.toLowerCase());
 
-      return matchesProject && matchesSearch;
+      return matchesProject && matchesStatus && matchesSearch;
     });
-  }, [costs, projectFilter, search]);
+  }, [costs, projectFilter, statusFilter, search]);
 
-  const selectedProject = projects.find((p) => p.id === projectId);
-  const selectedActivities = selectedProject?.activities ?? [];
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === projectId),
+    [projects, projectId]
+  );
+  const selectedActivities = useMemo(
+    () => selectedProject?.activities ?? [],
+    [selectedProject]
+  );
 
   const enteredAmount = round2(Number(amount || 0));
 
@@ -175,6 +230,50 @@ export default function SharedCostsPage() {
 
   const activeAllocatedTotal =
     splitScope === "projects" ? projectSplitTotal : activitySplitTotal;
+
+  const overrunWarnings = useMemo(() => {
+    const warnings: string[] = [];
+    if (splitScope === "projects") {
+      for (const pid of selectedProjectIds) {
+        const share = round2(Number(projectAllocations[pid] || 0));
+        if (share <= 0) continue;
+        const proj = projects.find((p) => p.id === pid);
+        if (proj && proj.budget > 0 && share > proj.remainingBudget) {
+          warnings.push(
+            `${proj.code} (${proj.name}): split ${formatNPR(share)} exceeds remaining budget (${formatNPR(proj.remainingBudget)}).`
+          );
+        }
+      }
+    } else if (selectedProject) {
+      if (
+        selectedProject.budget > 0 &&
+        enteredAmount > selectedProject.remainingBudget
+      ) {
+        warnings.push(
+          `${selectedProject.code}: total ${formatNPR(enteredAmount)} exceeds project remaining budget (${formatNPR(selectedProject.remainingBudget)}).`
+        );
+      }
+      for (const act of selectedActivities) {
+        const share = round2(Number(allocations[act.id] || 0));
+        if (share <= 0) continue;
+        if (act.allocatedBudget > 0 && share > act.remainingBudget) {
+          warnings.push(
+            `${act.code} (${act.title}): split ${formatNPR(share)} exceeds activity remaining budget (${formatNPR(act.remainingBudget)}).`
+          );
+        }
+      }
+    }
+    return warnings;
+  }, [
+    splitScope,
+    selectedProjectIds,
+    projectAllocations,
+    projects,
+    selectedProject,
+    selectedActivities,
+    allocations,
+    enteredAmount,
+  ]);
 
   const applyAutoSplit = (
     nextScope: "projects" | "activities",
@@ -220,8 +319,94 @@ export default function SharedCostsPage() {
     setDate("");
     setNotes("");
     setAllocations({});
+    if (billPreviewUrl) URL.revokeObjectURL(billPreviewUrl);
+    setBillFile(null);
+    setBillPreviewUrl(null);
+    setExistingBillUrl(null);
+    setExistingBillName(null);
+    setFormMode("new");
+    setEditingCostId(null);
+    setResubmittingFromCode(null);
     setFormError(null);
     setShowForm(false);
+  };
+
+  const populateFormFromCost = (cost: FinanceSharedCost) => {
+    setTitle(cost.title);
+    setCategory(cost.category || "Office Rent");
+    setAmount(String(cost.amount));
+    setDate(cost.date);
+    setNotes(cost.notes || "");
+    setAllocationMethod(cost.allocationMethod);
+    if (billPreviewUrl) URL.revokeObjectURL(billPreviewUrl);
+    setBillFile(null);
+    setBillPreviewUrl(null);
+    setExistingBillUrl(cost.billUrl);
+    setExistingBillName(cost.billUrl ? cost.billFile : null);
+
+    if (cost.allocations.length > 0) {
+      setSplitScope("activities");
+      setProjectId(cost.projectId);
+      const actMap: Record<string, string> = {};
+      for (const a of cost.allocations) {
+        actMap[a.activityId] = String(a.amount);
+      }
+      setAllocations(actMap);
+      setSelectedProjectIds([]);
+      setProjectAllocations({});
+    } else {
+      setSplitScope("projects");
+      setProjectId("");
+      setAllocations({});
+      const projIds = cost.projectShares.map((s) => s.projectId);
+      const projMap: Record<string, string> = {};
+      for (const s of cost.projectShares) {
+        projMap[s.projectId] = String(s.amount);
+      }
+      setSelectedProjectIds(projIds);
+      setProjectAllocations(projMap);
+    }
+    setFormError(null);
+    setShowForm(true);
+  };
+
+  const openNewCostModal = () => {
+    resetForm();
+    setFormMode("new");
+    setShowForm(true);
+  };
+
+  const openEditCostModal = (cost: FinanceSharedCost) => {
+    populateFormFromCost(cost);
+    setFormMode("edit");
+    setEditingCostId(cost.id);
+    setResubmittingFromCode(null);
+  };
+
+  const openFixResubmitModal = (cost: FinanceSharedCost) => {
+    populateFormFromCost(cost);
+    setFormMode("fix");
+    setEditingCostId(null);
+    setResubmittingFromCode(cost.code);
+  };
+
+  const handleBillFileChange = (file: File | null) => {
+    if (!file) return;
+    const typeOk =
+      ALLOWED_BILL_TYPES.has(file.type.toLowerCase()) ||
+      /\.(pdf|jpe?g|png|webp)$/i.test(file.name);
+    if (!typeOk) {
+      setFormError("Please upload a PDF, JPG, JPEG, PNG, or WebP supporting bill.");
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_BILL_BYTES) {
+      setFormError("Bill file must be greater than 0 bytes and under 5 MB.");
+      return;
+    }
+    setFormError(null);
+    if (billPreviewUrl) URL.revokeObjectURL(billPreviewUrl);
+    setBillFile(file);
+    setBillPreviewUrl(URL.createObjectURL(file));
   };
 
   const toggleProjectChoice = (id: string) => {
@@ -240,6 +425,27 @@ export default function SharedCostsPage() {
     if (!title.trim() || !amount || !date || enteredAmount <= 0) {
       setFormError("Please enter title, amount, and date.");
       return;
+    }
+
+    if (!billFile && !existingBillUrl) {
+      setFormError(
+        "Supporting bill / receipt (PDF, JPG, PNG, or WebP) is required before submitting."
+      );
+      return;
+    }
+
+    const fd = new FormData();
+    fd.append("title", title.trim());
+    fd.append("category", category);
+    fd.append("amount", String(enteredAmount));
+    fd.append("date", date);
+    fd.append("notes", notes.trim());
+    fd.append("allocationMethod", allocationMethod);
+    if (billFile) {
+      fd.append("billFile", billFile);
+    }
+    if (existingBillUrl) {
+      fd.append("reuseExistingBill", "true");
     }
 
     if (splitScope === "projects") {
@@ -261,23 +467,7 @@ export default function SharedCostsPage() {
         );
         return;
       }
-
-      setSubmitting(true);
-      const result = await createFinanceSharedCost({
-        title: title.trim(),
-        category,
-        amount: enteredAmount,
-        date,
-        notes: notes.trim(),
-        allocationMethod,
-        projectAllocations: chosen,
-      });
-
-      if (!result.ok) {
-        setFormError(result.error);
-        setSubmitting(false);
-        return;
-      }
+      fd.append("projectAllocations", JSON.stringify(chosen));
     } else {
       if (!projectId) {
         setFormError("Select a project first.");
@@ -303,24 +493,26 @@ export default function SharedCostsPage() {
         );
         return;
       }
+      fd.append("projectId", projectId);
+      fd.append("allocations", JSON.stringify(selectedAllocations));
+    }
 
-      setSubmitting(true);
-      const result = await createFinanceSharedCost({
-        title: title.trim(),
-        projectId,
-        category,
-        amount: enteredAmount,
-        date,
-        notes: notes.trim(),
-        allocationMethod,
-        allocations: selectedAllocations,
-      });
-
-      if (!result.ok) {
-        setFormError(result.error);
-        setSubmitting(false);
-        return;
+    setSubmitting(true);
+    let result;
+    if (formMode === "edit" && editingCostId) {
+      fd.append("id", editingCostId);
+      result = await updateFinanceSharedCost(fd);
+    } else {
+      if (formMode === "fix" && resubmittingFromCode) {
+        fd.append("resubmittedFromCode", resubmittingFromCode);
       }
+      result = await createFinanceSharedCost(fd);
+    }
+
+    if (!result.ok) {
+      setFormError(result.error);
+      setSubmitting(false);
+      return;
     }
 
     await loadData();
@@ -338,7 +530,7 @@ export default function SharedCostsPage() {
         rightAction={
           <button
             type="button"
-            onClick={() => setShowForm(true)}
+            onClick={openNewCostModal}
             className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
           >
             <Plus size={15} />
@@ -440,6 +632,17 @@ export default function SharedCostsPage() {
                     <option key={item.id}>{item.name}</option>
                   ))}
                 </select>
+
+                <select
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-indigo-500"
+                >
+                  <option>All Statuses</option>
+                  <option>Pending Approval</option>
+                  <option>Approved</option>
+                  <option>Rejected</option>
+                </select>
               </div>
             </div>
 
@@ -450,20 +653,22 @@ export default function SharedCostsPage() {
                   Shared Cost Records
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  View allocations and Project Manager approval status.
+                  View allocations, supporting bills, and Project Manager approval status. Approved records cannot be edited.
                 </p>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[960px] text-left">
+                <table className="w-full min-w-[1060px] text-left">
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
                       <th className="px-5 py-3">Cost Details</th>
                       <th className="px-5 py-3">Category & Method</th>
                       <th className="px-5 py-3">Allocation Breakdown</th>
+                      <th className="px-5 py-3">Bill</th>
                       <th className="px-5 py-3">Amount</th>
                       <th className="px-5 py-3">Status</th>
                       <th className="px-5 py-3">Date</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
 
@@ -477,9 +682,21 @@ export default function SharedCostsPage() {
                           <p className="font-medium text-slate-900">
                             {cost.title}
                           </p>
-                          <p className="mt-1 font-mono text-xs text-indigo-600">
-                            {cost.code}
-                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs text-indigo-600">
+                              {cost.code}
+                            </span>
+                            {cost.resubmittedFrom && (
+                              <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700">
+                                Resubmission of {cost.resubmittedFrom}
+                              </span>
+                            )}
+                            {cost.resubmittedAs && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                                Fixed in {cost.resubmittedAs}
+                              </span>
+                            )}
+                          </div>
                           {cost.reviewNote && (
                             <p className="mt-1.5 rounded bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700">
                               PM Note: {cost.reviewNote}
@@ -505,11 +722,33 @@ export default function SharedCostsPage() {
                               </div>
                             ))}
                             {cost.allocations.length > 0 && (
-                              <p className="text-[11px] text-slate-500 pt-1">
+                              <p className="pt-1 text-[11px] text-slate-500">
                                 Activities: {cost.allocations.map((a) => `${a.activityCode} (${formatNPR(a.amount)})`).join(", ")}
                               </p>
                             )}
                           </div>
+                        </td>
+
+                        <td className="px-5 py-4 text-xs">
+                          {cost.billUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewBill({
+                                  title: cost.title,
+                                  code: cost.code,
+                                  fileName: cost.billFile,
+                                  url: cost.billUrl!,
+                                })
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+                            >
+                              <Eye size={13} />
+                              View bill
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">No bill</span>
+                          )}
                         </td>
 
                         <td className="px-5 py-4 font-mono text-sm font-semibold text-slate-900 whitespace-nowrap">
@@ -522,6 +761,35 @@ export default function SharedCostsPage() {
 
                         <td className="px-5 py-4 text-sm text-slate-500 whitespace-nowrap">
                           {cost.date}
+                        </td>
+
+                        <td className="px-5 py-4 text-right whitespace-nowrap">
+                          {cost.status === "Pending Approval" && cost.isMine && (
+                            <button
+                              type="button"
+                              onClick={() => openEditCostModal(cost)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit3 size={13} />
+                              Edit
+                            </button>
+                          )}
+                          {cost.status === "Rejected" && !cost.resubmittedAs && (
+                            <button
+                              type="button"
+                              onClick={() => openFixResubmitModal(cost)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                            >
+                              <RotateCcw size={13} />
+                              Fix & Resubmit
+                            </button>
+                          )}
+                          {cost.status === "Approved" && (
+                            <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                              <Lock size={12} />
+                              Locked
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -555,10 +823,14 @@ export default function SharedCostsPage() {
             <div className="flex items-center justify-between border-b border-slate-200 p-5">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Add Shared Expense
+                  {formMode === "edit"
+                    ? "Edit Pending Shared Expense"
+                    : formMode === "fix"
+                    ? `Fix & Resubmit (${resubmittingFromCode ?? "Rejected"})`
+                    : "Add Shared Expense"}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Distribute common costs across projects or activities for PM approval.
+                  Distribute common costs across projects or activities with supporting bill for PM approval.
                 </p>
               </div>
 
@@ -747,11 +1019,21 @@ export default function SharedCostsPage() {
                   <div className="space-y-2.5">
                     {projects.map((proj) => {
                       const checked = selectedProjectIds.includes(proj.id);
+                      const enteredShare = round2(Number(projectAllocations[proj.id] || 0));
+                      const shareExceeds =
+                        checked &&
+                        enteredShare > 0 &&
+                        proj.budget > 0 &&
+                        enteredShare > proj.remainingBudget;
                       return (
                         <div
                           key={proj.id}
                           className={`grid gap-2 rounded-lg border p-2.5 sm:grid-cols-[1fr_160px] sm:items-center ${
-                            checked ? "border-indigo-200 bg-indigo-50/40" : "border-slate-200"
+                            shareExceeds
+                              ? "border-amber-300 bg-amber-50/50"
+                              : checked
+                              ? "border-indigo-200 bg-indigo-50/40"
+                              : "border-slate-200"
                           }`}
                         >
                           <label className="flex cursor-pointer items-center gap-2.5">
@@ -766,8 +1048,13 @@ export default function SharedCostsPage() {
                                 {proj.code} · {proj.name}
                               </p>
                               <p className="text-xs text-slate-500">
-                                Budget: {formatNPR(proj.allocatedBudget || proj.budget)}
+                                Budget: {formatNPR(proj.budget)} · Remaining: {formatNPR(proj.remainingBudget)}
                               </p>
+                              {shareExceeds && (
+                                <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                                  Exceeds project remaining budget by {formatNPR(round2(enteredShare - proj.remainingBudget))}
+                                </p>
+                              )}
                             </div>
                           </label>
 
@@ -816,7 +1103,7 @@ export default function SharedCostsPage() {
                       <option value="">Select project</option>
                       {projects.map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.code} · {item.name}
+                          {item.code} · {item.name} (Remaining: {formatNPR(item.remainingBudget)})
                         </option>
                       ))}
                     </select>
@@ -829,36 +1116,53 @@ export default function SharedCostsPage() {
                   )}
 
                   <div className="space-y-3">
-                    {selectedActivities.map((activity) => (
-                      <div
-                        key={activity.id}
-                        className="grid gap-2 sm:grid-cols-[1fr_160px] sm:items-center"
-                      >
-                        <div>
-                          <p className="text-xs font-medium text-indigo-600">
-                            {activity.code}
-                          </p>
-                          <p className="text-sm text-slate-700">
-                            {activity.title}
-                          </p>
-                        </div>
+                    {selectedActivities.map((activity) => {
+                      const actShare = round2(Number(allocations[activity.id] || 0));
+                      const actExceeds =
+                        actShare > 0 &&
+                        activity.allocatedBudget > 0 &&
+                        actShare > activity.remainingBudget;
+                      return (
+                        <div
+                          key={activity.id}
+                          className={`grid gap-2 rounded-lg border p-2.5 sm:grid-cols-[1fr_160px] sm:items-center ${
+                            actExceeds ? "border-amber-300 bg-amber-50/50" : "border-slate-200"
+                          }`}
+                        >
+                          <div>
+                            <p className="text-xs font-medium text-indigo-600">
+                              {activity.code}
+                            </p>
+                            <p className="text-sm text-slate-700">
+                              {activity.title}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Allocated: {formatNPR(activity.allocatedBudget)} · Remaining: {formatNPR(activity.remainingBudget)}
+                            </p>
+                            {actExceeds && (
+                              <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                                Exceeds activity remaining budget by {formatNPR(round2(actShare - activity.remainingBudget))}
+                              </p>
+                            )}
+                          </div>
 
-                        <input
-                          type="number"
-                          min="0"
-                          value={allocations[activity.id] || ""}
-                          onChange={(event) => {
-                            setAllocationMethod("Manual");
-                            setAllocations((previous) => ({
-                              ...previous,
-                              [activity.id]: event.target.value,
-                            }));
-                          }}
-                          placeholder="Amount (NPR)"
-                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                        />
-                      </div>
-                    ))}
+                          <input
+                            type="number"
+                            min="0"
+                            value={allocations[activity.id] || ""}
+                            onChange={(event) => {
+                              setAllocationMethod("Manual");
+                              setAllocations((previous) => ({
+                                ...previous,
+                                [activity.id]: event.target.value,
+                              }));
+                            }}
+                            placeholder="Amount (NPR)"
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -892,6 +1196,132 @@ export default function SharedCostsPage() {
                     </p>
                   )}
                 </div>
+              </div>
+
+              {overrunWarnings.length > 0 && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle size={15} className="text-amber-600" />
+                    Budget Overrun Warning
+                  </p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                    {overrunWarnings.map((w) => (
+                      <li key={w}>{w}</li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-[11px] text-amber-800">
+                    The Project Manager will be required to explicitly acknowledge this overrun before approving.
+                  </p>
+                </div>
+              )}
+
+              {/* Mandatory Supporting Bill / Receipt */}
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-700">
+                  Supporting Bill / Receipt *
+                </label>
+
+                {!billFile && !existingBillUrl ? (
+                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30">
+                    <Upload size={22} className="mb-1.5 text-indigo-600" />
+                    <span className="text-sm font-medium text-slate-800">
+                      Upload Shared Cost Bill or Receipt
+                    </span>
+                    <span className="mt-1 text-xs text-slate-500">
+                      PDF · JPG · PNG · WebP · Max 5 MB
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,image/jpeg,image/png,image/webp"
+                      onChange={(event) => {
+                        handleBillFileChange(event.target.files?.[0] ?? null);
+                        event.target.value = "";
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                ) : (
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {billPreviewUrl && !isPdfBill(billPreviewUrl, billFile?.name ?? "") ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={billPreviewUrl}
+                          alt="Bill preview"
+                          className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 object-cover bg-white"
+                        />
+                      ) : existingBillUrl && !billFile && !isPdfBill(existingBillUrl, existingBillName ?? "") ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={existingBillUrl}
+                          alt="Existing bill preview"
+                          className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 object-cover bg-white"
+                        />
+                      ) : (
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-indigo-600">
+                          <FileText size={22} />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-slate-900">
+                          {billFile?.name || existingBillName || "Supporting bill"}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {billFile
+                            ? `${(billFile.size / 1024).toFixed(0)} KB · Ready to upload`
+                            : "Previously attached bill"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(billPreviewUrl || existingBillUrl) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewBill({
+                              title: title || "Shared Cost Bill",
+                              code: editingCostId || resubmittingFromCode || "Preview",
+                              fileName: billFile?.name || existingBillName || "Supporting bill",
+                              url: (billPreviewUrl || existingBillUrl)!,
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <Eye size={13} />
+                          Preview
+                        </button>
+                      )}
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50">
+                        <Upload size={13} />
+                        Replace
+                        <input
+                          type="file"
+                          accept=".pdf,image/jpeg,image/png,image/webp"
+                          onChange={(event) => {
+                            handleBillFileChange(event.target.files?.[0] ?? null);
+                            event.target.value = "";
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (billPreviewUrl) URL.revokeObjectURL(billPreviewUrl);
+                          setBillFile(null);
+                          setBillPreviewUrl(null);
+                          setExistingBillUrl(null);
+                          setExistingBillName(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 size={13} />
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -934,8 +1364,61 @@ export default function SharedCostsPage() {
                 className="flex cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
               >
                 {submitting && <Loader2 className="animate-spin" size={16} />}
-                Submit for PM Approval
+                {formMode === "edit"
+                  ? "Save Pending Changes"
+                  : formMode === "fix"
+                  ? "Resubmit for PM Approval"
+                  : "Submit for PM Approval"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bill Preview Modal */}
+      {viewBill && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {viewBill.code} · {viewBill.title}
+                </h3>
+                <p className="text-xs text-slate-500">{viewBill.fileName}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={viewBill.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Open in new tab
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setViewBill(null)}
+                  className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100 p-4">
+              {isPdfBill(viewBill.url, viewBill.fileName) ? (
+                <iframe
+                  src={viewBill.url}
+                  title={viewBill.fileName}
+                  className="h-[70vh] w-full rounded-lg border border-slate-200 bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={viewBill.url}
+                  alt={viewBill.fileName}
+                  className="mx-auto max-h-[70vh] rounded-lg border border-slate-200 bg-white object-contain"
+                />
+              )}
             </div>
           </div>
         </div>

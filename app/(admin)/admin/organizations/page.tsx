@@ -1,123 +1,207 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useState } from "react";
 import {
-  Building2,
-  LayoutGrid,
-  Table as TableIcon,
-  Search,
-  Ban,
-  CheckCircle2,
   ArrowRight,
-  MapPin,
-  Users,
+  Ban,
+  Building2,
+  CheckCircle2,
   Folder,
-  ShieldCheck,
+  LayoutGrid,
+  MapPin,
+  Search,
+  Table as TableIcon,
+  Users,
+  X,
 } from "lucide-react";
 import AdminTopBar from "@/components/Admin/AdminTopBar";
+import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
+import {
+  getAdminOrganizationsData,
+  reactivateOrganizationByAdmin,
+  suspendOrganizationByAdmin,
+  type AdminOrgListItem,
+} from "@/app/actions/admin/platform";
 
-type Status = "approved" | "pending" | "suspended";
+type OrgStatus = AdminOrgListItem["status"];
+type FilterKey = "all" | OrgStatus;
 
-type Org = {
-  id: string;
-  name: string;
-  reg: string;
-  province: string;
-  status: Status;
-  projects: number;
-  users: number;
-  plan: "Free" | "Paid";
-  joined: string;
+const statusStyle: Record<OrgStatus, string> = {
+  approved: "bg-emerald-50 text-emerald-700 border border-emerald-200/70",
+  pending: "bg-amber-50 text-amber-800 border border-amber-200/70",
+  suspended: "bg-rose-50 text-rose-700 border border-rose-200/70",
+  rejected: "bg-slate-100 text-slate-600 border border-slate-200/70",
 };
-
-const initialOrgs: Org[] = [
-  { id: "o1", name: "Rural Support", reg: "NGO-0912", province: "Bagmati", status: "approved", projects: 6, users: 14, plan: "Paid", joined: "12 Mar 2026" },
-  { id: "o2", name: "Himal Education Trust", reg: "NGO-0934", province: "Gandaki", status: "approved", projects: 5, users: 12, plan: "Paid", joined: "02 Apr 2026" },
-  { id: "o3", name: "Women Health Nepal", reg: "NGO-0958", province: "Koshi", status: "approved", projects: 3, users: 7, plan: "Free", joined: "20 May 2026" },
-  { id: "o4", name: "Rural Health Nepal", reg: "NGO-0971", province: "Lumbini", status: "suspended", projects: 2, users: 4, plan: "Free", joined: "11 Jun 2026" },
-  { id: "o5", name: "Health for All Nepal", reg: "NGO-1024", province: "Bagmati", status: "pending", projects: 0, users: 1, plan: "Free", joined: "18 Nov 2026" },
-  { id: "o6", name: "Education Nepal", reg: "NGO-1031", province: "Madhesh", status: "pending", projects: 0, users: 1, plan: "Free", joined: "17 Nov 2026" },
-  { id: "o7", name: "Karnali Youth Club", reg: "NGO-0990", province: "Karnali", status: "approved", projects: 2, users: 5, plan: "Free", joined: "05 Aug 2026" },
-  { id: "o8", name: "Far West Water Trust", reg: "NGO-1003", province: "Sudurpashchim", status: "approved", projects: 4, users: 9, plan: "Paid", joined: "29 Aug 2026" },
-];
-
-const statusStyle: Record<Status, string> = {
-  approved: "bg-emerald-50 text-emerald-700 border border-emerald-200/60",
-  pending: "bg-amber-50 text-amber-700 border border-amber-200/60",
-  suspended: "bg-rose-50 text-rose-700 border border-rose-200/60",
-};
-
-const filters: { key: "all" | Status; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "approved", label: "Approved" },
-  { key: "pending", label: "Pending" },
-  { key: "suspended", label: "Suspended" },
-];
 
 export default function OrganizationsPage() {
-  const [orgs, setOrgs] = useState<Org[]>(initialOrgs);
+  const [orgs, setOrgs] = useState<AdminOrgListItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | Status>("all");
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
+  const [suspendTarget, setSuspendTarget] = useState<AdminOrgListItem | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [reactivateTarget, setReactivateTarget] = useState<AdminOrgListItem | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getAdminOrganizationsData()
+      .then((rows) => {
+        if (!active) return;
+        setOrgs(rows);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : "Failed to load organizations.");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const counts = {
+    all: orgs.length,
+    approved: orgs.filter((o) => o.status === "approved").length,
+    pending: orgs.filter((o) => o.status === "pending").length,
+    suspended: orgs.filter((o) => o.status === "suspended").length,
+    rejected: orgs.filter((o) => o.status === "rejected").length,
+  };
+
   const q = query.trim().toLowerCase();
-  const shown = orgs.filter(
-    (o) =>
-      (filter === "all" || o.status === filter) &&
-      (o.name.toLowerCase().includes(q) ||
-        o.reg.toLowerCase().includes(q) ||
-        o.province.toLowerCase().includes(q))
-  );
+  const shown = orgs.filter((o) => {
+    if (filter !== "all" && o.status !== filter) return false;
+    if (!q) return true;
+    return (
+      o.name.toLowerCase().includes(q) ||
+      o.reg.toLowerCase().includes(q) ||
+      o.province.toLowerCase().includes(q) ||
+      o.district.toLowerCase().includes(q) ||
+      o.type.toLowerCase().includes(q) ||
+      o.email.toLowerCase().includes(q)
+    );
+  });
 
-  function count(key: "all" | Status) {
-    return key === "all" ? orgs.length : orgs.filter((o) => o.status === key).length;
+  async function handleConfirmSuspend() {
+    if (!suspendTarget) return;
+    if (suspendReason.trim().length < 3) {
+      setActionError("Please enter a suspension reason (minimum 3 characters).");
+      return;
+    }
+    setSubmitting(true);
+    setActionError(null);
+    const res = await suspendOrganizationByAdmin(suspendTarget.id, suspendReason);
+    setSubmitting(false);
+    if (!res.ok) {
+      setActionError(res.error);
+      return;
+    }
+    setOrgs(res.data);
+    setToast({ type: "success", text: `${suspendTarget.name} suspended and organization access paused.` });
+    setSuspendTarget(null);
+    setSuspendReason("");
   }
 
-  function suspend(o: Org) {
-    const reason = window.prompt(`Reason for suspending ${o.name}:`);
-    if (!reason || !reason.trim()) return;
-    setOrgs((prev) => prev.map((x) => (x.id === o.id ? { ...x, status: "suspended" } : x)));
+  async function handleConfirmReactivate() {
+    if (!reactivateTarget) return;
+    setSubmitting(true);
+    setActionError(null);
+    const res = await reactivateOrganizationByAdmin(reactivateTarget.id);
+    setSubmitting(false);
+    if (!res.ok) {
+      setActionError(res.error);
+      return;
+    }
+    setOrgs(res.data);
+    setToast({ type: "success", text: `${reactivateTarget.name} reactivated.` });
+    setReactivateTarget(null);
   }
 
-  function reactivate(o: Org) {
-    if (!window.confirm(`Reactivate ${o.name}?`)) return;
-    setOrgs((prev) => prev.map((x) => (x.id === o.id ? { ...x, status: "approved" } : x)));
-  }
+  const filterChips: { key: FilterKey; label: string }[] = [
+    { key: "all", label: "All" },
+    { key: "approved", label: "Approved" },
+    { key: "pending", label: "Pending" },
+    { key: "suspended", label: "Suspended" },
+    { key: "rejected", label: "Rejected" },
+  ];
 
   return (
     <>
       <AdminTopBar
         title="Organizations"
-        subtitle="All NGOs registered on Sakshya"
-        showSearch={true}
-        searchPlaceholder="Search organizations or registration..."
+        subtitle="NGOs and INGOs registered on SAKSHYA"
+        showSearch
+        searchPlaceholder="Search organization, reg. no., or district..."
         onSearch={setQuery}
-        organizations={orgs}
+        organizations={orgs.map((o) => ({
+          id: o.id,
+          name: o.name,
+          reg: o.reg,
+          province: o.province,
+          status: o.status === "suspended" ? "pending" : o.status === "rejected" ? "pending" : o.status,
+          projects: o.projects,
+          users: o.users,
+        }))}
       />
 
-      <main className="flex w-full min-w-0 flex-col gap-6 overflow-x-hidden p-6 sm:p-8">
-        {/* Controls: Filter chips, Search input, & View switcher */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+        {toast && (
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+              toast.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
+            <span>{toast.text}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="rounded-lg p-1 hover:bg-black/5 cursor-pointer"
+              aria-label="Dismiss"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {loadError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            {loadError}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2">
-            {filters.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFilter(f.key)}
-                className={`rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition cursor-pointer ${
-                  filter === f.key
-                    ? "bg-slate-900 text-white shadow-xs font-semibold"
-                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                }`}
-              >
-                {f.label} ({count(f.key)})
-              </button>
-            ))}
+            {filterChips.map((chip) => {
+              const active = filter === chip.key;
+              return (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={() => setFilter(chip.key)}
+                  className={`rounded-full px-4 py-1.5 text-sm font-medium transition cursor-pointer ${
+                    active
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {chip.label} ({counts[chip.key]})
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="relative w-full max-w-xs">
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-60 sm:flex-none">
               <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
                 <Search className="h-3.5 w-3.5" />
               </span>
@@ -130,7 +214,6 @@ export default function OrganizationsPage() {
               />
             </div>
 
-            {/* Table / Grid View Switcher */}
             <div className="inline-flex rounded-xl border border-slate-200/80 bg-slate-100/80 p-1 shrink-0">
               <button
                 type="button"
@@ -163,8 +246,9 @@ export default function OrganizationsPage() {
           </div>
         </div>
 
-        {/* 1. TABLE VIEW */}
-        {viewMode === "table" && (
+        {loading ? (
+          <PortalPageSkeleton />
+        ) : viewMode === "table" ? (
           <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -172,11 +256,11 @@ export default function OrganizationsPage() {
                   <tr className="border-b border-slate-200 text-slate-500 text-xs font-semibold uppercase tracking-wider">
                     <th className="py-2.5 pr-4">Organization</th>
                     <th className="py-2.5 pr-4">Reg. no.</th>
-                    <th className="py-2.5 pr-4">Province</th>
+                    <th className="py-2.5 pr-4">Type</th>
+                    <th className="py-2.5 pr-4">Location</th>
                     <th className="py-2.5 pr-4">Status</th>
                     <th className="py-2.5 pr-4">Projects</th>
                     <th className="py-2.5 pr-4">Users</th>
-                    <th className="py-2.5 pr-4">Plan</th>
                     <th className="py-2.5 pr-4">Joined</th>
                     <th className="py-2.5 text-right">Actions</th>
                   </tr>
@@ -187,13 +271,23 @@ export default function OrganizationsPage() {
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-3">
                           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-slate-900 text-xs font-bold text-white shadow-xs">
-                            {o.name.charAt(0)}
+                            {o.name.charAt(0).toUpperCase()}
                           </span>
-                          <span className="font-semibold text-slate-900">{o.name}</span>
+                          <div>
+                            <div className="font-semibold text-slate-900">{o.name}</div>
+                            <div className="text-xs text-slate-500">{o.email}</div>
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 pr-4 text-slate-700 font-semibold text-xs sm:text-sm">{o.reg}</td>
-                      <td className="py-3 pr-4 text-slate-700 text-xs sm:text-sm">{o.province}</td>
+                      <td className="py-3 pr-4">
+                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                          {o.type}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-4 text-slate-700 text-xs sm:text-sm">
+                        {o.district !== "—" ? `${o.district}, ${o.province}` : o.province}
+                      </td>
                       <td className="py-3 pr-4">
                         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${statusStyle[o.status]}`}>
                           {o.status}
@@ -201,23 +295,16 @@ export default function OrganizationsPage() {
                       </td>
                       <td className="py-3 pr-4 text-slate-700 font-medium">{o.projects}</td>
                       <td className="py-3 pr-4 text-slate-700 font-medium">{o.users}</td>
-                      <td className="py-3 pr-4">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
-                            o.plan === "Paid"
-                              ? "bg-blue-50 text-blue-700 border-blue-200/60"
-                              : "bg-slate-100 text-slate-600 border-slate-200/60"
-                          }`}
-                        >
-                          {o.plan}
-                        </span>
-                      </td>
                       <td className="py-3 pr-4 text-slate-500 text-xs">{o.joined}</td>
                       <td className="py-3 text-right">
                         {o.status === "approved" && (
                           <button
                             type="button"
-                            onClick={() => suspend(o)}
+                            onClick={() => {
+                              setSuspendTarget(o);
+                              setSuspendReason("");
+                              setActionError(null);
+                            }}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
                           >
                             <Ban className="h-3 w-3" />
@@ -227,7 +314,10 @@ export default function OrganizationsPage() {
                         {o.status === "suspended" && (
                           <button
                             type="button"
-                            onClick={() => reactivate(o)}
+                            onClick={() => {
+                              setReactivateTarget(o);
+                              setActionError(null);
+                            }}
                             className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 cursor-pointer"
                           >
                             <CheckCircle2 className="h-3 w-3" />
@@ -243,6 +333,11 @@ export default function OrganizationsPage() {
                             <ArrowRight className="h-3 w-3" />
                           </Link>
                         )}
+                        {o.status === "rejected" && (
+                          <span className="text-xs text-slate-400" title={o.rejectionNote}>
+                            Rejected
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -254,10 +349,7 @@ export default function OrganizationsPage() {
               <p className="py-8 text-center text-sm text-slate-500">No organizations match your search.</p>
             )}
           </section>
-        )}
-
-        {/* 2. GRID CARDS VIEW */}
-        {viewMode === "grid" && (
+        ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {shown.map((o) => (
               <div
@@ -268,7 +360,7 @@ export default function OrganizationsPage() {
                   <div className="flex items-start justify-between gap-3 mb-3">
                     <div className="flex items-center gap-3">
                       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-slate-900 text-sm font-bold text-white shadow-xs">
-                        {o.name.charAt(0)}
+                        {o.name.charAt(0).toUpperCase()}
                       </span>
                       <div>
                         <h3 className="font-semibold text-slate-900 leading-snug">{o.name}</h3>
@@ -287,15 +379,25 @@ export default function OrganizationsPage() {
                     <div className="flex items-center justify-between">
                       <span className="flex items-center gap-1.5 text-slate-500">
                         <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                        Province
+                        Location
                       </span>
-                      <span className="font-semibold text-slate-800">{o.province}</span>
+                      <span className="font-semibold text-slate-800">
+                        {o.district !== "—" ? `${o.district}, ${o.province}` : o.province}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-slate-500">
+                        <Building2 className="h-3.5 w-3.5 text-slate-400" />
+                        Organization Type
+                      </span>
+                      <span className="font-semibold text-slate-800">{o.type}</span>
                     </div>
 
                     <div className="flex items-center justify-between">
                       <span className="flex items-center gap-1.5 text-slate-500">
                         <Folder className="h-3.5 w-3.5 text-slate-400" />
-                        Active Projects
+                        Projects
                       </span>
                       <span className="font-semibold text-slate-800">{o.projects}</span>
                     </div>
@@ -307,22 +409,6 @@ export default function OrganizationsPage() {
                       </span>
                       <span className="font-semibold text-slate-800">{o.users}</span>
                     </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-slate-500">
-                        <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
-                        Subscription Plan
-                      </span>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold border ${
-                          o.plan === "Paid"
-                            ? "bg-blue-50 text-blue-700 border-blue-200/60"
-                            : "bg-slate-100 text-slate-600 border-slate-200/60"
-                        }`}
-                      >
-                        {o.plan}
-                      </span>
-                    </div>
                   </div>
 
                   <p className="text-[11px] text-slate-400">Joined on {o.joined}</p>
@@ -332,21 +418,28 @@ export default function OrganizationsPage() {
                   {o.status === "approved" && (
                     <button
                       type="button"
-                      onClick={() => suspend(o)}
+                      onClick={() => {
+                        setSuspendTarget(o);
+                        setSuspendReason("");
+                        setActionError(null);
+                      }}
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 cursor-pointer"
                     >
                       <Ban className="h-3.5 w-3.5" />
-                      Suspend NGO
+                      Suspend Organization
                     </button>
                   )}
                   {o.status === "suspended" && (
                     <button
                       type="button"
-                      onClick={() => reactivate(o)}
+                      onClick={() => {
+                        setReactivateTarget(o);
+                        setActionError(null);
+                      }}
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 cursor-pointer"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Reactivate NGO
+                      Reactivate Organization
                     </button>
                   )}
                   {o.status === "pending" && (
@@ -357,6 +450,11 @@ export default function OrganizationsPage() {
                       Review Registration
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
+                  )}
+                  {o.status === "rejected" && (
+                    <span className="w-full text-center text-xs text-slate-400 py-1">
+                      Rejected{o.rejectionNote ? ` · ${o.rejectionNote}` : ""}
+                    </span>
                   )}
                 </div>
               </div>
@@ -372,9 +470,105 @@ export default function OrganizationsPage() {
         )}
 
         <p className="text-xs text-slate-400">
-          Admins see counts and status only. NGO project, expense and beneficiary data is never shown here.
+          Admins oversee organization verification, account counts, and compliance status. Internal NGO financial ledgers and beneficiary records remain isolated.
         </p>
       </main>
+
+      {suspendTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Suspend {suspendTarget.name}</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  All staff, finance, and manager accounts under {suspendTarget.reg} will be temporarily suspended.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSuspendTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Suspension reason <span className="text-rose-600">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={suspendReason}
+                onChange={(e) => setSuspendReason(e.target.value)}
+                placeholder="State compliance or verification reason..."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-100"
+              />
+              {actionError && <p className="mt-1.5 text-xs font-medium text-rose-600">{actionError}</p>}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSuspendTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmSuspend}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+              >
+                {submitting ? "Suspending..." : "Confirm Suspend"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {reactivateTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Reactivate {reactivateTarget.name}</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  This restores approved status and re-enables non-donor member logins for {reactivateTarget.reg}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReactivateTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {actionError && <p className="mt-3 text-xs font-medium text-rose-600">{actionError}</p>}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReactivateTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmReactivate}
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+              >
+                {submitting ? "Reactivating..." : "Confirm Reactivate"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

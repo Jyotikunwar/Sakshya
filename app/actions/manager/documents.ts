@@ -8,6 +8,10 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import {
+  evidenceFileNameFromUrl,
+  signEvidenceUrlMap,
+} from "@/lib/storage-evidence";
 import type { Prisma } from "@/app/generated/prisma/client";
 import type { DocType, UnifiedDocument } from "@/lib/unified-evidence";
 
@@ -71,14 +75,7 @@ const fmtDate = (d: Date) =>
   });
 
 function fileNameFromUrl(url: string): string {
-  try {
-    const parts = new URL(url).pathname.split("/").filter(Boolean);
-    const last = parts.pop() ?? "file";
-    return decodeURIComponent(last).replace(/^[0-9a-f-]{36}-/, "");
-  } catch {
-    const parts = url.split("?")[0].split("/").filter(Boolean);
-    return parts.pop() ?? "file";
-  }
+  return evidenceFileNameFromUrl(url);
 }
 
 function fileTypeFromUrl(url: string, evidenceType?: string): DocType {
@@ -212,6 +209,8 @@ export async function getManagerDocuments(): Promise<DocumentsResult<ManagerDocu
       }),
     ]);
 
+    const signedMap = await signEvidenceUrlMap(evidenceRows.map((e) => e.fileUrl));
+
     const evidenceDocs: ManagerDocument[] = evidenceRows.map((e) => {
       const activity = e.activity ?? e.activityUpdate?.activity ?? null;
       const projectName =
@@ -220,6 +219,7 @@ export async function getManagerDocuments(): Promise<DocumentsResult<ManagerDocu
         e.targetUpdate?.target.project.name ??
         "Unassigned project";
       const uploader = e.uploadedBy.name ?? e.uploadedBy.email;
+      const signedUrl = signedMap.get(e.fileUrl) ?? e.fileUrl;
 
       return {
         id: e.id,
@@ -228,7 +228,7 @@ export async function getManagerDocuments(): Promise<DocumentsResult<ManagerDocu
         fileName: fileNameFromUrl(e.fileUrl),
         fileType: fileTypeFromUrl(e.fileUrl, e.type),
         category: "Field Verification & Evidence",
-        url: e.fileUrl,
+        url: signedUrl,
         projectName,
         activityCode: activity?.code,
         activityTitle: activity?.title,

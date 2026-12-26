@@ -130,6 +130,7 @@ export default function AttendancePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clock, setClock] = useState(() => Date.now());
+  const [confirmEarlyCheckOut, setConfirmEarlyCheckOut] = useState(false);
 
   const load = useCallback(async (nextMonth?: string) => {
     setLoading(true);
@@ -165,12 +166,21 @@ export default function AttendancePage() {
   }
 
   async function handleCheckOut() {
+    setConfirmEarlyCheckOut(false);
     setBusy(true);
     setError(null);
     const result = await staffCheckOut(month || undefined);
     if (!result.ok) setError(result.error);
     else setData(result.data);
     setBusy(false);
+  }
+
+  function requestCheckOut() {
+    if (liveMinutes < 240) {
+      setConfirmEarlyCheckOut(true);
+      return;
+    }
+    void handleCheckOut();
   }
 
   const today = data?.today ?? null;
@@ -239,7 +249,14 @@ export default function AttendancePage() {
                         : "Check in when you start your work."}
                     </p>
                   </div>
-                  <StatusBadge status={todayStatus} />
+                  <div className="flex flex-wrap items-start gap-2">
+                    <StatusBadge status={todayStatus} />
+                    {today?.isLate && todayStatus !== "Late" && (
+                      <span className="inline-flex h-fit items-center rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
+                        Late check-in
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-7 grid gap-4 sm:grid-cols-3">
@@ -276,7 +293,7 @@ export default function AttendancePage() {
                   {isCheckedIn && !isCheckedOut && (
                     <button
                       type="button"
-                      onClick={handleCheckOut}
+                      onClick={requestCheckOut}
                       disabled={busy}
                       className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -433,7 +450,14 @@ export default function AttendancePage() {
                             {formatMinutes(record.minutesWorked)}
                           </td>
                           <td className="px-6 py-4">
-                            <StatusBadge status={record.status} />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusBadge status={record.status} />
+                              {record.isLate && record.status !== "Late" && (
+                                <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
+                                  Late check-in
+                                </span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -463,6 +487,49 @@ export default function AttendancePage() {
         ) : null}
       </div>
     </main>
+
+    {confirmEarlyCheckOut && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm early check out"
+          className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="rounded-xl bg-amber-100 p-2 text-amber-700">
+              <CircleAlert className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Check out before 4 hours?
+              </h3>
+              <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                You checked in {formatMinutes(liveMinutes)} ago (under 4 hours). Checking out now will record today as <strong>Half Day</strong>
+                {today?.isLate ? " and keep your Late check-in record" : ""}.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setConfirmEarlyCheckOut(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Stay Checked In
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCheckOut()}
+              disabled={busy}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+            >
+              {busy ? "Checking out..." : "Confirm Check Out"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     </>
   );
 }

@@ -15,6 +15,7 @@ import { MobileMenuButton } from "@/components/shared/PortalSidebarContext";
 export function PageHeader({
   title,
   subtitle,
+  userName,
   organizationName,
   roleLabel = "Donor",
   showSearch = true,
@@ -24,6 +25,7 @@ export function PageHeader({
 }: {
   title: string;
   subtitle: string;
+  userName?: string;
   organizationName?: string;
   roleLabel?: string;
   showSearch?: boolean;
@@ -45,7 +47,7 @@ export function PageHeader({
         showSearch={showSearch}
         searchPlaceholder={searchPlaceholder}
         onSearch={onSearch}
-        userName={organizationName && organizationName !== "Donor Portal" ? organizationName : undefined}
+        userName={userName || (organizationName && organizationName !== "Donor Portal" ? organizationName : undefined)}
         userRole={roleLabel}
         rightSlot={rightAction}
       />

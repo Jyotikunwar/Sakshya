@@ -40,6 +40,7 @@ import {
   updateFinanceExpense,
   withdrawFinanceExpense,
   requestExpenseCorrection,
+  markReimbursementPaid,
 } from "@/app/actions/finance/expenses";
 import type {
   FinanceExpense,
@@ -777,8 +778,8 @@ export default function FinanceExpensesPage() {
     if (form.paymentType === "reimbursement" && !form.claimedById) {
       e.claimedById = "Select the staff member claiming reimbursement.";
     }
-    if (duplicate && !form.ackDuplicate) {
-      e.ackDuplicate = "Confirm this is not a duplicate, or update the invoice reference.";
+    if (duplicate) {
+      e.invoiceRef = `Duplicate bill: "${duplicate.payee}" already has invoice "${duplicate.invoiceRef}" (${duplicate.code}).`;
     }
     return e;
   }
@@ -954,15 +955,54 @@ export default function FinanceExpensesPage() {
   const ghostBtn =
     "inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50";
 
+  function handleMarkReimbursementPaid(expense: FinanceExpense) {
+    startSaving(async () => {
+      const res = await markReimbursementPaid(expense.id);
+      if (!res.ok) {
+        setToast({
+          type: "warn",
+          title: "Could not mark paid",
+          message: res.error,
+        });
+        return;
+      }
+      await loadData();
+      setDetail((prev) =>
+        prev?.id === expense.id
+          ? { ...prev, isReimbursementPaid: true, reimbursementPaidAt: todayIso() }
+          : prev
+      );
+      setToast({
+        type: "success",
+        title: `${res.data.code} reimbursement marked paid`,
+        message: `${expense.claimedBy ?? "Staff"} reimbursement (${npr(expense.amount)}) recorded as paid.`,
+      });
+    });
+  }
+
   function rowActions(e: FinanceExpense) {
     const reversal = e.status === "Approved" ? activeReversal(e.code) : undefined;
     const isMine = e.recordedById === currentUser?.id;
+    const canMarkPaid =
+      e.status === "Approved" && Boolean(e.claimedById) && e.amount > 0 && !e.isReimbursementPaid;
     return (
       <div className="flex flex-wrap items-center justify-end gap-2">
         <button type="button" onClick={() => setDetail(e)} className={ghostBtn}>
           <Eye className="h-3 w-3" />
           {e.status === "Approved" ? "View details" : "View"}
         </button>
+
+        {canMarkPaid && (
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => handleMarkReimbursementPaid(e)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+          >
+            <CheckCircle2 className="h-3 w-3" />
+            Mark Paid
+          </button>
+        )}
 
         {e.status === "Pending" && isMine && (
           <>
@@ -1314,7 +1354,22 @@ export default function FinanceExpensesPage() {
                             Ref: {e.invoiceRef} · {e.payee} · {fmtDate(e.date)}
                           </p>
                           {e.claimedBy && (
-                            <p className="text-[11px] text-slate-500">Claim by {e.claimedBy}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                              <span>Claim by {e.claimedBy}</span>
+                              {e.amount > 0 && e.status !== "Rejected" && e.status !== "Withdrawn" && (
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-1.5 py-0.2 text-[10px] font-bold ${
+                                    e.isReimbursementPaid
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : "border-amber-200 bg-amber-50 text-amber-700"
+                                  }`}
+                                >
+                                  {e.isReimbursementPaid
+                                    ? `Paid${e.reimbursementPaidAt ? ` · ${fmtDate(e.reimbursementPaidAt)}` : ""}`
+                                    : "Unpaid"}
+                                </span>
+                              )}
+                            </div>
                           )}
                           {note && (
                             <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-700">
@@ -1825,29 +1880,14 @@ export default function FinanceExpensesPage() {
                 )}
 
                 {duplicate && (
-                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
                     <p className="flex items-start gap-1.5 font-bold">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      Possible duplicate of {duplicate.code}
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      Duplicate vendor &amp; bill number ({duplicate.code})
                     </p>
                     <p className="mt-0.5 text-[11px]">
-                      {duplicate.payee}, invoice {duplicate.invoiceRef}, {npr(duplicate.amount)} ({duplicate.status}).
+                      {duplicate.payee} already has invoice {duplicate.invoiceRef} ({npr(duplicate.amount)}, {duplicate.status}). Enter a distinct bill/invoice reference to continue.
                     </p>
-                    <label className="mt-2 flex cursor-pointer select-none items-start gap-2 text-[11px]">
-                      <input
-                        type="checkbox"
-                        checked={form.ackDuplicate}
-                        onChange={(e) => setField("ackDuplicate", e.target.checked)}
-                        className="mt-0.5 h-4 w-4 cursor-pointer rounded border-amber-300 text-amber-600 focus:ring-amber-500"
-                      />
-                      <span>This is a different expense, not a duplicate.</span>
-                    </label>
-                    {errors.ackDuplicate && (
-                      <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-rose-600">
-                        <AlertCircle className="h-3 w-3" />
-                        {errors.ackDuplicate}
-                      </p>
-                    )}
                   </div>
                 )}
               </section>
@@ -2236,8 +2276,36 @@ export default function FinanceExpensesPage() {
                   )}
                   {detail.claimedBy && (
                     <div className="col-span-2 border-t border-slate-200/60 pt-2">
-                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Claim by</dt>
-                      <dd className="font-semibold text-slate-900">{detail.claimedBy}</dd>
+                      <dt className="text-[10px] font-semibold uppercase text-slate-400">Claim by &amp; Payment Status</dt>
+                      <dd className="mt-1 flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
+                        <span>{detail.claimedBy}</span>
+                        {detail.amount > 0 && (
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                detail.isReimbursementPaid
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border-amber-200 bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {detail.isReimbursementPaid
+                                ? `Paid${detail.reimbursementPaidAt ? ` on ${fmtDate(detail.reimbursementPaidAt)}` : ""}`
+                                : "Unpaid"}
+                            </span>
+                            {detail.status === "Approved" && !detail.isReimbursementPaid && (
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => handleMarkReimbursementPaid(detail)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Mark Paid
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </dd>
                     </div>
                   )}
                   {detail.notes && (

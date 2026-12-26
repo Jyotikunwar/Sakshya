@@ -10,6 +10,15 @@ import {
   computeTargetMetrics,
   type TargetDynamicStatus,
 } from "@/lib/target-metrics";
+import { nepalDateKey } from "@/lib/metrics";
+import {
+  EVIDENCE_BUCKET,
+  ensurePrivateEvidenceBucket,
+  evidenceFileNameFromUrl,
+  extractEvidenceStoragePath,
+  makeStoredEvidenceUri,
+  signEvidenceUrlMap,
+} from "@/lib/storage-evidence";
 
 /* ------------------------------------------------------------------ */
 /* Types (page.tsx imports these with `import type`)                   */
@@ -85,6 +94,9 @@ export type StaffActivity = {
   projectManager: string;
   location: string;
   dueDate: string;
+  startDateIso: string | null;
+  endDateIso: string | null;
+  maxSubmissionDateIso: string;
   hasTarget: boolean;
   targetId: string | null;
   targetIndicator: string;
@@ -156,7 +168,7 @@ export type ActionResult<T = null> =
 /* ------------------------------------------------------------------ */
 
 const PAGE_PATH = "/staff/activities";
-const BUCKET = "activity-evidence";
+const BUCKET = EVIDENCE_BUCKET;
 const MAX_FILES = 8;
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -233,16 +245,6 @@ async function requireStaffUser() {
   return { user: { ...user, organizationId: user.organizationId } };
 }
 
-function fileNameFromUrl(url: string): string {
-  try {
-    const last =
-      new URL(url).pathname.split("/").filter(Boolean).pop() ?? "file";
-    return decodeURIComponent(last).replace(/^[0-9a-f-]{36}-/, "");
-  } catch {
-    return "file";
-  }
-}
-
 function parseDetails(details: string | null): {
   title?: string;
   description?: string;
@@ -257,11 +259,104 @@ function parseDetails(details: string | null): {
 
 function parseSubmissionDate(raw: string): Date | null {
   const trimmed = raw.trim();
-  if (!trimmed) return new Date();
+  const todayKey = nepalDateKey(new Date());
+  if (!trimmed) {
+    return new Date(`${todayKey}T00:00:00.000Z`);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
   const parsed = new Date(`${trimmed}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) return null;
-  if (parsed.getTime() > Date.now() + 24 * 60 * 60 * 1000) return null;
+  if (trimmed > todayKey) return null;
   return parsed;
+}
+
+function dbDateKey(d: Date | null | undefined): string | null {
+  if (!d) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+function checkDateWithinWindow(params: {
+  updateDate: Date;
+  startDate?: Date | null;
+  endDate?: Date | null;
+}): string | null {
+  const updateKey = dbDateKey(params.updateDate);
+  if (!updateKey) return "Enter a valid submission date.";
+  const startKey = dbDateKey(params.startDate);
+  const endKey = dbDateKey(params.endDate);
+  if (startKey && updateKey < startKey) {
+    return `Submission date cannot be before the activity start date (${startKey}).`;
+  }
+  if (endKey && updateKey > endKey) {
+    return `Submission date cannot be after the activity end date (${endKey}).`;
+  }
+  return null;
+}
+
+type ParsedDemographics = {
+  participants: number;
+  maleCount: number;
+  femaleCount: number;
+  otherGenderCount: number;
+  childrenCount: number;
+  youthCount: number;
+  adultCount: number;
+};
+
+function parseNonNegInt(raw: FormDataEntryValue | null, label: string): number {
+  const str = String(raw ?? "").trim();
+  if (!str) return 0;
+  const num = Number(str);
+  if (!Number.isInteger(num) || num < 0 || num > 1_000_000_000) {
+    throw new ActionError(`${label} must be a whole number (0 or greater).`);
+  }
+  return num;
+}
+
+function parseDemographics(formData: FormData): ParsedDemographics {
+  const participants = parseNonNegInt(
+    formData.get("participants"),
+    "Total beneficiaries"
+  );
+  const maleCount = parseNonNegInt(formData.get("maleCount"), "Male count");
+  const femaleCount = parseNonNegInt(
+    formData.get("femaleCount"),
+    "Female count"
+  );
+  const otherGenderCount = parseNonNegInt(
+    formData.get("otherGenderCount"),
+    "Other gender count"
+  );
+  const childrenCount = parseNonNegInt(
+    formData.get("childrenCount"),
+    "Children count"
+  );
+  const youthCount = parseNonNegInt(formData.get("youthCount"), "Youth count");
+  const adultCount = parseNonNegInt(formData.get("adultCount"), "Adult count");
+
+  const genderTotal = maleCount + femaleCount + otherGenderCount;
+  if (genderTotal !== participants) {
+    throw new ActionError(
+      `Gender counts (Male ${maleCount} + Female ${femaleCount} + Other ${otherGenderCount} = ${genderTotal}) must equal Total beneficiaries (${participants}).`
+    );
+  }
+
+  const ageTotal = childrenCount + youthCount + adultCount;
+  if (ageTotal !== participants) {
+    throw new ActionError(
+      `Age counts (Children ${childrenCount} + Youth ${youthCount} + Adult ${adultCount} = ${ageTotal}) must equal Total beneficiaries (${participants}).`
+    );
+  }
+
+  return {
+    participants,
+    maleCount,
+    femaleCount,
+    otherGenderCount,
+    childrenCount,
+    youthCount,
+    adultCount,
+  };
 }
 
 function hasValidImageMagicBytes(buf: Buffer, mime: string): boolean {
@@ -309,16 +404,7 @@ async function getStorageClient(): Promise<{
 }
 
 function storagePathFromUrl(url: string): string | null {
-  try {
-    const marker = `/storage/v1/object/public/${BUCKET}/`;
-    const parsed = new URL(url);
-    const idx = parsed.pathname.indexOf(marker);
-    if (idx === -1) return null;
-    const raw = parsed.pathname.slice(idx + marker.length);
-    return raw ? decodeURIComponent(raw) : null;
-  } catch {
-    return null;
-  }
+  return extractEvidenceStoragePath(url);
 }
 
 async function removeStoragePaths(urls: string[]) {
@@ -340,6 +426,8 @@ type UploadedEvidenceRow = {
   location: string | null;
   type: "PHOTO" | "DOCUMENT" | "RECEIPT" | "OTHER";
   fileUrl: string;
+  containsFaces: boolean;
+  faceConsentGranted: boolean;
 };
 
 async function uploadEvidenceFiles(params: {
@@ -355,6 +443,8 @@ async function uploadEvidenceFiles(params: {
     category?: string;
     caption?: string;
     location?: string;
+    containsFaces?: boolean;
+    faceConsentGranted?: boolean;
   }[] = [];
   try {
     meta = JSON.parse(params.metaRaw || "[]");
@@ -367,6 +457,8 @@ async function uploadEvidenceFiles(params: {
   const rows: UploadedEvidenceRow[] = [];
   const paths: string[] = [];
   let bucketEnsured = false;
+
+  await ensurePrivateEvidenceBucket(params.adminClient);
 
   for (const [i, f] of params.files.entries()) {
     const m = meta[i] ?? {};
@@ -384,6 +476,13 @@ async function uploadEvidenceFiles(params: {
     if (category === "Photo" && !cleanedLocation) {
       throw new ActionError(
         `${f.name}: Location is required for field photos.`
+      );
+    }
+    const containsFaces = category === "Photo" && Boolean(m.containsFaces);
+    const faceConsentGranted = containsFaces ? Boolean(m.faceConsentGranted) : false;
+    if (containsFaces && !faceConsentGranted) {
+      throw new ActionError(
+        `${f.name}: Informed consent confirmation is required for photos showing a person's face.`
       );
     }
     const safeName = f.name.replace(/[^\w.\- ]/g, "_").slice(0, 80);
@@ -405,7 +504,7 @@ async function uploadEvidenceFiles(params: {
     ) {
       bucketEnsured = true;
       await params.adminClient.storage
-        .createBucket(BUCKET, { public: true })
+        .createBucket(BUCKET, { public: false })
         .catch(() => null);
       const retry = await params.storage.storage
         .from(BUCKET)
@@ -424,14 +523,15 @@ async function uploadEvidenceFiles(params: {
     }
     paths.push(path);
 
-    const { data } = params.storage.storage.from(BUCKET).getPublicUrl(path);
     rows.push({
       title: (m.title ?? "").trim() || safeName.replace(/\.[^.]+$/, ""),
       caption:
         (m.caption ?? "").trim() || params.fallbackCaption.slice(0, 140),
       location: cleanedLocation || null,
       type: TO_DB[category],
-      fileUrl: data.publicUrl,
+      fileUrl: makeStoredEvidenceUri(path),
+      containsFaces,
+      faceConsentGranted,
     });
   }
 
@@ -477,7 +577,8 @@ type EvidenceRowWithUpdates = {
 
 function toStaffEvidence(
   e: EvidenceRowWithUpdates,
-  myUserId: string
+  myUserId: string,
+  signedMap: Map<string, string>
 ): StaffEvidence {
   const isMine = e.uploadedById === myUserId;
   const activityPending = !e.activityUpdate || e.activityUpdate.status === "PENDING";
@@ -488,9 +589,9 @@ function toStaffEvidence(
   return {
     id: e.id,
     title: e.title,
-    fileName: fileNameFromUrl(e.fileUrl),
+    fileName: evidenceFileNameFromUrl(e.fileUrl),
     fileType: FROM_DB[e.type] ?? "PDF Document",
-    url: e.fileUrl,
+    url: signedMap.get(e.fileUrl) ?? e.fileUrl,
     caption: e.description ?? "",
     uploadedAt: fmtDateTime(e.createdAt),
     location: e.location ?? undefined,
@@ -556,6 +657,8 @@ export async function getStaffActivities(): Promise<
             select: {
               name: true,
               location: true,
+              startDate: true,
+              endDate: true,
               createdBy: { select: { name: true, email: true } },
               members: {
                 where: { user: { role: "PROJECT_MANAGER" } },
@@ -667,6 +770,11 @@ export async function getStaffActivities(): Promise<
             orderBy: { createdAt: "desc" },
           })
         : [];
+    const signedMap = await signEvidenceUrlMap([
+      ...rows.flatMap((a) => a.evidence.map((e) => e.fileUrl)),
+      ...assignedTargetRows.flatMap((t) => t.evidence.map((e) => e.fileUrl)),
+    ]);
+    const todayNepalIso = nepalDateKey(new Date());
     const logsByActivity = new Map<string, typeof logs>();
     for (const l of logs) {
       if (!l.recordId) continue;
@@ -779,6 +887,11 @@ export async function getStaffActivities(): Promise<
         ? rejectedByTarget.get(primaryTarget.id) ?? 0
         : 0;
 
+      const startIso = dbDateKey(a.startDate ?? a.project.startDate);
+      const endIso = dbDateKey(a.endDate ?? a.project.endDate);
+      const maxSubmissionDateIso =
+        endIso && endIso < todayNepalIso ? endIso : todayNepalIso;
+
       return {
         id: a.id,
         code: a.code,
@@ -787,6 +900,9 @@ export async function getStaffActivities(): Promise<
         projectManager,
         location: a.location ?? a.project.location ?? "Location not set",
         dueDate: a.endDate ? fmtDate(a.endDate) : "No due date",
+        startDateIso: startIso,
+        endDateIso: endIso,
+        maxSubmissionDateIso,
         hasTarget: !!primaryTarget,
         targetId: primaryTarget?.id ?? null,
         targetIndicator: primaryTarget?.title ?? "No linked target",
@@ -819,7 +935,7 @@ export async function getStaffActivities(): Promise<
               : ("Confirmed" as const),
           reviewNote: u.reviewNote ?? undefined,
         })),
-        evidenceFiles: a.evidence.map((e) => toStaffEvidence(e, me.id)),
+        evidenceFiles: a.evidence.map((e) => toStaffEvidence(e, me.id, signedMap)),
         history,
       };
     });
@@ -886,7 +1002,7 @@ export async function getStaffActivities(): Promise<
           evidenceCount:
             u.evidence.length > 0 ? u.evidence.length : u.evidenceFiles.length,
         })),
-        evidenceFiles: t.evidence.map((e) => toStaffEvidence(e, me.id)),
+        evidenceFiles: t.evidence.map((e) => toStaffEvidence(e, me.id, signedMap)),
       };
     });
 
@@ -943,6 +1059,8 @@ export async function submitWorkUpdate(
       return { ok: false, error: "Enter a valid submission date (not in the future)." };
     }
 
+    const demographics = parseDemographics(formData);
+
     let increment: number | null = null;
     if (incrementRaw) {
       increment = Number(incrementRaw);
@@ -971,13 +1089,21 @@ export async function submitWorkUpdate(
         code: true,
         title: true,
         status: true,
+        startDate: true,
+        endDate: true,
         projectId: true,
         linkedTargetId: true,
         primaryTargets: {
           where: { status: { not: "CANCELLED" } },
           select: { id: true, title: true },
         },
-        project: { select: { organizationId: true } },
+        project: {
+          select: {
+            organizationId: true,
+            startDate: true,
+            endDate: true,
+          },
+        },
       },
     });
     if (!activity) {
@@ -985,6 +1111,15 @@ export async function submitWorkUpdate(
     }
     if (activity.status === "COMPLETED" || activity.status === "VERIFIED") {
       return { ok: false, error: "This activity is already completed." };
+    }
+
+    const windowErr = checkDateWithinWindow({
+      updateDate,
+      startDate: activity.startDate ?? activity.project.startDate,
+      endDate: activity.endDate ?? activity.project.endDate,
+    });
+    if (windowErr) {
+      return { ok: false, error: windowErr };
     }
 
     const allowedTargetIds = new Set(
@@ -1023,22 +1158,48 @@ export async function submitWorkUpdate(
     }
 
     if (resolvedTargetId && increment !== null) {
-      const duplicate = await prisma.targetUpdate.findFirst({
-        where: {
-          targetId: resolvedTargetId,
-          updatedById: me.id,
-          status: "PENDING",
-          actualValue: increment,
-          updateDate,
-        },
-        select: { id: true },
-      });
+      const [targetRow, usedRows, duplicate] = await Promise.all([
+        prisma.target.findUnique({
+          where: { id: resolvedTargetId },
+          select: { targetValue: true, unit: true },
+        }),
+        prisma.targetUpdate.aggregate({
+          where: {
+            targetId: resolvedTargetId,
+            status: { in: ["VERIFIED", "PENDING"] },
+          },
+          _sum: { actualValue: true },
+        }),
+        prisma.targetUpdate.findFirst({
+          where: {
+            targetId: resolvedTargetId,
+            updatedById: me.id,
+            status: "PENDING",
+            actualValue: increment,
+            updateDate,
+          },
+          select: { id: true },
+        }),
+      ]);
+
       if (duplicate) {
         return {
           ok: false,
           error:
             "You already submitted the same number for this date and it is waiting for review.",
         };
+      }
+
+      if (targetRow) {
+        const targetGoal = Number(targetRow.targetValue);
+        const usedTotal = Number(usedRows._sum.actualValue ?? 0);
+        if (targetGoal > 0 && usedTotal + increment > targetGoal + 1e-6) {
+          const capacityLeft = Math.max(0, targetGoal - usedTotal);
+          return {
+            ok: false,
+            error: `Cannot submit ${increment} ${targetRow.unit}. Only ${capacityLeft} ${targetRow.unit} remaining after verified and pending submissions.`,
+          };
+        }
       }
     }
 
@@ -1053,12 +1214,45 @@ export async function submitWorkUpdate(
     uploadedPaths.push(...paths);
 
     const created = await prisma.$transaction(async (tx) => {
+      if (resolvedTargetId && increment !== null && increment > 0) {
+        const [txTarget, txUsed] = await Promise.all([
+          tx.target.findUnique({
+            where: { id: resolvedTargetId },
+            select: { targetValue: true, unit: true },
+          }),
+          tx.targetUpdate.aggregate({
+            where: {
+              targetId: resolvedTargetId,
+              status: { in: ["VERIFIED", "PENDING"] },
+            },
+            _sum: { actualValue: true },
+          }),
+        ]);
+        if (txTarget) {
+          const txGoal = Number(txTarget.targetValue);
+          const txUsedTotal = Number(txUsed._sum.actualValue ?? 0);
+          if (txGoal > 0 && txUsedTotal + increment > txGoal + 1e-6) {
+            const left = Math.max(0, txGoal - txUsedTotal);
+            throw new ActionError(
+              `Cannot submit ${increment} ${txTarget.unit}. Only ${left} ${txTarget.unit} remaining after verified and pending submissions.`
+            );
+          }
+        }
+      }
+
       const update = await tx.activityUpdate.create({
         data: {
           activityId: activity.id,
           updatedById: me.id,
           description: note,
           targetIncrement: increment,
+          participants: demographics.participants,
+          maleCount: demographics.maleCount,
+          femaleCount: demographics.femaleCount,
+          otherGenderCount: demographics.otherGenderCount,
+          childrenCount: demographics.childrenCount,
+          youthCount: demographics.youthCount,
+          adultCount: demographics.adultCount,
           updateDate,
           status: "PENDING",
         },
@@ -1090,6 +1284,8 @@ export async function submitWorkUpdate(
                       fileType: e.type,
                       location: e.location,
                       takenAt: updateDate,
+                      containsFaces: e.containsFaces,
+                      faceConsentGranted: e.faceConsentGranted,
                     })),
                   },
                 }
@@ -1112,6 +1308,8 @@ export async function submitWorkUpdate(
             fileUrl: e.fileUrl,
             location: e.location,
             type: e.type,
+            containsFaces: e.containsFaces,
+            faceConsentGranted: e.faceConsentGranted,
             status: "PENDING",
           })),
         });
@@ -1238,6 +1436,8 @@ export async function submitTargetProgress(
       return { ok: false, error: "Enter a valid submission date (not in the future)." };
     }
 
+    const demographics = parseDemographics(formData);
+
     const fileError = validateUploadFiles(files);
     if (fileError) return { ok: false, error: fileError };
 
@@ -1263,12 +1463,20 @@ export async function submitTargetProgress(
         id: true,
         code: true,
         title: true,
+        targetValue: true,
         unit: true,
+        deadline: true,
         activityId: true,
-        project: { select: { organizationId: true } },
+        project: {
+          select: {
+            organizationId: true,
+            startDate: true,
+            endDate: true,
+          },
+        },
         activities: {
           where: activityAssignmentCheck,
-          select: { id: true },
+          select: { id: true, startDate: true, endDate: true },
           take: 1,
         },
       },
@@ -1280,31 +1488,61 @@ export async function submitTargetProgress(
     const linkedActivityId =
       target.activityId ?? target.activities[0]?.id ?? null;
 
+    let actDates: { startDate: Date | null; endDate: Date | null } | null = null;
     if (linkedActivityId) {
       const act = await prisma.activity.findUnique({
         where: { id: linkedActivityId },
-        select: { status: true },
+        select: { status: true, startDate: true, endDate: true },
       });
       if (act && (act.status === "COMPLETED" || act.status === "VERIFIED")) {
         return { ok: false, error: "This activity is already completed." };
       }
+      actDates = act;
     }
 
-    const duplicate = await prisma.targetUpdate.findFirst({
-      where: {
-        targetId: target.id,
-        updatedById: me.id,
-        status: "PENDING",
-        actualValue,
-        updateDate,
-      },
-      select: { id: true },
+    const targetWindowErr = checkDateWithinWindow({
+      updateDate,
+      startDate: actDates?.startDate ?? target.project.startDate,
+      endDate: actDates?.endDate ?? target.deadline ?? target.project.endDate,
     });
+    if (targetWindowErr) {
+      return { ok: false, error: targetWindowErr };
+    }
+
+    const [usedRows, duplicate] = await Promise.all([
+      prisma.targetUpdate.aggregate({
+        where: {
+          targetId: target.id,
+          status: { in: ["VERIFIED", "PENDING"] },
+        },
+        _sum: { actualValue: true },
+      }),
+      prisma.targetUpdate.findFirst({
+        where: {
+          targetId: target.id,
+          updatedById: me.id,
+          status: "PENDING",
+          actualValue,
+          updateDate,
+        },
+        select: { id: true },
+      }),
+    ]);
     if (duplicate) {
       return {
         ok: false,
         error:
           "You already submitted the same number for this date and it is waiting for review.",
+      };
+    }
+
+    const targetGoal = Number(target.targetValue);
+    const usedTotal = Number(usedRows._sum.actualValue ?? 0);
+    if (targetGoal > 0 && usedTotal + actualValue > targetGoal + 1e-6) {
+      const capacityLeft = Math.max(0, targetGoal - usedTotal);
+      return {
+        ok: false,
+        error: `Cannot submit ${actualValue} ${target.unit}. Only ${capacityLeft} ${target.unit} remaining after verified and pending submissions.`,
       };
     }
 
@@ -1319,6 +1557,21 @@ export async function submitTargetProgress(
     uploadedPaths.push(...paths);
 
     const created = await prisma.$transaction(async (tx) => {
+      const txUsed = await tx.targetUpdate.aggregate({
+        where: {
+          targetId: target.id,
+          status: { in: ["VERIFIED", "PENDING"] },
+        },
+        _sum: { actualValue: true },
+      });
+      const txUsedTotal = Number(txUsed._sum.actualValue ?? 0);
+      if (targetGoal > 0 && txUsedTotal + actualValue > targetGoal + 1e-6) {
+        const left = Math.max(0, targetGoal - txUsedTotal);
+        throw new ActionError(
+          `Cannot submit ${actualValue} ${target.unit}. Only ${left} ${target.unit} remaining after verified and pending submissions.`
+        );
+      }
+
       let activityUpdateId: string | null = null;
       if (linkedActivityId) {
         const actUpd = await tx.activityUpdate.create({
@@ -1327,6 +1580,13 @@ export async function submitTargetProgress(
             updatedById: me.id,
             description: note,
             targetIncrement: actualValue,
+            participants: demographics.participants,
+            maleCount: demographics.maleCount,
+            femaleCount: demographics.femaleCount,
+            otherGenderCount: demographics.otherGenderCount,
+            childrenCount: demographics.childrenCount,
+            youthCount: demographics.youthCount,
+            adultCount: demographics.adultCount,
             updateDate,
             status: "PENDING",
           },
@@ -1364,6 +1624,8 @@ export async function submitTargetProgress(
               fileType: e.type,
               location: e.location,
               takenAt: updateDate,
+              containsFaces: e.containsFaces,
+              faceConsentGranted: e.faceConsentGranted,
             })),
           },
         },
@@ -1381,6 +1643,8 @@ export async function submitTargetProgress(
           fileUrl: e.fileUrl,
           location: e.location,
           type: e.type,
+          containsFaces: e.containsFaces,
+          faceConsentGranted: e.faceConsentGranted,
           status: "PENDING",
         })),
       });
@@ -1665,6 +1929,8 @@ export async function uploadActivityEvidence(
           fileUrl: e.fileUrl,
           location: e.location,
           type: e.type,
+          containsFaces: e.containsFaces,
+          faceConsentGranted: e.faceConsentGranted,
           status: "PENDING",
         })),
       });

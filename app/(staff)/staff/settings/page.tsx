@@ -32,6 +32,8 @@ export default function StaffSettingsPage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [designation, setDesignation] = useState("");
+  const [department, setDepartment] = useState("");
+  const [bio, setBio] = useState("");
   const [district, setDistrict] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [avatarChanged, setAvatarChanged] = useState(false);
@@ -63,6 +65,8 @@ export default function StaffSettingsPage() {
     setEmail(data.email);
     setPhone(data.phone);
     setDesignation(data.designation);
+    setDepartment(data.department);
+    setBio(data.bio);
     setDistrict(data.location);
     setAvatarUrl(data.avatarUrl ?? "");
     setAvatarChanged(false);
@@ -129,7 +133,7 @@ export default function StaffSettingsPage() {
         nextAvatar = avatarResult.data.avatarUrl;
       }
 
-      const result = await updateStaffProfile({ name, phone });
+      const result = await updateStaffProfile({ name, phone, department, bio });
       if (!result.ok) {
         setProfileError(result.error);
         return;
@@ -292,7 +296,7 @@ export default function StaffSettingsPage() {
                       .split(" ")
                       .filter(Boolean)
                       .map((n) => n[0])
-                      .join("") || "RT"
+                      .join("") || "FS"
                   )}
                 </div>
 
@@ -392,22 +396,17 @@ export default function StaffSettingsPage() {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold text-slate-700 block">
-                      Department / Division
-                    </label>
-                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                      Not saved yet
-                    </span>
-                  </div>
+                  <label htmlFor="staff-department" className="text-xs font-bold text-slate-700 block mb-1.5">
+                    Department / Division
+                  </label>
                   <input
+                    id="staff-department"
                     type="text"
-                    value=""
-                    readOnly
-                    disabled
-                    aria-readonly="true"
-                    title="The database has no field for department yet."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-500 cursor-not-allowed select-none"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="e.g. Community Mobilization & Education"
+                    maxLength={120}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -443,23 +442,17 @@ export default function StaffSettingsPage() {
 
               {/* Bio */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-700">
-                    Professional Bio / Field Experience
-                  </label>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                    Not saved yet
-                  </span>
-                </div>
+                <label htmlFor="staff-bio" className="text-xs font-bold text-slate-700 block mb-1.5">
+                  Professional Bio / Field Experience
+                </label>
                 <textarea
+                  id="staff-bio"
                   rows={3}
-                  value=""
-                  readOnly
-                  disabled
-                  aria-readonly="true"
-                  placeholder="Not saved yet."
-                  title="The database has no field for a bio yet."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-100 p-3 text-xs font-medium text-slate-500 cursor-not-allowed select-none"
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  maxLength={1000}
+                  placeholder="Share your field experience, assigned sectors, or coordination responsibilities..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
                 />
               </div>
 

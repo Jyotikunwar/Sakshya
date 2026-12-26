@@ -31,11 +31,14 @@ import {
   Files,
   Sparkles,
   FileText,
+  Star,
+  MessageSquare,
 } from "lucide-react";
 import Link from "next/link";
 import ManagerTopBar from "@/components/Manager/ManagerTopBar";
 import StatCard from "@/components/StatCard";
 import { PortalPageSkeleton } from "@/components/shared/PageSkeleton";
+import { computeTargetProgressInt } from "@/lib/metrics";
 import {
   getActivityPageData,
   createActivity,
@@ -44,6 +47,7 @@ import {
   confirmWorkUpdate,
   rejectWorkUpdate,
   editWorkUpdate,
+  replyToDonorReview,
 } from "@/app/actions/manager/activities"; // change if you save activities.ts elsewhere
 import type {
   ActivityStatus,
@@ -249,6 +253,9 @@ export default function ActivitiesPage() {
   const [newStartDate, setNewStartDate] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
   const [formError, setFormError] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replySavingId, setReplySavingId] = useState<string | null>(null);
+  const [replyError, setReplyError] = useState("");
 
   async function loadData() {
     const res = await getActivityPageData();
@@ -882,7 +889,12 @@ export default function ActivitiesPage() {
                     </div>
                   </div>
 
-                  {act.targetValue > 0 && (
+                  {act.targetValue > 0 && (() => {
+                    const targetPct = computeTargetProgressInt(
+                      act.verifiedActual,
+                      act.targetValue
+                    );
+                    return (
                     <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 text-xs space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-slate-600">
@@ -891,7 +903,7 @@ export default function ActivitiesPage() {
                             {act.verifiedActual.toLocaleString()} {act.targetUnit}
                           </strong>{" "}
                           of {act.targetValue.toLocaleString()} {act.targetUnit} verified (
-                          {Math.round((act.verifiedActual / act.targetValue) * 100)}%)
+                          {targetPct}%)
                         </span>
                         <Link
                           href="/manager/target"
@@ -903,16 +915,12 @@ export default function ActivitiesPage() {
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                         <div
                           className="h-full rounded-full bg-emerald-500 transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              Math.round((act.verifiedActual / act.targetValue) * 100)
-                            )}%`,
-                          }}
+                          style={{ width: `${targetPct}%` }}
                         />
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   <div className="flex items-center justify-between pt-3 border-t border-slate-100 mt-1">
                     <div className="flex items-center gap-2">
@@ -931,6 +939,12 @@ export default function ActivitiesPage() {
                     </div>
 
                     <div className="flex items-center gap-3">
+                      {act.donorReviews.length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                          {act.donorReviews.length} {act.donorReviews.length === 1 ? "Review" : "Reviews"}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => openEdit(act)}
@@ -1532,6 +1546,117 @@ export default function ActivitiesPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+
+            {/* Donor Reviews & Feedback */}
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <span className="font-bold text-slate-900 uppercase text-[10px] tracking-wide flex items-center gap-1.5">
+                <MessageSquare className="h-3.5 w-3.5 text-amber-500" />
+                Donor Reviews &amp; Replies ({viewingActivity.donorReviews.length})
+              </span>
+
+              {viewingActivity.donorReviews.length === 0 ? (
+                <p className="text-xs text-slate-400 italic py-1">
+                  No donor reviews submitted for this activity yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {viewingActivity.donorReviews.map((rev) => {
+                    const draft = replyDrafts[rev.id] ?? rev.managerReply ?? "";
+                    return (
+                      <div
+                        key={rev.id}
+                        className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 text-xs space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-bold text-slate-900">{rev.donorName}</span>
+                            {rev.donorOrg && (
+                              <span className="text-slate-500"> · {rev.donorOrg}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`h-3.5 w-3.5 ${
+                                  s <= rev.rating
+                                    ? "fill-amber-400 text-amber-400"
+                                    : "text-slate-300"
+                                }`}
+                              />
+                            ))}
+                            <span className="ml-1 text-[11px] font-bold text-slate-700">
+                              {rev.rating}/5
+                            </span>
+                          </div>
+                        </div>
+
+                        {rev.comment && (
+                          <p className="text-slate-800 leading-relaxed">&quot;{rev.comment}&quot;</p>
+                        )}
+                        <p className="text-[10px] text-slate-400">Reviewed on {rev.date}</p>
+
+                        {rev.managerReply && (
+                          <div className="rounded-lg border border-blue-200 bg-blue-50/80 p-2.5 text-blue-900">
+                            <p className="text-[10px] font-bold uppercase tracking-wide text-blue-700">
+                              Your Reply{rev.repliedAt ? ` · ${rev.repliedAt}` : ""}
+                            </p>
+                            <p className="mt-0.5 text-xs">{rev.managerReply}</p>
+                          </div>
+                        )}
+
+                        <div className="pt-1 space-y-1.5">
+                          <textarea
+                            rows={2}
+                            value={draft}
+                            onChange={(e) => {
+                              setReplyError("");
+                              setReplyDrafts((prev) => ({
+                                ...prev,
+                                [rev.id]: e.target.value,
+                              }));
+                            }}
+                            placeholder="Write a reply to the donor..."
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-500"
+                          />
+                          {replyError && (
+                            <p className="text-[11px] font-semibold text-rose-600">{replyError}</p>
+                          )}
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={replySavingId === rev.id || !draft.trim()}
+                              onClick={async () => {
+                                setReplyError("");
+                                setReplySavingId(rev.id);
+                                const res = await replyToDonorReview(rev.id, draft.trim());
+                                setReplySavingId(null);
+                                if (!res.ok) {
+                                  setReplyError(res.error);
+                                  return;
+                                }
+                                await loadData();
+                                setNotification({
+                                  type: "success",
+                                  message: "Reply sent to donor.",
+                                });
+                              }}
+                              className="cursor-pointer rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              {replySavingId === rev.id
+                                ? "Sending..."
+                                : rev.managerReply
+                                ? "Update Reply"
+                                : "Reply to Donor"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
