@@ -174,15 +174,6 @@ async function getCurrentDonor(): Promise<{
   return { userId: user.id, name: user.name ?? "Donor", donorId };
 }
 
-export async function getMyPendingFundingCount(): Promise<number> {
-  const donor = await getCurrentDonor();
-  if (!donor?.donorId) return 0;
-
-  return prisma.fundingRecord.count({
-    where: { donorId: donor.donorId, status: FundingStatus.WAITING },
-  });
-}
-
 /* ------------------------------------------------------------------ */
 /* Read                                                                */
 /* ------------------------------------------------------------------ */

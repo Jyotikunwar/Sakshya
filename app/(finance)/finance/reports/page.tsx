@@ -9,17 +9,13 @@ import { npr as formatNPR } from "@/lib/format";
 import {
   FileBarChart,
   Wallet,
-  CheckCircle2,
   Receipt,
   TrendingUp,
   Download,
   Printer,
   Search,
-  CalendarDays,
   Filter,
   FileText,
-  ArrowUpRight,
-  Loader2,
   AlertCircle,
 } from "lucide-react";
 import {

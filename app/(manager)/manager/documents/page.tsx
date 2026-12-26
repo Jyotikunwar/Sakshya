@@ -9,11 +9,7 @@ import {
 import Link from "next/link";
 import {
   Files,
-  FileText,
-  FileCheck2,
-  FileSpreadsheet,
   Download,
-  Calendar,
   Search,
   RotateCcw,
   Eye,
@@ -24,14 +20,8 @@ import {
   FolderKanban,
   Clock,
   XCircle,
-  ExternalLink,
   ShieldCheck,
-  ImageIcon,
   Maximize2,
-  Filter,
-  User,
-  ArrowRight,
-  Tag,
   AlertCircle,
   Sparkles,
   CheckCircle,
@@ -272,7 +262,6 @@ export default function ManagerDocumentsPage() {
   const confirmedCount = useMemo(() => documents.filter((d) => d.status === "Confirmed").length, [documents]);
   const pendingCount = useMemo(() => documents.filter((d) => d.status === "Pending Review").length, [documents]);
   const rejectedCount = useMemo(() => documents.filter((d) => d.status === "Rejected").length, [documents]);
-  const fieldEvidenceCount = useMemo(() => documents.filter((d) => d.category === "Field Verification & Evidence").length, [documents]);
 
   // Counts by category
   const countsByCategory = useMemo(() => {
